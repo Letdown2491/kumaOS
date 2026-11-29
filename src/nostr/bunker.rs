@@ -391,6 +391,21 @@ const REPLAY_CACHE_MAX: usize = 5000;
 /// loses it, and `started` covers that.
 #[derive(Default)]
 pub(crate) struct Replay {
+    /// What paired apps sent. Kept apart from everyone else's: a
+    /// signature only proves the sender owns a key, and anyone can make
+    /// keys, so strangers must not be able to push these out.
+    paired: Sightings,
+    strangers: Sightings,
+    /// When the daemon started, on the boot clock. A request dated
+    /// before that may have been answered by the process before this
+    /// one, whose memory is gone, so it is refused. `None` sets no
+    /// floor.
+    started: Option<Duration>,
+}
+
+/// One bounded set of sightings.
+#[derive(Default)]
+struct Sightings {
     /// Event id → expiry. What a relay redelivering its backlog hits.
     seen: HashMap<String, u64>,
     /// Sender → (its newest created_at, expiry). What a replay survives
@@ -398,11 +413,6 @@ pub(crate) struct Replay {
     /// backwards, and the mark is keyed by the verified pubkey, so a
     /// flood cannot abuse it across senders.
     watermark: HashMap<PublicKey, (u64, u64)>,
-    /// When the daemon started, on the boot clock. A request dated
-    /// before that may have been answered by the process before this
-    /// one, whose memory is gone, so it is refused. `None` sets no
-    /// floor.
-    started: Option<Duration>,
 }
 
 /// Time since boot, suspend included. `Instant` stops while the machine
@@ -444,9 +454,6 @@ impl Replay {
     /// and an unverified claim must not change what a later, honest
     /// event meets.
     fn would_admit(&self, event: &Event, now: u64) -> bool {
-        if self.seen.get(&event.id.to_string()).is_some_and(|&expires| expires > now) {
-            return false;
-        }
         let created_at = event.created_at.as_secs();
         // The future side goes first: created_at is the sender's
         // number, and only a bounded one is safe to add to.
@@ -461,11 +468,31 @@ impl Replay {
                 return false;
             }
         }
-        !matches!(
-            self.watermark.get(&event.pubkey),
-            Some(&(newest, expires))
-                if expires > now && created_at + WATERMARK_SLACK_SECS < newest
-        )
+        // Both sets: the sender may have paired since it was seen.
+        !self.paired.refuses(event, now) && !self.strangers.refuses(event, now)
+    }
+
+    /// Remember an admitted event among its own kind of sender. Only
+    /// for an event whose signature verified.
+    fn record(&mut self, event: &Event, now: u64, paired: bool) {
+        match paired {
+            true => self.paired.record(event, now),
+            false => self.strangers.record(event, now),
+        }
+    }
+}
+
+impl Sightings {
+    /// Whether the event is a duplicate, or backwards in its sender's
+    /// time. The caller has already bounded its created_at.
+    fn refuses(&self, event: &Event, now: u64) -> bool {
+        self.seen.get(&event.id.to_string()).is_some_and(|&expires| expires > now)
+            || matches!(
+                self.watermark.get(&event.pubkey),
+                Some(&(newest, expires))
+                    if expires > now
+                        && event.created_at.as_secs() + WATERMARK_SLACK_SECS < newest
+            )
     }
 
     /// Remember an admitted event. Only for an event whose signature
@@ -701,7 +728,7 @@ impl Bunker {
         if event.verify().is_err() {
             return Plan::Ignore;
         }
-        self.replay.record(event, now);
+        self.replay.record(event, now, self.is_paired(&event.pubkey));
         // The sender's own budget: past the burst there is no queue —
         // the worker is one thread, and a delay for one app is a
         // delay for every app behind it. The shed is silence here and
@@ -2168,8 +2195,10 @@ mod tests {
         for forged in forgeries(&captured, now + 110) {
             assert!(matches!(bunker.plan(&forged), Plan::Ignore));
         }
-        assert!(bunker.replay.seen.is_empty(), "a forgery took a dedup slot");
-        assert!(bunker.replay.watermark.is_empty(), "a forgery moved the watermark");
+        for sightings in [&bunker.replay.paired, &bunker.replay.strangers] {
+            assert!(sightings.seen.is_empty(), "a forgery took a dedup slot");
+            assert!(sightings.watermark.is_empty(), "a forgery moved the watermark");
+        }
         assert!(bunker.rate.is_empty(), "a forgery opened a rate bucket");
 
         // The one token in the budget is still the real sender's.
@@ -2187,7 +2216,7 @@ mod tests {
             let request =
                 app.request_event_at(&bunker, "once", NostrConnectMethod::Ping, &[], now + ahead);
             assert!(replay.would_admit(&request, now));
-            replay.record(&request, now);
+            replay.record(&request, now, true);
             for later in 0..=(FRESHNESS_WINDOW_SECS + FUTURE_DRIFT_SECS + 5) {
                 assert!(
                     !replay.would_admit(&request, now + later),
@@ -2195,6 +2224,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_flood_from_strangers_cannot_make_a_paired_request_replayable() {
+        let (mut bunker, secret) = bunker_for_tests();
+        let app = App::new();
+        bunker.plan(&app.connect(&bunker, &secret));
+        let request =
+            app.request_event_with_id(&bunker.public_key(), "real", NostrConnectMethod::Ping, &[]);
+        assert!(matches!(bunker.plan(&request), Plan::Answer(_)));
+
+        // Anyone can sign a well-formed event under a key made for it,
+        // so the flood passes verification. Junk content is enough.
+        let bunker_pubkey = bunker.public_key();
+        for i in 0..(REPLAY_CACHE_MAX + 500) {
+            let junk = EventBuilder::new(Kind::NostrConnect, format!("junk {i}"))
+                .tag(Tag::public_key(bunker_pubkey))
+                .finalize(&Keys::generate())
+                .unwrap();
+            bunker.plan(&junk);
+        }
+        assert!(matches!(bunker.plan(&request), Plan::Ignore), "the flood reopened a replay");
     }
 
     #[test]
@@ -2219,7 +2270,7 @@ mod tests {
 
     #[test]
     fn the_replay_cache_sheds_to_its_bound_under_a_flood() {
-        let mut replay = Replay::default();
+        let mut replay = Sightings::default();
         let now = unix_now();
         // Twice the bound in fresh first sightings, room made after
         // each: the shed keeps the map under its ceiling.
