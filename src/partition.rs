@@ -758,6 +758,7 @@ conf=""
 # and a loop device attached makes the next attempt fail for a different
 # reason than the first one did, which is how an afternoon disappears.
 cleanup() {
+    status=$?
     umount -R "$mnt" 2>/dev/null || true
     # Not tidiness: that subvolume holds the image layer carrying the
     # account's password hash, and it must not survive the install.
@@ -782,6 +783,13 @@ cleanup() {
 @CLOSE@    rm -f "${conf:-}" 2>/dev/null || true
     rmdir "$mnt" "$fsmnt" 2>/dev/null || true
     if [ -n "$loop" ]; then losetup -d "$loop" 2>/dev/null || true; fi
+    # A service that starts while /var/tmp is on the target keeps its
+    # private /tmp there, in its own mount namespace, where nothing
+    # above can unmount it. Until that service stops, the next attempt
+    # cannot partition the disk, and sfdisk does not say why.
+    if [ "$status" -ne 0 ]; then
+        echo "kuma: the install failed. Restart before you try again: the disk may still be in use." >&2
+    fi
 }
 trap cleanup EXIT
 
@@ -973,6 +981,19 @@ mod tests {
     /// Most of these tests are about the disk, not the settings.
     fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -> String {
         super::install_script(plan, encrypt, swap_mib, &Settings::default())
+    }
+
+    /// Retrying can fail with nothing but sfdisk's complaint about a disk
+    /// in use. The status is read first: every command after it sets its own.
+    #[test]
+    fn a_failed_install_says_to_restart() {
+        let layout = plan(64 << 30, true, &Sizes::DEFAULT).unwrap();
+        let script = install_script(&layout, true, None);
+        let (_, body) = script.split_once("cleanup() {\n").unwrap();
+        assert_eq!(body.lines().next().unwrap().trim(), "status=$?");
+        let (cleanup, _) = body.split_once("\n}\n").unwrap();
+        assert!(cleanup.contains(r#"if [ "$status" -ne 0 ]; then"#));
+        assert!(cleanup.contains("Restart before you try again"));
     }
 
     /// bootc tells bootupd to update the firmware, which deletes any entry
