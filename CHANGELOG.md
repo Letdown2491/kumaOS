@@ -174,6 +174,11 @@ disks again, restores that pick the right backup, and a smaller image.
   "staging kuma-files.desktop: it is not beside the running kuma". The
   file was in `/usr/share`, where kuma didn't look. `kuma upgrade` was
   not affected, so use it to get this fix.
+- **`kuma-nostr import` can read an exported key.** It never passed the
+  passphrase to the bunker, so importing an `ncryptsec` always failed,
+  in the desktop's signer too. Files made by `kuma-nostr export` are
+  fine and can be imported now. `kuma-nostr import < FILE` asks for the
+  passphrase.
 - **kuma no longer removes your own Tailscale mappings.** Since 44.12.0,
   a machine that enabled `tailscaled.service` but not `nostr.serve` ran
   `tailscale serve off` at every boot. That removed everything served on

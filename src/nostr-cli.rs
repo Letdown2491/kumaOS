@@ -11,7 +11,7 @@
 //! `destroy` survivable on purpose), `unlock`, `lock`, `status`,
 //! `destroy`. Pairing, prompts and the bunker ride the same socket.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 
 #[derive(Parser)]
@@ -299,16 +299,23 @@ fn read_secret() -> Result<String> {
     Ok(trimmed)
 }
 
-/// The ncryptsec's other half, by the same road as the secret: a
-/// terminal prompts with echo off, a pipe is read as one line.
+/// The ncryptsec's other half. A terminal prompts with echo off, and a
+/// pipe is read as one line. An exported file holds only the key, so
+/// `import < FILE` ends before the passphrase: that asks on the
+/// controlling terminal, which `prompt_password` opens itself.
 fn read_passphrase() -> Result<String> {
     use std::io::IsTerminal;
+    const PROMPT: &str = "the passphrase the ncryptsec was wrapped with: ";
+    let mut line = String::new();
     let passphrase = if std::io::stdin().is_terminal() {
-        rpassword::prompt_password("the passphrase the ncryptsec was wrapped with: ")?
-    } else {
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line)?;
+        rpassword::prompt_password(PROMPT)?
+    } else if std::io::stdin().read_line(&mut line)? > 0 {
         line
+    } else {
+        rpassword::prompt_password(PROMPT).context(
+            "an ncryptsec needs its passphrase: run this in a terminal, or send the passphrase \
+             as the second line",
+        )?
     };
     let trimmed = passphrase.trim().to_string();
     if trimmed.is_empty() {
@@ -375,11 +382,18 @@ enum Road {
 /// The secret's one road is stdin; an `ncryptsec` takes a second.
 fn import_request() -> Result<String> {
     let secret = read_secret()?;
-    let mut mode = format!(r#"{{"how":"import","secret":{}}}"#, json_string(&secret));
-    if secret.starts_with("ncryptsec1") {
-        mode.push_str(&format!(r#","passphrase":{}"#, json_string(&read_passphrase()?)));
+    let passphrase = secret.starts_with("ncryptsec1").then(read_passphrase).transpose()?;
+    Ok(import_line(&secret, passphrase.as_deref()))
+}
+
+/// The passphrase goes inside `mode`. Beside it, the daemon's parser
+/// skips it, so no ncryptsec could be imported before 45.9.0.
+fn import_line(secret: &str, passphrase: Option<&str>) -> String {
+    let mut mode = serde_json::json!({"how": "import", "secret": secret});
+    if let Some(passphrase) = passphrase {
+        mode["passphrase"] = passphrase.into();
     }
-    Ok(format!(r#"{{"cmd":"setup","mode":{mode}}}"#))
+    serde_json::json!({"cmd": "setup", "mode": mode}).to_string()
 }
 
 /// Why the daemon refused, if it did.
@@ -621,6 +635,24 @@ fn bunker_verb_render(value: &serde_json::Value, qr: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read by the daemon's own parser, because it skips a field it
+    /// doesn't expect: a passphrase in the wrong place just vanished.
+    #[test]
+    fn the_daemon_gets_the_passphrase_an_import_sends() {
+        use kuma::nostr::protocol::{decode, Request, SetupMode};
+        let read = |line: &str| match decode(line).unwrap() {
+            Request::Setup { mode: SetupMode::Import { secret, passphrase } } => {
+                (secret, passphrase)
+            }
+            other => panic!("not an import: {other:?}"),
+        };
+        assert_eq!(
+            read(&import_line("ncryptsec1abc", Some("it's \"16\" characters"))),
+            ("ncryptsec1abc".to_string(), Some("it's \"16\" characters".to_string()))
+        );
+        assert_eq!(read(&import_line("nsec1abc", None)), ("nsec1abc".to_string(), None));
+    }
 
     #[test]
     fn an_app_is_listed_with_the_key_its_verbs_need() {
