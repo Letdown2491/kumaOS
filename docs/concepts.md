@@ -181,20 +181,21 @@ enter from the registry, or from a local build?
   update` full rebuild catches those up. The resolution lands in
   `kuma.lock`'s `release` slot, so `git diff kuma.lock` tells both
   stories: the base move (`update`) and the release move (`upgrade`).
-- **A headless machine** has no release tier to fetch; `kuma update`
-  remains its path.
+- **A COSMIC or headless machine** has no published image to upgrade to.
+  `kuma update` gets Fedora's updates; a newer kumaOS needs a build with
+  a newer kuma.
 
 The release an upgrade fetches is inferred, and the inference says itself
 before anything moves: a registry origin is followed as-is; a local build
-infers from the declared desktop (`niri` tracks the published `niri` tag,
-`cosmic` the `cosmic` tag). `kuma upgrade --check` costs one registry
+infers from the declared desktop (`niri` tracks the published `niri` tag;
+`cosmic` would track a `cosmic` tag, but none is published yet). `kuma upgrade --check` costs one registry
 metadata read and builds nothing.
 
 The moving tag moves when the release does: pushing a `v*` tag publishes
-both tiers through the staging/prove/promote pipeline (each tier's image
-is boot-validated from the registry before its tag moves), so a release
-and its fetchable images are the same event. A red leg fails the tag
-run with the moving tags untouched — an upgrade on the previous release
+the niri image through the staging/prove/promote pipeline (it is
+boot-validated from the registry before its tag moves), so a release
+and its fetchable image are the same event. A red leg fails the tag
+run with the moving tag untouched — an upgrade on the previous release
 keeps reading the last image that booted, never a half-published one.
 
 

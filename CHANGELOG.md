@@ -12,8 +12,8 @@ disks again, restores that pick the right backup, and a smaller image.
   Run `kuma upgrade --yes` in a terminal, without `sudo`, and restart.
   Then `kuma --version` should say 45.9.0. Later releases need the same
   command, so `kuma upgrade --check` says when there is one. `kuma
-  upgrade` doesn't cover machines without a desktop: build the image
-  with the new kuma instead.
+  upgrade` only works where an image is published, and only niri's is.
+  On COSMIC or without a desktop, build with the new kuma instead.
 - **Tailscale, Trayscale and `git-core-doc` leave the niri example.** A
   machine that follows the published niri image without its own
   declaration loses all three. The COSMIC example drops Trayscale and
