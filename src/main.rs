@@ -1343,7 +1343,9 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
         );
     } else if sudo_note_warrants(
         implicit,
-        resolved == cwd.join("kuma.toml"),
+        // The path is also what comes back when there is no file at all,
+        // and then there is nothing to warn about.
+        resolved == cwd.join("kuma.toml") && present(&resolved),
         std::env::var_os("SUDO_USER").is_some(),
         unsafe { libc::geteuid() } == 0,
     ) {
