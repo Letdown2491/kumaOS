@@ -27,8 +27,11 @@ disks again, restores that pick the right backup, and a smaller image.
 - **COSMIC is deprecated.** `desktop = "cosmic"` still works, but a
   later release will remove it. Use `desktop = "niri"` instead. `kuma
   check` and image builds say so.
-- **Building an image now needs GitHub**, for htree. So does building a
-  live ISO with a desktop, for Zen.
+- **Building an image now downloads htree from GitHub.** This includes
+  `kuma update` and the desktop's Update button. If GitHub can't be
+  reached, the build may fail, but the running system doesn't change.
+  `kuma upgrade` doesn't need this download. Building a live ISO with a
+  desktop also downloads Zen from GitHub. Neither needs a GitHub account.
 
 ### Security
 
