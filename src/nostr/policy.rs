@@ -149,6 +149,12 @@ pub struct Paired {
     /// `None` is an app in good standing.
     #[serde(default)]
     pub revoked_at: Option<u64>,
+    /// Un-revoked, and not back yet: it takes a fresh URI. Saved,
+    /// because the bunker pairs every app on this list when it is
+    /// armed, and an unlock is enough to arm it. Left out when false,
+    /// so a list with nobody waiting reads as it always did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_uri: bool,
     /// How many requests the app has made — the list's second line,
     /// the shape Signet's app card carries. A count is not a history:
     /// the log is where the asks are named.
@@ -663,7 +669,7 @@ impl Engine {
             // the flag, a reconnect that taught the pairing its name
             // wrote it to memory only and a restart forgot it. The
             // unchanged path persists nothing.
-            let mut filled = false;
+            let mut filled = std::mem::take(&mut paired.needs_uri);
             if paired.name.is_none() {
                 filled |= name.is_some();
                 paired.name = name;
@@ -696,6 +702,7 @@ impl Engine {
             perms,
             url,
             revoked_at: None,
+            needs_uri: false,
             request_count: 0,
             last_used_at: None,
         });
@@ -756,6 +763,16 @@ impl Engine {
         true
     }
 
+    /// Make an un-revoked app wait for a fresh URI again: the pairing
+    /// that cleared it never reached the app.
+    pub fn needs_uri_again(&self, app: &str) {
+        let mut inner = self.inner.lock().expect("the policy lock");
+        if let Some(paired) = inner.apps.iter_mut().find(|p| p.pubkey == app) {
+            paired.needs_uri = true;
+            self.persist_apps(&mut inner);
+        }
+    }
+
     /// Clear a tombstone: the person un-revoked. The way back in is a
     /// freshly minted URI — the app's original secret burned at its
     /// first connect — so the un-revoke opens the door without
@@ -770,6 +787,7 @@ impl Engine {
             return false;
         }
         paired.revoked_at = None;
+        paired.needs_uri = true;
         self.record_log(
             &mut inner,
             LogEntry {

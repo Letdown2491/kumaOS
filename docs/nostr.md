@@ -168,8 +168,9 @@ Three verbs, two outcomes:
 
 - `revoke` tombstones the pairing. The app is refused whatever it sends,
   the record stays so it can't sneak back with a cached secret, and
-  `unrevoke` brings it back (with a freshly minted URI; the original
-  burned on first use).
+  `unrevoke` lets it pair again with a freshly minted URI (the original
+  burned on first use). Until it does, its requests are still refused,
+  after a restart as well. It keeps the level it had.
 - `delete` removes the record outright. A fresh URI can pair the same app
   again.
 - An app's own `logout` is a delete the app asked for.

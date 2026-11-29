@@ -875,7 +875,8 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                         "this app is revoked; unrevoke it before pairing again"
                     ));
                 }
-                let already_paired = existing.is_some();
+                let waiting = existing.as_ref().is_some_and(|a| a.needs_uri);
+                let already_paired = existing.is_some() && !waiting;
                 match self.bunker.as_mut().expect("checked").start_handshake(&uri) {
                     Ok((handshake, parts)) => {
                         if let Some(pool) = self.pool.as_mut() {
@@ -926,7 +927,13 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                                 if let Some(bunker) = self.bunker.as_mut() {
                                     bunker.evict(&parts.client_pubkey.to_string());
                                 }
-                                self.engine.delete(&parts.client_pubkey.to_string());
+                                // An un-revoked app had a record before
+                                // this, and goes back to waiting.
+                                if waiting {
+                                    self.engine.needs_uri_again(&client_hex);
+                                } else {
+                                    self.engine.delete(&client_hex);
+                                }
                             }
                             return err_response(anyhow!("the handshake was not published: {e}"));
                         }
@@ -1121,7 +1128,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                         // secret, which is the one thing revocation
                         // exists to refuse.
                         bunker.mark_revoked(&pubkey);
-                    } else {
+                    } else if !paired.needs_uri {
                         seeded.push(pubkey);
                     }
                 }
@@ -1885,6 +1892,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unrevoked_app_needs_a_fresh_uri_even_after_a_restart() {
+        use nostr::nips::nip46::NostrConnectMethod;
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, SETUP).await;
+        let app = Keys::generate();
+        let hex = app.public_key().to_string();
+        daemon.engine.pair_with_metadata(&app.public_key(), None, None, None, None);
+        daemon.engine.set_level(&hex, super::super::policy::Level::Trust).unwrap();
+        say(&mut daemon, &format!(r#"{{"cmd":"revoke","app":"{hex}"}}"#)).await;
+        say(&mut daemon, &format!(r#"{{"cmd":"unrevoke","app":"{hex}"}}"#)).await;
+        let paired = |d: &Daemon<_>| d.bunker.as_ref().unwrap().is_paired(&app.public_key());
+        assert!(!paired(&daemon));
+
+        // Each of these arms the bunker from the saved list again.
+        daemon.handle(Request::Lock).await;
+        daemon.handle(Request::Unlock).await;
+        assert!(!paired(&daemon), "unlocking paired it");
+        drop(daemon);
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(!paired(&daemon), "restarting paired it");
+
+        // With a live secret it pairs, and stays paired.
+        let bunker = daemon.bunker.as_ref().unwrap().public_key();
+        let secret = daemon.vault.outstanding()[0].secret.clone();
+        let connect = request_from(
+            &app,
+            &bunker,
+            NostrConnectMethod::Connect,
+            vec![bunker.to_string(), secret],
+        );
+        let plan = daemon.plan_bunker_event(&connect);
+        assert!(matches!(plan, Some(crate::nostr::bunker::Plan::Paired { .. })), "{plan:?}");
+        drop(daemon);
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(paired(&daemon), "a fresh URI is the way back in, for good");
+    }
+
+    #[tokio::test]
     async fn a_damaged_pairing_list_is_kept_and_pairs_nothing() {
         use nostr::nips::nip46::NostrConnectMethod;
         let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
@@ -2354,6 +2402,27 @@ mod tests {
         );
         let bunker = daemon.bunker.as_ref().expect("the armed bunker");
         assert!(bunker.is_paired(&client), "the pre-existing session stays intact");
+    }
+
+    #[tokio::test]
+    async fn a_failed_connect_leaves_an_unrevoked_app_waiting() {
+        let mut daemon = daemon().await;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        let client = Keys::generate().public_key();
+        daemon.engine.pair_with_metadata(&client, Some("existing".into()), None, None, None);
+        daemon.engine.revoke(&client.to_string());
+        daemon.engine.unrevoke(&client.to_string());
+        daemon.pool = None;
+
+        let uri = format!("nostrconnect://{client}?relay=wss%3A%2F%2Frelay.example&secret=x");
+        let response =
+            daemon.handle(decode(&format!(r#"{{"cmd":"connect","uri":"{uri}"}}"#)).unwrap()).await;
+        assert!(matches!(response, Response::Err(_)));
+        let apps = daemon.engine.apps();
+        assert!(apps.len() == 1 && apps[0].needs_uri, "{apps:?}");
+        daemon.handle(Request::Lock).await;
+        daemon.handle(Request::Unlock).await;
+        assert!(!daemon.bunker.as_ref().unwrap().is_paired(&client));
     }
 
     #[tokio::test]
