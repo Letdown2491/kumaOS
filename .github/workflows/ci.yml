@@ -21,19 +21,12 @@ on:
         description: "Run the heavy VM battery (boot, install, iso, delta, fallback)"
         type: boolean
         default: true
-  # A dependency becomes vulnerable on the day the advisory lands, not on
-  # the day someone next touches the code. Pushes alone would mean a
-  # quiet week is indistinguishable from a clean one, so the audit gets a
-  # heartbeat. The image job opts out of it below: nothing it builds
-  # changes while the tree sits still.
-  #
-  # The daily entry is the boot job's heartbeat, and it exists for the
-  # opposite reason to the weekly one. Nothing kuma builds changes while
-  # the tree sits still, but the base it builds *on* moves without anyone
-  # pushing: a Fedora update can break a boot on a tree that was green
-  # yesterday. Jobs tell the two apart by matching github.event.schedule.
+  # Two things change while this tree sits still. A dependency becomes
+  # vulnerable on the day the advisory lands, and a Fedora update can
+  # break a boot that was green yesterday. So the audit and the heavy
+  # tier both run daily. The image job opts out below: nothing it builds
+  # changes.
   schedule:
-    - cron: "0 6 * * 1"
     - cron: "0 5 * * *"
 
 env:
@@ -62,17 +55,9 @@ permissions:
   contents: read
 
 jobs:
-  # Which run is this. Four jobs below gate on "a push or the daily cron,
-  # but not the weekly audit", and each used to re-type the schedule
-  # string. Changing the time in the `schedule:` block above would have
-  # left all four matching nothing: both crons would run only the cheap
-  # jobs, the daily boot heartbeat would stop, and the workflow would
-  # stay green, because a skipped job is a green job.
-  #
-  # A job rather than an `env:` value, because `env` is not available in
-  # a job-level `if:` and actionlint says so. The cost is one runner
-  # start ahead of the slow jobs; it does not gate `test`, which is what
-  # a pull request waits on.
+  # Whether the heavy jobs run. One job decides, so they cannot each
+  # decide differently. A skipped job is a green job, so a wrong answer
+  # would go unnoticed.
   when:
     runs-on: ubuntu-24.04
     # a guard job that takes 3s
@@ -81,9 +66,6 @@ jobs:
       heavy: ${{ steps.q.outputs.heavy }}
     steps:
       - id: q
-        env:
-          DAILY_CRON: "0 5 * * *"
-          WEEKLY_CRON: "0 6 * * 1"
         run: |
           set -euo pipefail
           # The tier switch. The heavy VM battery (boot, install, iso,
@@ -100,29 +82,11 @@ jobs:
           # sequentially, where it gates). Per-push stays the fast
           # tier: test, clippy, audit, interop, image -- about half an
           # hour to green.
-          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            echo "heavy=${{ inputs.heavy }}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${{ github.event_name }}" != schedule ]; then
-            echo "heavy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          case "${{ github.event.schedule }}" in
-            "$DAILY_CRON")  echo "heavy=true"  >> "$GITHUB_OUTPUT" ;;
-            "$WEEKLY_CRON") echo "heavy=false" >> "$GITHUB_OUTPUT" ;;
-            # Loud, because the alternative is the failure this job
-            # exists to prevent: an unrecognised schedule would answer
-            # "not daily", the slow jobs would skip, and the run would be
-            # green. Moving a cron in the block above without moving it
-            # here now reddens one cheap job instead of silently
-            # stopping the heartbeat.
-            *)
-              echo "::error::schedule '${{ github.event.schedule }}' matches neither" \
-                   "DAILY_CRON nor WEEKLY_CRON; the crons above and this job have drifted"
-              exit 1
-              ;;
-          esac
+          case "${{ github.event_name }}" in
+            workflow_dispatch) echo "heavy=${{ inputs.heavy }}" ;;
+            schedule) echo "heavy=true" ;;
+            *) echo "heavy=false" ;;
+          esac >> "$GITHUB_OUTPUT"
 
   # The siblings build, once per head (#74's Option A): kuma plus the
   # five kumaui binaries beside it, as one artifact every booting job of
@@ -367,7 +331,7 @@ jobs:
     runs-on: ubuntu-24.04
     # the real exposure here: it normally takes 12 to 14 minutes, and the default is six hours
     timeout-minutes: 45
-    # Skipped on both scheduled runs: this builds a real image with
+    # Skipped on the daily run: this builds a real image with
     # podman, and the tree it builds from is the same one it built last
     # week. The boot job below does run on the daily one, because its
     # input is the moving base rather than the tree.
@@ -869,7 +833,6 @@ jobs:
   # reason, and the ledger job below reports it. It can happen on any
   # day, so it never blocks a push.
   audit:
-    needs: when
     runs-on: ubuntu-24.04
     # 17s in practice
     timeout-minutes: 10
@@ -883,7 +846,7 @@ jobs:
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
         with:
           tool: cargo-audit
-      - run: cargo audit ${{ github.event_name == 'schedule' && needs.when.outputs.heavy == 'true' && '--deny yanked' || '' }}
+      - run: cargo audit ${{ github.event_name == 'schedule' && '--deny yanked' || '' }}
 
       # What a stranger clones must say nothing about who built it.
       #

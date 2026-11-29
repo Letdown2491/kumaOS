@@ -214,24 +214,45 @@ Before you tag a version:
 The tag has to match the version in `Cargo.toml`, and that version needs
 a section in the changelog. If not, the release stops.
 
-Pushing the tag starts two workflows at the same time, and neither waits
-for the other. `release.yml` makes the release files. `publish-tag.yml`
-builds, tests and publishes the niri image. **The release isn't finished
-until both pass.** People can't upgrade to it until the image is
-published, even if the release page is already up.
+Pushing the tag starts two workflows at the same time. `release.yml`
+makes the release files and puts them in a draft. `publish-tag.yml`
+starts `publish.yml`, which builds, tests and publishes the niri image.
+Whichever finishes last publishes the release page, so people only see a
+release when they can install it.
+
+If `publish.yml` fails, the release page stays hidden. If publishing the
+page itself fails, run that job again.
+
+**A version can't be replaced once its image or release page has been
+published.** GitHub also stops version tags from being moved or deleted.
+To fix a published version, release a new one. If the code needs a fix
+before the image is published, release a new version for that too.
+Otherwise, the release files and the image won't come from the same code.
 
 The release has five downloads: `kuma`,
 `kuma-nostrd`, `kuma-nostr`, `nip46-relay` and the live installer. Each
 one has a checksum and a signature, so there are 15 files in all. The
-release stays a draft until they're all ready, so download links never
-point to a release that's missing files. The filenames don't include a
+release page isn't published until it has all of them. The filenames don't include a
 version, so links to the latest release keep working.
+
+### Practice a release
+
+These don't publish a release or change the image tags people use:
+
+- **The release files:** run `release.yml` from a branch with
+  `attach_iso` turned on.
+- **The image:** run `publish.yml` with `promote` turned off. It builds
+  the image, signs it, and tests it using a temporary tag. Run `ci.yml`
+  on the same commit first, with the longer tests turned on. `publish.yml`
+  uses files from that run.
 
 ### Publish an image by hand
 
-Run `publish.yml` to publish one image again. **Start it from `main`, not
-from a tag.** A tag uses the workflow from when it was made, without any
-later fixes.
+Use this if the image for a tagged version wasn't published. **If the
+problem was in the workflow, and not in kuma, start `publish.yml` from
+`main`.** A tag uses the workflow from when it was made, without any
+later fixes. Before you start, check that only the workflow has changed
+since the tag.
 
 Before it publishes, it runs `scripts/publish-audit.sh`. This stops the
 image from being published if it finds accounts, a computer name, SSH

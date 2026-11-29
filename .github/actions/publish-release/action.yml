@@ -1,0 +1,87 @@
+name: publish-release
+description: >-
+  Publish a version's release page, once the page has every file and the
+  registry has that version's image.
+
+# release.yml makes the page as a draft. publish.yml puts the image on
+# the registry hours later. A page that went up first told people about
+# an update they could not install: 45.8.0's was up for nine hours.
+#
+# Both workflows end by running this, and each has finished its own half
+# by then. So whichever is second finds the other half there, whatever
+# the order, and a publish started by hand finishes the release too.
+#
+# A half that is not there yet is a notice. A question that could not be
+# asked is a failure, because the page must not stay hidden in silence.
+# Run the failed job again.
+
+inputs:
+  version:
+    description: The version to publish, without the v.
+    required: true
+  token:
+    description: >-
+      A token with `contents: write`. Without it a draft cannot be seen,
+      which looks the same as no release.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/apt-route
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        OWNER: ${{ github.repository_owner }}
+      run: |
+        set -euo pipefail
+        tag="v$VERSION"
+        repo="ghcr.io/${OWNER,,}/kuma"
+        command -v skopeo >/dev/null ||
+          { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+
+        # The whole list rather than one tag: asking for one tag cannot
+        # tell "not there" from "could not ask". publish.yml writes this
+        # tag last, after its tests, and never changes it.
+        tags=$(skopeo list-tags "docker://$repo" | jq -r '.Tags[]')
+        if ! grep -Fxq "niri-$VERSION" <<<"$tags"; then
+          echo "::notice::$tag stays a draft: $repo:niri-$VERSION is not published yet. publish.yml publishes the page when it is."
+          exit 0
+        fi
+
+        if ! release=$(gh release view "$tag" --json isDraft,assets 2>&1); then
+          if grep -q 'release not found' <<<"$release"; then
+            echo "::notice::$tag has no release page yet. release.yml publishes it when the files are ready."
+            exit 0
+          fi
+          echo "::error::cannot read the $tag release: $release"
+          exit 1
+        fi
+        if [ "$(jq -r .isDraft <<<"$release")" = false ]; then
+          echo "$tag is already published"
+          exit 0
+        fi
+
+        # A draft can be read while its files are still uploading.
+        attached=$(jq -r '.assets[].name' <<<"$release")
+        missing=""
+        for file in \
+          kuma-x86_64-unknown-linux-musl \
+          kuma-nostrd-x86_64-unknown-linux-musl \
+          kuma-nostr-x86_64-unknown-linux-musl \
+          nip46-relay-x86_64-unknown-linux-musl \
+          kuma-x86_64.iso
+        do
+          for name in "$file" "$file.sha256" "$file.bundle"; do
+            grep -Fxq "$name" <<<"$attached" || missing="$missing $name"
+          done
+        done
+        if [ -n "$missing" ]; then
+          echo "::notice::$tag stays a draft until release.yml attaches:$missing"
+          exit 0
+        fi
+
+        gh release edit "$tag" --draft=false
+        echo "published $tag"

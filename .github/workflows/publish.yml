@@ -48,26 +48,20 @@ on:
         type: choice
         options: [niri, cosmic]
         default: niri
-      allow_unsigned:
+      promote:
         description: >-
-          Publish without a cosign signature. Off by default: an unsigned
-          image can only be rebased onto with ostree-unverified-registry,
-          which verifies nothing.
+          Publish the image for real. Off is a rehearsal: it builds,
+          signs and tests the image on the staging tag, then stops
+          before any tag people use moves.
         type: boolean
-        default: false
+        default: true
 
+# Read only. Building runs other people's code, so the job that builds
+# gets nothing worth taking: no signing key, and no token that can write.
+# The jobs that push, sign and move tags ask for more below. They compile
+# nothing.
 permissions:
   contents: read
-  packages: write
-  # The validate job calls published.yml, and a reusable workflow's
-  # permissions are capped by what the caller grants at the call site.
-  # published.yml reads ci's sibling artifact for its own commit (the
-  # Option A pass, #74), which costs the `actions: read` scope — a
-  # caller that does not grant it starts up with "requesting 'actions:
-  # read', but is only allowed 'actions: none'", and the whole
-  # dispatched run dies before a job exists. 45.2.0's first publish-tag
-  # red was exactly that: the callee's new scope never met a caller.
-  actions: read
 
 # Serialized against publish-tag.yml's legs and any manual dispatch:
 # the staging tags are per-example, but the moving tags are global, and
@@ -77,25 +71,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Compose and stage. The real tags (the moving `:niri` and the pinned
-  # `:niri-$version`) are computed here but pushed nowhere; only the
-  # staging tag leaves this job.
-  publish:
+  # Every name the other jobs use. A job output ends up as text in
+  # somebody's shell, so the job that runs other people's code must not
+  # write one. This job runs none, and that one only hands on the image.
+  plan:
     runs-on: ubuntu-24.04
-    # ~2x the post-road-fix median (23.5m over the two sized runs,
-    # 42878640722 and 42923055412); the caller-wide 360-minute default
-    # sized nothing.
-    timeout-minutes: 50
+    timeout-minutes: 5
     outputs:
-      repo: ${{ steps.ref.outputs.repo }}
       example: ${{ steps.guard.outputs.example }}
+      repo: ${{ steps.ref.outputs.repo }}
       version: ${{ steps.ref.outputs.version }}
       staging: ${{ steps.ref.outputs.staging }}
       remote: ${{ steps.ref.outputs.remote }}
       pinned: ${{ steps.ref.outputs.pinned }}
-      digest: ${{ steps.push.outputs.digest }}
+      local: ${{ steps.ref.outputs.local }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The choice list above constrains the web UI only; the API hands
       # whatever it is given to the expressions below, and those
@@ -114,6 +107,74 @@ jobs:
             *) echo "::error::example must be niri or cosmic; the API does not enforce the choice list, this does" >&2; exit 1 ;;
           esac
           echo "example=$EXAMPLE" >> "$GITHUB_OUTPUT"
+
+      # Lowercased because ghcr rejects an uppercase path, and the owner
+      # here is not.
+      # Three tags, two jobs. The staging tag is where this job's image
+      # lives while the validation laps ask it questions. The moving tag
+      # (`:niri`) means "the current niri image", which is what somebody
+      # rebasing wants and is also useless for saying "the one that
+      # worked last week": every publish overwrites what it means. The
+      # pinned tag (`:niri-$version`) is the one to go back to. Both real
+      # tags are moved by the promote job, on the digest this job's push
+      # records. kuma.lock exists because kuma cares about pinning what a
+      # build came from; the images it produces had no equivalent.
+      #
+      # The version comes from Cargo.toml, so a publish cannot label
+      # itself something the binary inside it disagrees with.
+      - name: name the image
+        id: ref
+        run: |
+          set -euo pipefail
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          repo="ghcr.io/$owner/kuma"
+          {
+            echo "repo=$repo"
+            echo "version=$version"
+            echo "staging=$repo:${{ steps.guard.outputs.example }}-staging"
+            echo "remote=$repo:${{ steps.guard.outputs.example }}"
+            echo "pinned=$repo:${{ steps.guard.outputs.example }}-$version"
+            echo "local=localhost/kuma-publish:${{ steps.guard.outputs.example }}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Before the hours of work rather than after them, and only for a
+      # run that publishes. A published version never changes, so it must
+      # not be published by mistake: without its git tag, this would be
+      # whatever Cargo.toml happened to say.
+      - uses: ./.github/actions/apt-route
+        if: inputs.promote
+      - name: this version is tagged, and not published yet
+        if: inputs.promote
+        env:
+          IMAGE_REPO: ${{ steps.ref.outputs.repo }}
+          TAG: ${{ steps.guard.outputs.example }}-${{ steps.ref.outputs.version }}
+          VERSION: ${{ steps.ref.outputs.version }}
+        run: |
+          set -euo pipefail
+          git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$VERSION" || {
+            echo "::error::could not find a v$VERSION tag. Tag the release first, or turn promote off to rehearse."
+            exit 1
+          }
+          command -v skopeo >/dev/null ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+          tags=$(skopeo list-tags "docker://$IMAGE_REPO" | jq -r '.Tags[]')
+          if grep -Fxq "$TAG" <<<"$tags"; then
+            echo "::error::$TAG is already published. A published version never changes, so release a new one, or turn promote off to rehearse."
+            exit 1
+          fi
+
+  # Compose the image and hand it on as a file.
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    # The old single job took 23.5m (42878640722 and 42923055412), and
+    # this also saves and uploads the image.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -159,39 +220,9 @@ jobs:
         with:
           kuma-dir: target/release
 
-      # Lowercased because ghcr rejects an uppercase path, and the owner
-      # here is not.
-      # Three tags, two jobs. The staging tag is where this job's image
-      # lives while the validation laps ask it questions. The moving tag
-      # (`:niri`) means "the current niri image", which is what somebody
-      # rebasing wants and is also useless for saying "the one that
-      # worked last week": every publish overwrites what it means. The
-      # pinned tag (`:niri-$version`) is the one to go back to. Both real
-      # tags are moved by the promote job, on the digest this job's push
-      # records. kuma.lock exists because kuma cares about pinning what a
-      # build came from; the images it produces had no equivalent.
-      #
-      # The version comes from Cargo.toml, so a publish cannot label
-      # itself something the binary inside it disagrees with.
-      - name: name the image
-        id: ref
-        run: |
-          set -euo pipefail
-          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          repo="ghcr.io/$owner/kuma"
-          {
-            echo "repo=$repo"
-            echo "version=$version"
-            echo "staging=$repo:${{ steps.guard.outputs.example }}-staging"
-            echo "remote=$repo:${{ steps.guard.outputs.example }}"
-            echo "pinned=$repo:${{ steps.guard.outputs.example }}-$version"
-            echo "local=localhost/kuma-publish:${{ steps.guard.outputs.example }}"
-          } >> "$GITHUB_OUTPUT"
-
       # Composes its own base, so this is the long step. The declaration
       # is a committed example precisely because it declares no [user] and
-      # no hostname; the audit below is what enforces that rather than
+      # no hostname; the audit publish job is what enforces that rather than
       # trusting the file to stay that way.
       # Three attempts, because every failure tonight was Fedora's own
       # infra flapping under the compose — fcix mirrors serving stale
@@ -204,8 +235,8 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             if ./target/release/kuma build \
-              --config "examples/${{ steps.guard.outputs.example }}.toml" \
-              --tag "${{ steps.ref.outputs.local }}"; then
+              --config "examples/${{ needs.plan.outputs.example }}.toml" \
+              --tag "${{ needs.plan.outputs.local }}"; then
               break
             fi
             [ "$attempt" -lt 3 ] || exit 1
@@ -220,6 +251,70 @@ jobs:
             sleep 120
           done
 
+      # podman compresses the layers as it saves them, so the artifact's
+      # own zip would only cost time.
+      - name: save the image
+        run: |
+          podman save --format oci-archive -o image.tar "${{ needs.plan.outputs.local }}"
+          ls -lh image.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-image
+          path: image.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  # Check the image, stage it and sign it. The real tags (the moving
+  # `:niri` and the pinned `:niri-$version`) are pushed nowhere here;
+  # only the staging tag leaves this job.
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      repo: ${{ needs.plan.outputs.repo }}
+      example: ${{ needs.plan.outputs.example }}
+      version: ${{ needs.plan.outputs.version }}
+      remote: ${{ needs.plan.outputs.remote }}
+      pinned: ${{ needs.plan.outputs.pinned }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The same room the build needed: the archive, and what it unpacks to.
+      - name: reclaim the runner's disk
+        shell: bash
+        run: |
+          echo "free before: $(df -BG / | awk 'NR==2{print $4}')"
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /usr/local/share/boost \
+            /usr/local/share/EnhancedPython \
+            /usr/local/share/powershell \
+            /opt/ghc /usr/local/.ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/hostedtoolcache/go \
+            /opt/hostedtoolcache/PyPy
+          sudo docker image prune -af 2>/dev/null || true
+          echo "free after:  $(df -BG / | awk 'NR==2{print $4}')"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-image
+      - name: load the image
+        run: |
+          set -euo pipefail
+          podman load -i image.tar
+          rm image.tar
+          podman image exists "${{ needs.plan.outputs.local }}"
+
       # Before the registry, never after. A published image cannot be
       # unpublished from anybody who already pulled it.
       - name: audit for personal information
@@ -230,7 +325,7 @@ jobs:
         # replaces also swallowed their own output, so when the query
         # failed the audit died wordlessly -- a gate that fails red must
         # fail with a name.
-        run: ./scripts/publish-audit.sh "${{ steps.ref.outputs.local }}"
+        run: ./scripts/publish-audit.sh "${{ needs.plan.outputs.local }}"
 
       # Pinned to the cosign 2.6 line, not the installer's default: v4 of
       # this action installs cosign v3, and cosign v3 changed where
@@ -247,7 +342,6 @@ jobs:
       # migration moves the fleet across. release.yml's installer is not
       # pinned: it signs blobs keylessly, which has no attachment path.
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        if: ${{ !inputs.allow_unsigned }}
         with:
           cosign-release: v2.6.5
 
@@ -258,23 +352,17 @@ jobs:
       # write access whether or not the package is public, and the failure
       # without this arrives at the one step that cannot be rehearsed.
       - name: log in to ghcr
-        env:
-          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
         run: |
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          if [ "$ALLOW_UNSIGNED" != "true" ]; then
-            echo "${{ secrets.GITHUB_TOKEN }}" \
-              | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
-          fi
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      # Refused rather than warned about. An image people rebase onto
-      # without a signature is one they cannot verify at all, and a
-      # workflow that quietly publishes the weaker thing is how that
-      # becomes permanent. `allow_unsigned` makes it a decision.
+      # Refused, with no way around it. Every kuma machine refuses an
+      # unsigned image from this registry, so publishing one would stop
+      # all of their updates.
       - name: require a signing key
-        if: ${{ !inputs.allow_unsigned }}
         env:
           KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
         run: |
@@ -283,7 +371,7 @@ jobs:
             echo "Generate one with 'cosign generate-key-pair', add the private"
             echo "half as COSIGN_PRIVATE_KEY and its password as"
             echo "COSIGN_PASSWORD, and commit the public half so machines can"
-            echo "verify. Or re-run with allow_unsigned to publish anyway."
+            echo "verify."
             exit 1
           fi
 
@@ -305,17 +393,16 @@ jobs:
           # validation laps key off. The staging shape's first run
           # (2026-10-10) pushed with no local retag and died here:
           # "image not known", before a byte moved.
-          podman tag "${{ steps.ref.outputs.local }}" "${{ steps.ref.outputs.staging }}"
+          podman tag "${{ needs.plan.outputs.local }}" "${{ needs.plan.outputs.staging }}"
           # Chunked layers are what a client's partial pulls are made
           # of: bootc fetches only the chunks a machine is missing, and
           # the delta lane's scaffold pull dedups the same way (#49's
           # ruling). The digest the signature and the laps key off is
           # the chunked manifest's, computed here — not assumed.
-          podman push --compression-format zstd:chunked --digestfile digest.txt "${{ steps.ref.outputs.staging }}"
+          podman push --compression-format zstd:chunked --digestfile digest.txt "${{ needs.plan.outputs.staging }}"
           echo "digest=$(cat digest.txt)" >> "$GITHUB_OUTPUT"
 
       - name: sign
-        if: ${{ !inputs.allow_unsigned }}
         env:
           COSIGN_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
@@ -337,7 +424,7 @@ jobs:
           # signature, and a signature on a tag says nothing about which
           # bytes were signed. The digest comes from the push itself.
           retry cosign sign --key env://COSIGN_KEY --yes \
-            "${{ steps.ref.outputs.staging }}@${{ steps.push.outputs.digest }}"
+            "${{ needs.plan.outputs.staging }}@${{ steps.push.outputs.digest }}"
 
       # By TAG, with the committed public key: exactly the command
       # SECURITY.md gives a stranger, run against the registry rather
@@ -353,22 +440,21 @@ jobs:
       # what was signed. The staging tag is the tag that exists here.
       - uses: ./.github/actions/apt-route
       - name: verify the way a stranger would
-        if: ${{ !inputs.allow_unsigned }}
         run: |
           set -euo pipefail
           command -v skopeo >/dev/null || sudo apt-get install -y -qq skopeo
           cosign verify --key cosign.pub \
-            "${{ steps.ref.outputs.staging }}" >/dev/null
-          echo "verified: ${{ steps.ref.outputs.staging }}"
+            "${{ needs.plan.outputs.staging }}" >/dev/null
+          echo "verified: ${{ needs.plan.outputs.staging }}"
           # The chunked push's payoff lives in the layer annotations a
           # partial pull reads: the blobs surviving the registry is not
           # enough if the TOC annotations do not. The road that pays
           # for the push checks them the way a stranger's client would
           # — from the registry's stored bytes, not local memory of
           # the build (#49's ruling, condition 2).
-          skopeo inspect --raw "docker://${{ steps.ref.outputs.staging }}" |
+          skopeo inspect --raw "docker://${{ needs.plan.outputs.staging }}" |
             jq -e '[.layers[] | select(([(.annotations // {}) | keys[] | select(startswith("io.github.containers.zstd-chunked"))] | length) == 0)] | length == 0' >/dev/null ||
-            { echo "::error::the registry copy of ${{ steps.ref.outputs.staging }} lost the zstd-chunked layer annotations; partial pulls cannot happen" >&2; exit 1; }
+            { echo "::error::the registry copy of ${{ needs.plan.outputs.staging }} lost the zstd-chunked layer annotations; partial pulls cannot happen" >&2; exit 1; }
           echo "the registry copy carries the chunked TOC annotations"
 
   # The registry question can only change when the registry changes, so
@@ -385,6 +471,13 @@ jobs:
   # change.
   validate:
     needs: publish
+    # A called workflow gets no more than its caller grants. published.yml
+    # reads ci's sibling artifact for its own commit, which is `actions:
+    # read`. Without it the whole run dies before a job exists, which was
+    # 45.2.0's first publish-tag red.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/published.yml
     with:
       image: ${{ needs.publish.outputs.repo }}@${{ needs.publish.outputs.digest }}
@@ -411,16 +504,21 @@ jobs:
   # own command run against the tags the stranger uses.
   promote:
     needs: [publish, validate]
+    if: inputs.promote
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
     # checkout + cosign + a registry move: 12s observed on both sized
     # runs. The 5-minute floor is ci.yml's smallest; the sign-off's
     # tools must not be what a hung runner waits on all night.
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        if: ${{ !inputs.allow_unsigned }}
         with:
           cosign-release: v2.6.5
 
@@ -455,11 +553,31 @@ jobs:
           VERSION: ${{ needs.publish.outputs.version }}
         run: |
           set -euo pipefail
+          # A version that is out never changes: docs/contract.md promises
+          # it. `plan` asked this hours ago, and another run may have
+          # published since. The list, because asking for one tag cannot
+          # tell "not there" from "could not ask".
+          #
+          # The version's tag is written last, so finding it with this
+          # digest means this job already finished. It stops there: a
+          # newer release may be out, and moving the tags again would
+          # take everybody back to this one.
+          tags=$(./crane ls "$IMAGE_REPO")
+          if grep -Fxq "$EXAMPLE-$VERSION" <<<"$tags"; then
+            have=$(./crane digest "$IMAGE_REPO:$EXAMPLE-$VERSION")
+            if [ "$have" != "$DIGEST" ]; then
+              echo "::error::$EXAMPLE-$VERSION is already published as $have. A published version never changes, so release a new one."
+              exit 1
+            fi
+            echo "$EXAMPLE-$VERSION is already this image; nothing to move"
+            exit 0
+          fi
+          # The version's tag goes last. It is also how the
+          # publish-release action knows this job finished.
           ./crane tag "$IMAGE_REPO@$DIGEST" "$EXAMPLE"
           ./crane tag "$IMAGE_REPO@$DIGEST" "$EXAMPLE-$VERSION"
 
       - name: verify the way a stranger would
-        if: ${{ !inputs.allow_unsigned }}
         env:
           REMOTE: ${{ needs.publish.outputs.remote }}
           PINNED: ${{ needs.publish.outputs.pinned }}
@@ -474,7 +592,6 @@ jobs:
         env:
           REMOTE: ${{ needs.publish.outputs.remote }}
           PINNED: ${{ needs.publish.outputs.pinned }}
-          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
         run: |
           # shellcheck disable=SC2016  # Actions substitutes its own
           # expressions before the shell runs, so single quotes here are
@@ -488,12 +605,27 @@ jobs:
             echo '`'"$REMOTE"'`  (moves)'
             echo '`'"$PINNED"'`  (pinned)'
             echo
-            if [ "$ALLOW_UNSIGNED" = "true" ]; then
-              echo "**Unsigned.** Rebasing onto it verifies nothing."
-            fi
             echo "Rebase from an atomic Fedora with:"
             echo
             echo '```'
             echo "sudo bootc switch $REMOTE"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The image is out, so its release page can be. If release.yml is not
+  # done yet, it publishes the page itself.
+  release:
+    needs: [publish, promote]
+    if: needs.publish.outputs.example == 'niri'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/publish-release
+        with:
+          version: ${{ needs.publish.outputs.version }}
+          token: ${{ github.token }}

@@ -1587,91 +1587,124 @@ pub(crate) mod tests {
         );
     }
 
-    /// SECURITY.md says every release asset is signed with Sigstore, and
-    /// that sentence has already been false once: the ISO was wired up
-    /// unsigned and it took a person reading the workflow to notice. A
-    /// claim in the file people read before trusting you should not
-    /// depend on somebody re-reading a workflow every time an asset is
-    /// added, so the workflow answers for itself here.
-    ///
-    /// Every file handed to `gh release create` or `gh release upload`
-    /// has to be something `cosign sign-blob` signed, or one of the two
-    /// files that ride along with a signed one: its checksum and its
-    /// bundle.
+    /// One job of a workflow, as text.
+    fn workflow_job<'a>(workflow: &'a str, name: &str) -> &'a str {
+        let jobs = workflow.split_once("\njobs:\n").expect("a workflow has jobs").1;
+        let heading = format!("  {name}:\n");
+        let start = if jobs.starts_with(&heading) {
+            0
+        } else {
+            jobs.find(&format!("\n{heading}")).unwrap_or_else(|| panic!("no {name} job")) + 1
+        };
+        let job = &jobs[start..];
+        let end = job
+            .match_indices("\n  ")
+            .map(|(at, _)| at)
+            .find(|at| job[at + 3..].starts_with(|c: char| c.is_ascii_lowercase()))
+            .unwrap_or(job.len());
+        &job[..end]
+    }
+
+    fn workflow(path: &str) -> String {
+        std::fs::read_to_string(format!("{}/.github/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// SECURITY.md says every file in a release is signed. Signing and
+    /// attaching read one list, so a file cannot have only one of them,
+    /// and nothing else attaches a file. The page is published once it
+    /// has every file in that list, so the action that publishes it has
+    /// to name the same ones.
     #[test]
     fn every_release_asset_is_signed() {
-        let workflow = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/.github/workflows/release.yml"
-        ))
-        .unwrap();
-
-        // What the signing steps produce a bundle for. Two shapes: the
-        // ISO signs with a single-quoted --bundle on its own line, and
-        // the binaries sign in a loop over the BINARIES env list, where
-        // the --bundle is double-quoted inside — no line names an asset,
-        // the list line names all of them. Reading the same line the
-        // workflow does is the point: a binary added to BINARIES is
-        // signed, attached, and checked by the same stroke.
-        let mut signed: Vec<String> = workflow
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix("--bundle '"))
-            .filter_map(|r| r.split_once(".bundle'"))
-            .map(|(base, _)| base.to_string())
-            .collect();
-        if workflow.contains("for bin in $BINARIES") {
-            let binaries = workflow
-                .lines()
-                .find_map(|l| l.trim().strip_prefix("BINARIES: "))
-                .expect("the sign step loops over $BINARIES but the list is gone");
-            signed.extend(binaries.split_whitespace().map(String::from));
-        }
-        assert!(
-            !signed.is_empty(),
-            "no cosign sign-blob bundle found; has the signing step moved?"
-        );
-
-        let check = |asset: &str| {
-            let base = asset.trim_end_matches(".sha256").trim_end_matches(".bundle");
-            assert!(
-                signed.iter().any(|s| s == base),
-                "{base} is attached to a release but nothing signs it; SECURITY.md says every release asset is signed"
-            );
+        let text = workflow("workflows/release.yml");
+        let job = workflow_job(&text, "release");
+        let step = |name: &str| {
+            let (_, rest) = job.split_once(&format!("- name: {name}\n")).expect(name);
+            rest.split("\n      - ").next().unwrap().to_string()
         };
-
-        // The attach lists ride backslash continuations after a
-        // `gh release create` or `gh release upload` line, one file per
-        // line, quoted (the ISO site) or bare (the binary site). Flags
-        // ride the same continuations and are not files; --notes ends
-        // the list, because the heredoc it opens is prose this parser
-        // must not read. The first quoted argument to either verb is
-        // the tag, not a file — this test has been quietly blind to the
-        // binary list before: its first version read only quoted
-        // tokens, and the bare list never got checked at all.
-        let mut in_list = false;
-        for line in workflow.lines() {
-            let t = line.trim();
-            let continues = t.ends_with('\\');
-
-            let cmd =
-                t.strip_prefix("gh release create").or_else(|| t.strip_prefix("gh release upload"));
-            if let Some(rest) = cmd {
-                for asset in rest.split('\'').skip(1).step_by(2).skip(1) {
-                    check(asset);
-                }
-                in_list = continues;
-                continue;
+        let sign = step("sign");
+        assert!(
+            sign.contains(r#"sign-blob --yes --bundle "$file.bundle" "$file""#)
+                && sign.contains("done < ../files.txt"),
+            "the sign step no longer signs each file in the list: {sign}"
+        );
+        let draft = step("make the draft release");
+        assert!(
+            draft.contains(r#"assets+=("dist/$file" "dist/$file.sha256" "dist/$file.bundle")"#)
+                && draft.contains("done < files.txt"),
+            "the release no longer attaches exactly what is in the list: {draft}"
+        );
+        assert_eq!(draft.matches(r#""${assets[@]}""#).count(), 2, "the create and the upload");
+        let attaching = ["gh release upload", "gh release create"];
+        for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+            if attaching.iter().any(|verb| line.starts_with(verb)) {
+                assert!(draft.contains(line), "a file is attached outside the list: {line}");
             }
+        }
 
-            if in_list {
-                let t = t.trim_end_matches('\\').trim();
-                let asset = t.strip_prefix('\'').and_then(|r| r.strip_suffix('\''));
-                let asset = asset.unwrap_or(t);
-                if !t.starts_with("--") && !asset.is_empty() && !asset.contains(' ') {
-                    check(asset);
+        let value = |key: &str| {
+            text.lines().find_map(|l| l.trim().strip_prefix(key)).expect("the key is there")
+        };
+        let target = value("TARGET: ");
+        let mut files: Vec<String> =
+            value("BINARIES: ").split_whitespace().map(|b| format!("{b}-{target}")).collect();
+        assert!(step("list the files").contains("echo kuma-x86_64.iso >> files.txt"));
+        files.push("kuma-x86_64.iso".into());
+        let action = workflow("actions/publish-release/action.yml");
+        let (_, list) = action.split_once("for file in \\\n").expect("the action lists the files");
+        let named: Vec<&str> = list
+            .lines()
+            .map(|l| l.trim().trim_end_matches('\\').trim())
+            .take_while(|l| *l != "do")
+            .collect();
+        assert_eq!(named, files, "the publish-release action waits for the wrong files");
+    }
+
+    /// Compiling runs the build scripts of every crate. So the jobs that
+    /// do it cannot write anything or sign, and the jobs that can do not
+    /// compile. Their names come from a job that runs no build code,
+    /// because an output becomes text in the shell that reads it.
+    #[test]
+    fn the_jobs_that_build_cannot_publish() {
+        let builds = ["cargo build", "cargo test", "/actions/kuma-shell", "smoke.sh", "kuma build"];
+        for (file, plan, publishers) in [
+            ("release.yml", "plan", &["release"][..]),
+            ("publish.yml", "plan", &["publish", "promote", "release"][..]),
+        ] {
+            let text = workflow(&format!("workflows/{file}"));
+            let head = text.split_once("\njobs:\n").unwrap().0;
+            assert!(head.contains("\npermissions:\n  contents: read\n"), "{file} starts read only");
+            assert!(!head.contains(": write"), "{file} gives every job a write token");
+            assert!(!text.contains("allow_unsigned"), "{file} can publish an unsigned image");
+
+            let jobs = text.split_once("\njobs:\n").unwrap().1;
+            let names = jobs.lines().filter_map(|l| {
+                let name = l.strip_prefix("  ")?.strip_suffix(':')?;
+                name.starts_with(|c: char| c.is_ascii_lowercase()).then_some(name)
+            });
+            let mut seen = 0;
+            for name in names {
+                seen += 1;
+                let code: String = workflow_job(&text, name)
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with('#'))
+                    .map(|l| format!("{l}\n"))
+                    .collect();
+                let built = builds.iter().find(|b| code.contains(**b));
+                if publishers.contains(&name) {
+                    assert!(code.contains(": write"), "{file}: {name} publishes nothing");
+                    assert!(built.is_none(), "{file}: {name} can publish, and runs {built:?}");
+                } else {
+                    assert!(!code.contains(": write"), "{file}: {name} has a write token");
+                    assert!(!code.contains("secrets."), "{file}: {name} has a secret");
                 }
-                in_list = continues;
+                if name == plan {
+                    assert!(built.is_none(), "{file}: {plan} runs {built:?}");
+                } else if built.is_some() {
+                    assert!(!code.contains("    outputs:\n"), "{file}: {name} sets a job output");
+                }
             }
+            assert!(seen > publishers.len() + 1, "{file}: found only {seen} jobs");
         }
     }
 
@@ -1708,7 +1741,7 @@ pub(crate) mod tests {
         // The pinned tag scheme: <tier>-<version>, tier niri because the
         // tag road is niri-only, version from Cargo.toml in both.
         assert!(
-            release.contains(":niri-${{ steps.what.outputs.version }}"),
+            release.contains(":niri-${{ needs.plan.outputs.version }}"),
             "the release page should verify the image's pinned tag, not a shape publish.yml never pushed"
         );
         assert!(
@@ -1725,7 +1758,7 @@ pub(crate) mod tests {
             "the release page should verify the image against the committed public key"
         );
         assert!(
-            release.contains("/raw/${{ steps.what.outputs.tag }}/cosign.pub"),
+            release.contains("/raw/${{ needs.plan.outputs.tag }}/cosign.pub"),
             "the page should hand over the key from the tag that names the code that shipped"
         );
         assert!(

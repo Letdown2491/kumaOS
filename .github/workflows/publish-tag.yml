@@ -47,8 +47,9 @@
 # at a time. It is also gentler on the validation battery, which is
 # the long half of a leg.
 #
-# release.yml fires on the same tag push and runs in parallel; the two
-# share nothing. Its ISO is composed from this tree by the packaged
+# release.yml fires on the same tag push and runs in parallel. It leaves
+# the release page as a draft, and whichever of it and publish.yml
+# finishes last publishes the page (see the publish-release action). Its ISO is composed from this tree by the packaged
 # kuma, not pulled from the registry, so it neither waits for these
 # publishes nor makes them wait for it.
 name: publish-tag
@@ -212,7 +213,7 @@ jobs:
               sleep 60
               waited=$((waited + 60))
             done
-            echo "::error::the ${example} leg failed (run ${run_id}). The moving tags did not move: publish.yml promotes only after its validation laps, and a red lap leaves the tags on the last image that booted. Fix, then re-dispatch publish.yml for this tier by hand — from main, not from this tag: a leg runs this tag's own workflow code, so fixes that landed after the cut never apply to it, and this run's badge stays red regardless of the release's fate." >&2
+            echo "::error::the ${example} leg failed (run ${run_id}). If its promote job did not run, the moving tags did not move and they still name the last image that booted. If only its release job failed, the image is published: run that job again. Otherwise fix it, then re-dispatch publish.yml for this tier by hand — from main, not from this tag: a leg runs this tag's own workflow code, so fixes that landed after the cut never apply to it, and this run's badge stays red regardless of the release's fate." >&2
             exit 1
           }
 

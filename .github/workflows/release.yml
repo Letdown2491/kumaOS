@@ -28,11 +28,12 @@ on:
         default: false
         type: boolean
 
+# Read only. Compiling runs the build scripts of every crate, and a test
+# runs all of their code, so the jobs that do either get nothing worth
+# taking. The one job that signs and publishes asks for more below. It
+# compiles nothing.
 permissions:
-  contents: write
-  # Keyless signing: cosign trades this token for a short-lived certificate
-  # instead of anyone holding a private key.
-  id-token: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -45,13 +46,20 @@ env:
   BINARIES: kuma kuma-nostrd kuma-nostr nip46-relay
 
 jobs:
-  release:
+  # Every name and version the other jobs use. A job output ends up as
+  # text in somebody's shell, so the jobs that run other people's code
+  # must not write one. This job runs none, and they only hand on files.
+  plan:
     runs-on: ubuntu-24.04
-    # ~2x the post-road-fix median for the ISO-carrying shape (44.1m
-    # over 42923027602 and 42852312575, heaviest observed 50.4m); the
-    # rolling channel's no-ISO shape rides the same ceiling and has
-    # never needed a tenth of it.
-    timeout-minutes: 90
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.what.outputs.image }}
+      version: ${{ steps.what.outputs.version }}
+      name: ${{ steps.what.outputs.name }}
+      tag: ${{ steps.what.outputs.tag }}
+      title: ${{ steps.what.outputs.title }}
+      publish: ${{ steps.what.outputs.publish }}
+      attach_iso: ${{ steps.what.outputs.attach_iso }}
     env:
       # Whether a release carries the live ISO, decided in one place.
       #
@@ -59,12 +67,13 @@ jobs:
       # ref decides and not the event. Keyed on the push event, a manual
       # run on a tag published the release without its ISO, and that
       # broke the download link for everybody. Every other run reads its
-      # input. The literal is what to change to stop attaching the ISO;
-      # the steps at the end of this job say what has to be true for it
-      # to stay on.
+      # input. A release page is not published without its ISO (see the
+      # publish-release action), so turning this off means changing both.
       ATTACH_ISO: ${{ github.ref_type == 'tag' && 'true' || inputs.attach_iso }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: work out what this build is
         id: what
@@ -81,6 +90,7 @@ jobs:
           {
             echo "image=ghcr.io/$owner/kuma"
             echo "version=$version"
+            echo "attach_iso=$ATTACH_ISO"
           } >> "$GITHUB_OUTPUT"
           # The asset name carries no version on purpose. A versioned
           # filename would make releases/latest/download/<name> change
@@ -111,6 +121,15 @@ jobs:
             # which is where a build that is not a release belongs.
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
@@ -155,10 +174,8 @@ jobs:
         run: cargo build --locked --release --target "$TARGET"
 
       - name: package
-        id: pkg
         run: |
           set -euo pipefail
-          name='${{ steps.what.outputs.name }}'
           # The layer's binaries ride the same packaging as the tool
           # that stages them into images: every compose stages
           # kuma-nostrd, kuma-nostr and nip46-relay from beside the
@@ -175,7 +192,141 @@ jobs:
             # release.
             "./${bin}-${TARGET}" --version
           done
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-binaries
+          path: |
+            *-x86_64-unknown-linux-musl
+            *-x86_64-unknown-linux-musl.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  # ci.yml builds and boots this ISO on a daily cron and a heavy
+  # dispatch, which is where its failures belong. A tag always builds it,
+  # and the release page is not published without it. Running this
+  # workflow by hand with attach_iso, from a branch, builds it without
+  # releasing anything.
+  iso:
+    needs: [plan, build]
+    if: needs.plan.outputs.attach_iso == 'true'
+    runs-on: ubuntu-24.04
+    # ~2x the old single job's median with the ISO (44.1m over
+    # 42923027602 and 42852312575, heaviest 50.4m).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-binaries
+      - name: make the binaries executable again
+        run: chmod +x ./*-"${TARGET}"
+
+      - uses: ./.github/actions/kvm
+
+      # The ISO's image is composed by the packaged kuma, so the shell is
+      # staged at the workspace root beside it rather than beside a cargo
+      # target.
+      - uses: ./.github/actions/kuma-shell
+        with:
+          kuma-dir: .
+
+      - name: live ISO
+        # No QEMU_VGA/QEMU_DISPLAY pins: the step rides smoke.sh's
+        # defaults, which carry the display facts. The pins this
+        # replaces were the vnc-era pairing (a connected connector with
+        # no 3D) that bc4f4e1's virgl fix missed — the one qemu site
+        # no pre-tag run exercises, so nothing could catch it before
+        # a release run paid for it.
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          # `kuma build` bakes whichever kuma is running into the image it
+          # builds, so this is what decides which binary the ISO installs
+          # with. It is the packaged release artifact rather than a fresh
+          # `cargo build`, which would be a debug binary carrying
+          # /home/runner paths that publish-audit.sh fails an image for,
+          # and would be a second compile of code already built above.
+          #
+          # The layer's binaries ride beside it, ALWAYS since the layer
+          # ships in every image: the staging gate reads each sibling's
+          # --version from this directory, and the packaged assets carry
+          # target suffixes the gate does not know. Linked, not copied —
+          # a link answers as its target, and the bytes are already here.
+          for bin in kuma-nostrd kuma-nostr nip46-relay; do
+            ln -s "${bin}-${TARGET}" "$bin"
+          done
+          KUMA=./${{ needs.plan.outputs.name }} ./scripts/smoke.sh --iso --keep niri
+          # Unversioned for the same reason the binary is, and the reason
+          # binds harder here: this is the asset the install guide links, so
+          # `releases/latest/download/kuma-x86_64.iso` has to keep meaning
+          # the current ISO. The version is not lost. The release page
+          # carries the tag and the installed system says it in
+          # PRETTY_NAME.
+          name="kuma-x86_64.iso"
+          mv vm-smoke/niri-iso/KUMA.iso "$name"
+          sha256sum "$name" > "$name.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-iso
+          path: |
+            kuma-x86_64.iso
+            kuma-x86_64.iso.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job with anything to steal. It signs the files the others
+  # made and attaches them. It never compiles or runs one of them.
+  #
+  # `!cancelled()` because the ISO job is skipped on a push to main, and
+  # a skipped need would skip this too. On main this is the rehearsal:
+  # the same build, files and signature as a tag, and no release.
+  release:
+    needs: [plan, build, iso]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.iso.result == 'success' || needs.iso.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      # Keyless signing: cosign trades this token for a short-lived
+      # certificate instead of anyone holding a private key.
+      id-token: write
+    env:
+      ATTACH_ISO: ${{ needs.plan.outputs.attach_iso }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: unsigned-*
+          merge-multiple: true
+          path: dist
+
+      # One list, which signing and attaching both read, so a file cannot
+      # be attached without being signed. SECURITY.md promises that of
+      # every file. The checksums are made again here, which also proves
+      # each file arrived as it was built.
+      - name: list the files
+        run: |
+          set -euo pipefail
+          for bin in $BINARIES; do
+            echo "${bin}-${TARGET}"
+          done > files.txt
+          if [ "$ATTACH_ISO" = true ]; then
+            echo kuma-x86_64.iso >> files.txt
+          fi
+          cd dist
+          while read -r file; do
+            sha256sum -c "$file.sha256"
+          done < ../files.txt
 
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
@@ -186,6 +337,7 @@ jobs:
       # notes cannot be corrected once people have them, so this uses the
       # form that will still be current later.
       - name: sign
+        working-directory: dist
         run: |
           set -euo pipefail
           # The sign steps are where a third-party service sits in the
@@ -206,34 +358,21 @@ jobs:
             done
             return 1
           }
-          for bin in $BINARIES; do
-            retry cosign sign-blob --yes --bundle "${bin}-${TARGET}.bundle" "${bin}-${TARGET}"
-          done
+          while read -r file; do
+            # </dev/null, or cosign could read the rest of the list.
+            retry cosign sign-blob --yes --bundle "$file.bundle" "$file" </dev/null
+          done < ../files.txt
 
-      # A build from main is not a release, so it does not get one. It is
-      # still the whole release path up to this point — same test, same
-      # target, same packaging, same signature — which is what makes every
-      # push to main a rehearsal of what a tag will do. The artifact keeps
-      # the binary reachable for anyone who wants main before a tag, and
-      # expires on its own instead of accumulating on the releases page.
+      # A build from main is not a release, so it does not get one. The
+      # artifact keeps it reachable for anyone who wants main before a
+      # tag, and expires on its own.
       - name: keep the build without releasing it
-        if: steps.what.outputs.publish != 'true'
+        if: needs.plan.outputs.publish != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ steps.pkg.outputs.name }}
-          path: |
-            kuma-x86_64-unknown-linux-musl
-            kuma-x86_64-unknown-linux-musl.sha256
-            kuma-x86_64-unknown-linux-musl.bundle
-            kuma-nostrd-x86_64-unknown-linux-musl
-            kuma-nostrd-x86_64-unknown-linux-musl.sha256
-            kuma-nostrd-x86_64-unknown-linux-musl.bundle
-            kuma-nostr-x86_64-unknown-linux-musl
-            kuma-nostr-x86_64-unknown-linux-musl.sha256
-            kuma-nostr-x86_64-unknown-linux-musl.bundle
-            nip46-relay-x86_64-unknown-linux-musl
-            nip46-relay-x86_64-unknown-linux-musl.sha256
-            nip46-relay-x86_64-unknown-linux-musl.bundle
+          name: ${{ needs.plan.outputs.name }}
+          path: dist/
+          compression-level: 0
           if-no-files-found: error
 
       # The notes used to be identical for every release, so the page a
@@ -242,10 +381,10 @@ jobs:
       # shipping generic notes. That is what keeps the file from rotting:
       # a release cannot be cut without writing one.
       - name: release notes
-        if: steps.what.outputs.publish == 'true'
+        if: needs.plan.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          heading='## ${{ steps.what.outputs.tag }}'
+          heading='## ${{ needs.plan.outputs.tag }}'
           # Prefix match, so the heading can carry a date. Anchored with
           # index() rather than a regex because a version is full of dots.
           awk -v h="$heading" '
@@ -291,71 +430,54 @@ jobs:
             function flush() { if (buf != "") { print buf; buf = "" } }
           ' section.md > reflowed.md && mv reflowed.md section.md
 
-      # Created as a draft and published at the very end of this job.
-      #
-      # `releases/latest/download/<name>` resolves against the newest
-      # release and does not fall back to an older one, and the
-      # walkthrough now makes that URL step one of installing kuma. A
-      # release that exists without its ISO is therefore not a smaller
-      # release, it is a broken front door for everybody, and it would
-      # stay broken for the forty minutes this job spends building the
-      # ISO even when nothing goes wrong.
-      #
-      # A draft is invisible to `latest`, so the previous release keeps
-      # answering that URL until this one is complete. If the ISO fails,
-      # the draft stays a draft with the binary already attached, which is
-      # a release waiting for a decision rather than a page nobody can
-      # install from.
+      # Always a draft. `releases/latest/download/<name>` answers for the
+      # newest published release and never an older one, so a page
+      # without its ISO would break the download link for everybody. A
+      # draft is invisible to it. It stays one until the image is on the
+      # registry too: see the publish-release action.
       #
       # No --target here, though the tag naming an exact commit is the
       # point: gh's release create with --target against a commit hash is
       # refused with "Resource not accessible by integration" no matter
-      # what the token's permissions say — declared write, the repo's
-      # default set to write, write-all, all refused, and the same call
-      # with a personal token or without the flag goes through
-      # (cli/cli#9514, still open after two years). The flag is inert on
-      # this flow anyway: the tag already exists when the run starts, and
-      # target_commitish only names where GitHub should create a tag that
-      # does not exist.
-      - name: publish
-        if: steps.what.outputs.publish == 'true'
+      # what the token's permissions say (cli/cli#9514). The flag is
+      # inert on this flow anyway: the tag already exists when the run
+      # starts.
+      - name: make the draft release
+        if: needs.plan.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          # The re-run door: a tag whose release already exists — the tag
-          # force-moved and the road re-run, measured on 44.13.0's night —
-          # must not meet `gh release create` carrying assets, because gh
-          # answers the occupied tag with a SECOND, untagged draft that
-          # quietly keeps the binaries where nobody can find them, while
-          # the ISO and the undraft land on the release the tag already
-          # had: the page ships ISO-only and reads as complete. An
-          # existing release takes the same files by clobber-upload; a
-          # fresh tag takes the draft create, as below.
-          assets=(
-            kuma-x86_64-unknown-linux-musl \
-            kuma-x86_64-unknown-linux-musl.sha256 \
-            kuma-x86_64-unknown-linux-musl.bundle \
-            kuma-nostrd-x86_64-unknown-linux-musl \
-            kuma-nostrd-x86_64-unknown-linux-musl.sha256 \
-            kuma-nostrd-x86_64-unknown-linux-musl.bundle \
-            kuma-nostr-x86_64-unknown-linux-musl \
-            kuma-nostr-x86_64-unknown-linux-musl.sha256 \
-            kuma-nostr-x86_64-unknown-linux-musl.bundle \
-            nip46-relay-x86_64-unknown-linux-musl \
-            nip46-relay-x86_64-unknown-linux-musl.sha256 \
-            nip46-relay-x86_64-unknown-linux-musl.bundle
-          )
-          if gh release view '${{ steps.what.outputs.tag }}' >/dev/null 2>&1; then
-            gh release upload '${{ steps.what.outputs.tag }}' "${assets[@]}" --clobber
-          else
-            gh release create '${{ steps.what.outputs.tag }}' \
+          assets=()
+          while read -r file; do
+            assets+=("dist/$file" "dist/$file.sha256" "dist/$file.bundle")
+          done < files.txt
+
+          # A run that is repeated must not create a second draft, which
+          # is what gh does with a tag that has one. It fills in the draft
+          # that is there. A page people can already see is left alone.
+          if draft=$(gh release view '${{ needs.plan.outputs.tag }}' --json isDraft --jq .isDraft 2>view.err); then
+            if [ "$draft" != true ]; then
+              echo "::error::${{ needs.plan.outputs.tag }} is already published, and its files do not change. Release a new version instead." >&2
+              exit 1
+            fi
+            gh release upload '${{ needs.plan.outputs.tag }}' "${assets[@]}" --clobber
+            exit 0
+          fi
+          # Only "there is none" may create one. Any other answer could be
+          # hiding the draft that is there.
+          if ! grep -q 'release not found' view.err; then
+            cat view.err >&2
+            echo "::error::cannot tell whether ${{ needs.plan.outputs.tag }} already has a release" >&2
+            exit 1
+          fi
+          gh release create '${{ needs.plan.outputs.tag }}' \
               --draft \
-              --title '${{ steps.what.outputs.title }}' \
+              --title '${{ needs.plan.outputs.title }}' \
               --notes "$(cat section.md; cat <<'NOTES'
           Static `x86_64` binary, no runtime dependencies.
 
           ```console
-          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.what.outputs.tag }}/${{ steps.pkg.outputs.name }}
-          $ chmod +x ${{ steps.pkg.outputs.name }} && sudo mv ${{ steps.pkg.outputs.name }} /usr/local/bin/kuma
+          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/${{ needs.plan.outputs.name }}
+          $ chmod +x ${{ needs.plan.outputs.name }} && sudo mv ${{ needs.plan.outputs.name }} /usr/local/bin/kuma
           ```
 
           The image build stages the layer's three binaries from beside
@@ -363,9 +485,9 @@ jobs:
           install to the same place:
 
           ```console
-          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.what.outputs.tag }}/kuma-nostrd-x86_64-unknown-linux-musl
-          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.what.outputs.tag }}/kuma-nostr-x86_64-unknown-linux-musl
-          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.what.outputs.tag }}/nip46-relay-x86_64-unknown-linux-musl
+          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/kuma-nostrd-x86_64-unknown-linux-musl
+          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/kuma-nostr-x86_64-unknown-linux-musl
+          $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/nip46-relay-x86_64-unknown-linux-musl
           $ chmod +x kuma-nostrd-x86_64-unknown-linux-musl kuma-nostr-x86_64-unknown-linux-musl nip46-relay-x86_64-unknown-linux-musl
           $ sudo mv kuma-nostrd-x86_64-unknown-linux-musl /usr/local/bin/kuma-nostrd
           $ sudo mv kuma-nostr-x86_64-unknown-linux-musl /usr/local/bin/kuma-nostr
@@ -376,10 +498,10 @@ jobs:
 
           ```console
           $ cosign verify-blob \
-              --bundle ${{ steps.pkg.outputs.name }}.bundle \
+              --bundle ${{ needs.plan.outputs.name }}.bundle \
               --certificate-identity '${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}' \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              ${{ steps.pkg.outputs.name }}
+              ${{ needs.plan.outputs.name }}
           ```
 
           The image this release publishes verifies with the committed
@@ -387,8 +509,8 @@ jobs:
           enforces on update:
 
           ```console
-          $ curl -sSLO ${{ github.server_url }}/${{ github.repository }}/raw/${{ steps.what.outputs.tag }}/cosign.pub
-          $ cosign verify --key cosign.pub ${{ steps.what.outputs.image }}:niri-${{ steps.what.outputs.version }}
+          $ curl -sSLO ${{ github.server_url }}/${{ github.repository }}/raw/${{ needs.plan.outputs.tag }}/cosign.pub
+          $ cosign verify --key cosign.pub ${{ needs.plan.outputs.image }}:niri-${{ needs.plan.outputs.version }}
           ```
 
           The moving tag is the convenience and the digest is the proof;
@@ -396,7 +518,7 @@ jobs:
           command against that digest pins the bytes:
 
           ```console
-          $ cosign verify --key cosign.pub ${{ steps.what.outputs.image }}@sha256:<digest the verify above printed>
+          $ cosign verify --key cosign.pub ${{ needs.plan.outputs.image }}@sha256:<digest the verify above printed>
           ```
 
           Built from `${{ github.sha }}`.
@@ -419,136 +541,13 @@ jobs:
           fi
           )" \
             "${assets[@]}"
-          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # Everything below runs *after* the release object exists, and that
-      # ordering is the point: building the ISO means a full image build
-      # and a QEMU boot with a serial-console assertion, so putting it
-      # ahead of `publish` meant a live session that failed to reach a
-      # desktop left nothing behind at all. This way the binary, its
-      # checksum and its bundle are already attached and waiting when the
-      # ISO is asked for, and the draft above is what keeps that
-      # half-assembled state out of anyone's way.
-      #
-      # On since v0.11.0, and the condition for that was a run history
-      # rather than a decision: ci.yml builds and boots this ISO on a
-      # daily cron and a heavy dispatch, which is where its failures
-      # belong, and it went green there before a tag was ever allowed to
-      # depend on it. Turn it off by flipping the `&& 'true'` in `env`
-      # above back to `&& 'false'` if that job starts being flaky, because
-      # a 1.8 GB asset is not worth a release that cannot be cut.
-      #
-      # Read through `env` rather than `inputs.attach_iso` directly
-      # because a tag is a `push` event, and the `inputs` context is empty
-      # for those: defaults declared under workflow_dispatch and
-      # workflow_call never materialise there. Testing the input alone
-      # meant the documented way to switch this on could not affect the
-      # only trigger that actually cuts a release.
-      - uses: ./.github/actions/kvm
-        if: env.ATTACH_ISO == 'true' && steps.what.outputs.publish == 'true'
-
-      # The ISO's image is composed by the packaged kuma, so the shell is
-      # staged at the workspace root beside it rather than beside a cargo
-      # target. The gate is the ISO's own: a rolling run rehearses the
-      # release path without publishing, and there is no image at the end
-      # of it to build a shell for.
-      - uses: ./.github/actions/kuma-shell
-        if: env.ATTACH_ISO == 'true' && steps.what.outputs.publish == 'true'
+      # Last, so this half is finished before it asks about the other.
+      - name: publish the release if its image is ready
+        if: needs.plan.outputs.publish == 'true'
+        uses: ./.github/actions/publish-release
         with:
-          kuma-dir: .
-
-      - name: live ISO
-        id: iso
-        if: env.ATTACH_ISO == 'true' && steps.what.outputs.publish == 'true'
-        # No QEMU_VGA/QEMU_DISPLAY pins: the step rides smoke.sh's
-        # defaults, which carry the display facts. The pins this
-        # replaces were the vnc-era pairing (a connected connector with
-        # no 3D) that bc4f4e1's virgl fix missed — the one qemu site
-        # no pre-tag run exercises, so nothing could catch it before
-        # a release run paid for it.
-        run: |
-          set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
-          # `kuma build` bakes whichever kuma is running into the image it
-          # builds, so this is what decides which binary the ISO installs
-          # with. It is the packaged release artifact rather than a fresh
-          # `cargo build`, which would be a debug binary carrying
-          # /home/runner paths that publish-audit.sh fails an image for,
-          # and would be a second compile of code already built above.
-          #
-          # The layer's binaries ride beside it, ALWAYS since the layer
-          # ships in every image: the staging gate reads each sibling's
-          # --version from this directory, and the packaged assets carry
-          # target suffixes the gate does not know. Linked, not copied —
-          # a link answers as its target, and the bytes are already here.
-          for bin in kuma-nostrd kuma-nostr nip46-relay; do
-            ln -s "${bin}-${TARGET}" "$bin"
-          done
-          KUMA=./${{ steps.pkg.outputs.name }} ./scripts/smoke.sh --iso --keep niri
-          # Unversioned for the same reason the binary is, and the reason
-          # binds harder here: this is the asset getting-started links, so
-          # `releases/latest/download/kuma-x86_64.iso` has to keep meaning
-          # the current ISO. The version is not lost. The release page
-          # carries the tag and the installed system says it in
-          # PRETTY_NAME.
-          name="kuma-x86_64.iso"
-          mv vm-smoke/niri-iso/KUMA.iso "$name"
-          sha256sum "$name" > "$name.sha256"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-
-      # SECURITY.md says every release asset is signed with Sigstore, and
-      # that has to stay true of the asset that becomes a bootable
-      # machine. A checksum beside the file is not a substitute: it is
-      # served from the same page, so anything that can replace one can
-      # replace the other.
-      - name: sign the live ISO
-        if: env.ATTACH_ISO == 'true' && steps.what.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          # Same retry as the binary sign step: Rekor's transient
-          # failures clear in minutes; the status page names the rest.
-          retry() {
-            local a
-            for a in 1 2 3; do
-              "$@" && return 0
-              [ "$a" = 3 ] || sleep 60
-            done
-            return 1
-          }
-          retry cosign sign-blob --yes \
-            --bundle '${{ steps.iso.outputs.name }}.bundle' \
-            '${{ steps.iso.outputs.name }}'
-
-      # Uploaded separately rather than templated into the file list
-      # above, because the file does not exist when the release is
-      # created and a draft is the thing being filled in. --clobber for
-      # the re-run door the publish step opens: a re-run's ISO replaces
-      # the one the previous execution attached, rather than dying on
-      # the name (44.13.0's night, again).
-      - name: attach the live ISO
-        if: env.ATTACH_ISO == 'true' && steps.what.outputs.publish == 'true'
-        run: |
-          set -euo pipefail
-          gh release upload '${{ steps.what.outputs.tag }}' \
-            '${{ steps.iso.outputs.name }}' \
-            '${{ steps.iso.outputs.name }}.sha256' \
-            '${{ steps.iso.outputs.name }}.bundle' \
-            --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      # The release becomes real here, complete, in one step. Anything
-      # above that failed leaves a draft holding whatever did get
-      # attached, which is visible to whoever cut the tag and to nobody
-      # else: `latest` still answers with the previous release, so the
-      # download URL in the walkthrough keeps working while this is
-      # sorted out. Finish it by hand with `gh release edit <tag>
-      # --draft=false` once you know what happened.
-      - name: publish the release
-        if: steps.what.outputs.publish == 'true'
-        run: gh release edit '${{ steps.what.outputs.tag }}' --draft=false
-        env:
-          GH_TOKEN: ${{ github.token }}
+          version: ${{ needs.plan.outputs.version }}
+          token: ${{ github.token }}
