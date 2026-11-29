@@ -2,6 +2,176 @@
 
 ## Unreleased
 
+Security fixes for the nostr bunker, a `kuma install` that works on real
+disks again, restores that pick the right backup, and a smaller image.
+
+**Before you update:**
+
+- **Tailscale, Trayscale and `git-core-doc` leave the niri example.** A
+  machine that follows the published niri image without its own
+  declaration loses all three. The COSMIC example drops Trayscale and
+  `git-core-doc`. To keep one, name it in your declaration. For
+  Tailscale, add `tailscale` to `rpm` and `tailscaled.service` to
+  `[services]` `enable`. Homebrew's tailscale does not set up that
+  service. `git help <command>` needs `git-core-doc`.
+- **The first unlock ties your pairings to the key it finds.** If you
+  ever destroyed or replaced your identity, run `kuma-nostr apps`
+  first. Revoke any app you no longer want.
+- **Building an image now needs GitHub**, for htree. So does building a
+  live ISO with a desktop, for Zen.
+
+### Security
+
+- **The bunker checks an event's signature before it acts on it.** A
+  relay could resend a captured request with a new id and date, or use
+  up a paired app's rate limit.
+- **Answered requests stay answered.** The replay memory now survives a
+  lock, an unlock and a rotation. After a restart, requests dated
+  before it are refused, so an app has to send those again. Strangers
+  can no longer fill the memory that protects paired apps.
+- **Locking no longer waits for relays.** A relay that stopped
+  responding could leave the key in memory and block other commands.
+- **Pairings belong to one identity.** A new key, or a destroy, unpairs
+  every app and drops remembered approvals and waiting prompts. Revoked
+  apps stay revoked, at Ask. An approval for a removed app, or a request
+  sent to an earlier identity, no longer runs.
+- **An un-revoked app stays out until it uses a new URI.** It used to
+  come back at its old level after a lock and unlock, or a restart. An
+  app un-revoked by an older version still counts as paired. Revoke or
+  delete it to keep it out.
+- **Waiting requests are limited** to 32 for each app and 128 in all.
+  An app that logged out while a request waited could also stop the
+  daemon answering. If a thread panics now, the daemon exits and systemd
+  restarts it.
+- **`nostr` moves to 0.45.8 (#131)**, where NIP-44 checks its MAC in
+  constant time. The other compatible dependencies are updated too.
+- **ngit moves to 3.2.0**, which checks the pairing secret a remote
+  signer returns.
+
+### Installing
+
+- **`kuma install` works on real disks again.** From 44.2.0 to 45.8.0 it
+  stopped with "0.0G is too small" on every one. Nothing was written.
+- **A disk that is part of something else is refused** before any
+  question: btrfs across several disks, ZFS, bcache, and anything that
+  is not a whole disk. Without the error above, installing to a second
+  disk of a mounted btrfs would have wiped its signature. A clone of a
+  btrfs disk is refused while the original is connected.
+- **In a terminal, install asks everything once, shows your answers, and
+  starts only when you type `erase`**, even with `--yes`. Without a
+  terminal, `--yes` still installs without asking. Without `--yes`, a
+  script still gets only the plan.
+- **It asks for the keyboard layout, the time zone and, on live media,
+  whether to keep the Wi-Fi connection.** The layout also applies to the
+  disk passphrase prompt. `--keymap` and `--timezone` answer the first
+  two. Partition sizes are no longer asked for. `--esp` and `--boot`
+  still set them.
+- **Account names that would leave nobody able to log in are refused.**
+  A missing group no longer stops the other groups and accounts. Names
+  and groups that only the image can check are checked after the disk
+  is erased.
+- **The suggested command includes every option you gave.** It used to
+  leave out `--restore` and the account options.
+- **The live ISO carries Zen instead of Firefox**, so you try the browser
+  the examples install. It is Zen's own build, with its updater off.
+  Installed machines still get the flatpak.
+- **kuma now says which media installs your own build.** The live ISO
+  can't install an image that is only on the machine that built it. The
+  older ISO, from plain `kuma iso`, carries the image. 44.2.0 said
+  `--live` would become the default in 45.0.0. It has not, and won't
+  until live media can carry the image too.
+
+### Backups and restores
+
+- **`kuma install --restore` works with the published images.** Only
+  images with `[backup]` had the restore service, so the official ISO
+  restored nothing and gave no error. Every image now has it, and
+  `restic`. Install refuses an image that can't restore, but can only
+  check after the disk is erased. Restoring does not turn backups on.
+- **A restore uses the right computer's backup.** Install asks which
+  one, or takes `--restore-host`. If you don't choose, the first boot
+  uses the only computer there, or the one with this machine's name.
+  Otherwise it restores nothing and logs the names. `kuma backup
+  --restore` uses this computer's newest backup, or stops and lists the
+  others. Computers that share a name can't be told apart.
+- **A restore preview and its command use the same backup.**
+  `--list` shows each backup's computer. Its `--json` output is
+  unchanged.
+- **A retried first-boot restore keeps newer files.** It also gives up
+  in under a minute when there is no network, and tries again at the
+  next boot. Files you deleted in between come back, and a file with an
+  older date can still be replaced.
+- **`kuma backup --init` works on a repository that already exists.**
+- **`kuma hibernate --off` no longer loses data.** It could empty
+  `/etc/fstab`, remove entries after kuma's own, or delete other files
+  in the swap subvolume. Turning hibernate on and off before a restart
+  no longer leaves the next boot trying to resume.
+
+### Commands
+
+- **`update --yes`, `switch --yes`, `upgrade` and `rollback --yes` stop
+  at once on a machine without bootc.**
+- **`upgrade --check --json` gains `status`**: `current`, `behind` or
+  `unknown`. `current` is unchanged.
+- **Under `sudo`, kuma finds your declaration** when root has none, and
+  says so. It is now used before `./kuma.toml`. `--config` still wins.
+- **`add`, `remove` and `capture` replace `kuma.toml` in one step** where
+  they can, and keep its owner and mode. `remove` takes a name out of
+  every list.
+- **Suggested commands keep `--config` and `--tag`.** An `update` preview
+  suggests `switch --yes`, which uses the image it just built.
+  `switch --tag` works when another tag was built last. On a machine
+  that follows a registry image, bare `kuma` suggests `kuma upgrade`.
+- **`kuma run` needs a command**, and refuses `/tmp` and other
+  directories that would give the sandbox your session's sockets.
+- **JSON output:** `clean` lists images that containers still use, in
+  `images_held`. `backup --restore` and `snapshot --restore` print one
+  document, when the work is done. Both `keymap` commands include `ok`
+  and `actions`. A command with no JSON output says it is ignoring
+  `--json`.
+- **`kuma-nostr`:** `apps` shows each public key and whether the app is
+  revoked or needs a new URI, and `log` shows dates. `connect` needs a
+  URI, and `level` checks its value. With `--json`, a refused command
+  exits with an error.
+- Every command has a one-line summary. The rest is in its own `--help`.
+
+### Image
+
+- **The image download is smaller.** It carried a first initramfs that a
+  later step replaced (about 234 MB), and ngit's archive (14 MB). Neither
+  was in the ISO. ngit is still installed.
+- **`git clone htree://` works.** Every image has `htree` and
+  `git-remote-htree` 0.5.2, beside `ngit` and `git-remote-nostr`. Doctor
+  checks them.
+- **PackageKit and localsearch are gone from both desktops.** PackageKit
+  can't install packages on a read-only `/usr`. If a printer needs an
+  extra driver package, add it to your declaration. Nothing started
+  localsearch, a file indexer. `upower` stays.
+
+### Fixed
+
+- **kuma no longer removes your own Tailscale mappings.** Since 44.12.0,
+  a machine that enabled `tailscaled.service` but not `nostr.serve` ran
+  `tailscale serve off` at every boot. That removed everything served on
+  port 443, though 44.12.0's notes said mappings at other paths were
+  safe. Now only the one kuma makes is removed: `/` on port 443, to its
+  relay. Mappings that were removed have to be added again.
+- **The bunker has enough memory to open its vault.** Its limit is now
+  512M. At 256M it could be killed, or swap while it held the key.
+- **A pairing list the bunker can't read is kept.** It used to be
+  replaced, which lost every pairing and revocation. Until it can be
+  read, no app is paired and none can be. `kuma-nostr status` and doctor
+  say so.
+- **Relay connections are steadier.** A message is sent once when the
+  socket is full, a flooding relay can't hold up answers, and a relay
+  that never connects keeps its longer retry delay. The bundled relay
+  no longer misses events as a client subscribes, and drops clients
+  that have gone.
+- **Flatpak and Homebrew's daily syncs count their skips separately**,
+  so one can't hold the other back on a metered connection. A forced
+  sync that fails is retried. A machine that stays metered syncs about
+  every four days. Doctor also sees daily syncs and their failures.
+
 ## v45.8.0 (2026-11-24)
 
 The quiet one: a ride, a lock fix, and the check that tells the build
