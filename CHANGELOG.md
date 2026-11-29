@@ -145,6 +145,11 @@ disks again, restores that pick the right backup, and a smaller image.
   suggests `switch --yes`, which uses the image it just built.
   `switch --tag` works when another tag was built last. On a machine
   that follows a registry image, bare `kuma` suggests `kuma upgrade`.
+- **`kuma vm` no longer needs `qemu-img`.** New disks are in
+  `raw/disk.raw`. A disk you already have keeps working until
+  `--rebuild` replaces it.
+- **`kuma vm` starts its disks with UEFI firmware.** Disks made since
+  44.2.0 need it. It comes with Fedora's `qemu-kvm`.
 - **`kuma run` needs a command**, and refuses `/tmp` and other
   directories that would give the sandbox your session's sockets.
 - **JSON output:** `clean` lists images that containers still use, in

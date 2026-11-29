@@ -176,7 +176,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Build a bootable qcow2 disk from the image and boot it in QEMU
+    /// Build a bootable disk from the image and boot it in QEMU
     Vm {
         /// Image tag to make a disk from
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -3766,10 +3766,10 @@ fn vm(tag: &str, output: &Path, no_run: bool, rebuild: bool, apply: bool) -> Res
     std::fs::create_dir_all(output)
         .with_context(|| format!("cannot create {}", output.display()))?;
     let output = std::fs::canonicalize(output)?;
-    let disk = output.join("qcow2/disk.qcow2");
+    let mut disk = vm_disk(&output);
 
     if !disk.exists() || rebuild {
-        build_disk(tag, &output)?;
+        disk = build_disk(tag, &output)?;
     } else {
         println!("Reusing existing disk {} (use --rebuild to regenerate).", disk.display());
         // A silently stale disk once cost an hour of "where's my theme":
@@ -3795,7 +3795,34 @@ fn vm(tag: &str, output: &Path, no_run: bool, rebuild: bool, apply: bool) -> Res
     boot_disk(&disk, &output)
 }
 
-fn build_disk(tag: &str, output: &Path) -> Result<()> {
+/// Where `kuma vm` keeps its disk. Not `disk.raw` beside the folder:
+/// up to 45.8.0 that was scratch, and a build that failed left half a
+/// disk there, next to a qcow2 that still worked.
+const VM_DISK: &str = "raw/disk.raw";
+
+/// Where 45.8.0 and earlier kept it, converted with a qemu-img that
+/// nothing else needed and Fedora's qemu-kvm does not bring.
+const OLD_VM_DISK: &str = "qcow2/disk.qcow2";
+
+/// The disk to boot. One made by an older kuma is somebody's running
+/// VM, so it stays in use until `--rebuild` replaces it.
+fn vm_disk(output: &Path) -> PathBuf {
+    let (disk, old) = (output.join(VM_DISK), output.join(OLD_VM_DISK));
+    if !disk.exists() && old.exists() {
+        return old;
+    }
+    disk
+}
+
+/// What qemu is told about a disk. The format is named because qemu
+/// otherwise guesses it from what the guest wrote, warns about that,
+/// and stops the guest writing to the first sector.
+fn vm_drive(disk: &Path) -> Result<String> {
+    let format = if disk.ends_with(OLD_VM_DISK) { "qcow2" } else { "raw" };
+    Ok(format!("file={},if=virtio,format={format}", path_str(disk)?))
+}
+
+fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
     // No lock record here: disk builds run as the invoking user, whose
     // store the probe reads anyway.
     let local_id = sync_image_to_root(tag, None)?;
@@ -3841,9 +3868,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         shell: baked.as_deref().and_then(baked_shell),
     };
     let ssh_key = vm_ssh_key(output);
-    let mut required = partition::REQUIRED_TOOLS.to_vec();
-    required.push(("qemu-img", "qemu-img"));
-    let missing = partition::missing_tools(&required, partition::TOOL_DIRS);
+    let missing = partition::missing_tools(partition::REQUIRED_TOOLS, partition::TOOL_DIRS);
     if !missing.is_empty() {
         bail!(
             "cannot build a disk: {} missing\n  {}\n\n\
@@ -3853,7 +3878,8 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         );
     }
     // Sparse, so the host pays nothing up front — the same deal the bib
-    // qcow2 had. 20 GiB is the headroom bib's [customizations.filesystem]
+    // qcow2 had. Scratch until the install is done, so half a disk is
+    // never booted. 20 GiB is the headroom bib's [customizations.filesystem]
     // named: image updates transiently need a few GB in the guest, and
     // the root takes what the disk has left over.
     let raw = output.join("disk.raw");
@@ -3897,20 +3923,17 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         None,
         &partition::Settings::default(),
     )?;
-    println!("Converting to qcow2 (this takes a minute)...");
-    let qcow2_dir = output.join("qcow2");
-    std::fs::create_dir_all(&qcow2_dir)
-        .with_context(|| format!("cannot create {}", qcow2_dir.display()))?;
-    let disk = qcow2_dir.join("disk.qcow2");
-    host_output(&["qemu-img", "convert", "-O", "qcow2", path_str(&raw)?, path_str(&disk)?])
-        .with_context(|| format!("cannot convert {} to qcow2", raw.display()))?;
-    // The raw intermediate has the whole system in it and the qcow2 now
-    // does too; keeping both doubles the output directory for nothing.
-    std::fs::remove_file(&raw).ok();
+    let disk = output.join(VM_DISK);
+    std::fs::create_dir_all(output.join("raw"))
+        .with_context(|| format!("cannot create {}", output.join("raw").display()))?;
+    std::fs::rename(&raw, &disk)
+        .with_context(|| format!("cannot move the new disk to {}", disk.display()))?;
+    // Only now: until here the old disk was the one that worked.
+    std::fs::remove_file(output.join(OLD_VM_DISK)).ok();
     // Stamp which image this disk came from, so a later `kuma vm` can
     // warn when the image has moved on and the disk is silently stale.
     std::fs::write(output.join("image-id"), &local_id)?;
-    Ok(())
+    Ok(disk)
 }
 
 /// The shared half of every install: the account, hostname and install
@@ -6014,9 +6037,51 @@ fn disk_image_boot_hint(disk: &Path) -> String {
     )
 }
 
+/// The UEFI firmware pairs `kuma vm` can boot with, code first. Debian
+/// and Ubuntu's 4M names, then Fedora's, then the others smoke.sh knows.
+/// The two halves have to be the same build, so they are named together.
+const OVMF: &[(&str, &str)] = &[
+    ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+    ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+    ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+    ("/usr/share/qemu/OVMF_CODE.fd", "/usr/share/qemu/OVMF_VARS.fd"),
+    ("/usr/share/edk2-ovmf/x64/OVMF_CODE.fd", "/usr/share/edk2-ovmf/x64/OVMF_VARS.fd"),
+];
+
+/// Asked of the host, because qemu runs there even when kuma does not.
+fn find_ovmf() -> Result<(&'static str, &'static str)> {
+    let there = |path: &str| host_output(&["test", "-f", path]).is_ok();
+    OVMF.iter().copied().find(|(code, vars)| there(code) && there(vars)).with_context(|| {
+        "cannot start a VM: no UEFI firmware (OVMF) found, and a kuma disk needs it to boot\n  \
+         On Fedora and kumaOS it is the edk2-ovmf package. On Debian and Ubuntu it is ovmf."
+    })
+}
+
+/// qemu's firmware arguments. Without them qemu uses a BIOS, and these
+/// disks have nothing a BIOS can start.
+fn firmware_args(code: &str, vars: &str) -> Vec<String> {
+    vec![
+        "-machine".into(),
+        "q35".into(),
+        "-drive".into(),
+        format!("if=pflash,format=raw,readonly=on,file={code}"),
+        "-drive".into(),
+        format!("if=pflash,format=raw,file={vars}"),
+    ]
+}
+
 fn boot_disk(disk: &Path, output: &Path) -> Result<()> {
+    let (code, vars_from) = find_ovmf()?;
+    // The VM writes its boot settings here, so it gets its own copy. A
+    // new one each time: the disk boots without them, and a copy from
+    // another firmware build does not.
+    let vars = output.join("OVMF_VARS.fd");
+    let vars = path_str(&vars)?;
+    host_output(&["cp", "--no-preserve=mode", vars_from, vars])
+        .context("cannot copy the UEFI firmware's settings file")?;
+    let firmware = firmware_args(code, vars);
     println!("Booting VM (console: kuma/kuma; {})...", vm_ssh_hint(output));
-    let drive = format!("file={},if=virtio", path_str(disk)?);
+    let drive = vm_drive(disk)?;
     let mut args: Vec<&str> = vec![
         // LIBGL_ALWAYS_SOFTWARE: render virgl on llvmpipe so guest GL work
         // never reaches the host GPU driver — a bad guest submission can
@@ -6051,6 +6116,7 @@ fn boot_disk(disk: &Path, output: &Path) -> Result<()> {
     // thing in prose and a VM that renders nothing is indistinguishable
     // from one that did not boot.
     args.extend(VM_GPU_ARGS);
+    args.extend(firmware.iter().map(String::as_str));
     // Mirror the host timezone into the guest (adopted at boot by
     // kuma-vm-timezone; bib ignores [customizations.timezone] for qcow2).
     let fw_cfg = host_timezone().map(|tz| format!("name=opt/org.kuma.tz,string={tz}"));
@@ -6067,6 +6133,42 @@ fn path_str(path: &Path) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// kuma's disks boot from UEFI only, and qemu starts a BIOS unless it
+    /// is told otherwise. 44.2.0 to 45.8.0 did not tell it.
+    #[test]
+    fn a_vm_boots_with_uefi_firmware() {
+        let args = firmware_args("/code.fd", "/vars.fd").join(" ");
+        assert!(args.contains("if=pflash,format=raw,readonly=on,file=/code.fd"));
+        assert!(args.contains("if=pflash,format=raw,file=/vars.fd"));
+        for (code, vars) in OVMF {
+            assert_eq!(code.replace("CODE", "VARS"), *vars, "a pair has to be one build");
+        }
+    }
+
+    /// A disk an older kuma made stays in use, and so does its format.
+    /// Scratch from a build that failed is never booted.
+    #[test]
+    fn a_vm_keeps_its_old_disk_until_a_new_one_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path();
+        let touch = |name: &str| {
+            let path = out.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        touch("disk.raw");
+        assert_eq!(vm_disk(out), out.join(VM_DISK));
+        assert!(!vm_disk(out).exists());
+
+        touch(OLD_VM_DISK);
+        assert_eq!(vm_disk(out), out.join(OLD_VM_DISK));
+        assert!(vm_drive(&vm_disk(out)).unwrap().ends_with(",format=qcow2"));
+
+        touch(VM_DISK);
+        assert_eq!(vm_disk(out), out.join(VM_DISK));
+        assert!(vm_drive(&vm_disk(out)).unwrap().ends_with(",format=raw"));
+    }
 
     /// The invoking-user read (#120) is only as good as its getent
     /// parse: a wrong field would point the store probe at the wrong

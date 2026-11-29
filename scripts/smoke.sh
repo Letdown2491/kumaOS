@@ -4371,7 +4371,7 @@ PROBE
 smoke_boot() {
     local file=$1 tag=$2 name=$3 port=$4
     local dir="vm-smoke/$name"
-    local disk="$dir/qcow2/disk.qcow2"
+    local disk="$dir/raw/disk.raw"
     local log="$dir/console.log"
 
     echo "   .. building disk (kuma's own installer, needs sudo)"
@@ -4385,11 +4385,10 @@ smoke_boot() {
     # it never arrived at all — the GRUB menu drew on the serial and
     # the countdown never ran for the whole deadline, while the
     # identical disk with the karg boots to ssh in about a minute
-    # (found 2026-10-05, reproduced on demand both ways). A QCOW2
-    # cannot ride losetup, so the entries are patched through qemu-nbd.
+    # (found 2026-10-05, reproduced on demand both ways).
     sudo qemu-nbd -d /dev/nbd0 >/dev/null 2>&1 || true
     sudo modprobe nbd max_part=8 2>/dev/null || true
-    if sudo qemu-nbd -c /dev/nbd0 "$disk"; then
+    if sudo qemu-nbd -f raw -c /dev/nbd0 "$disk"; then
         sleep 1
         local kboot="$dir/bootmnt"
         mkdir -p "$kboot"
@@ -4423,7 +4422,7 @@ smoke_boot() {
         -machine q35 \
         -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
         -drive "if=pflash,format=raw,file=$dir/OVMF_VARS.fd" \
-        -drive "file=$disk,if=virtio,format=qcow2" \
+        -drive "file=$disk,if=virtio,format=raw" \
         -device "$QEMU_VGA" -display "$QEMU_DISPLAY_ARG" \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
         -serial "file:$log" &

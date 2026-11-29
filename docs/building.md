@@ -123,6 +123,11 @@ $ kuma switch --yes
 
 ## Try it in a virtual machine
 
+You need QEMU. On kumaOS, add `qemu-kvm` to `rpm` in your `kuma.toml`,
+build, and restart. On Fedora, install `qemu-kvm`. On Debian or Ubuntu,
+install `qemu-system-x86` and `ovmf`. Your computer also needs
+virtualization turned on, usually in its firmware settings.
+
 ```console
 $ kuma vm
 ```
@@ -141,6 +146,10 @@ $ kuma vm --apply
 This keeps its files and apps. To start with a new disk instead, close
 the virtual machine and run `kuma vm --rebuild`. **That erases everything
 in it.**
+
+The disk is in `vm/raw/disk.raw`. It can hold 20 GB but only takes up
+what it uses. If you copy it, use `cp --sparse=always` so the copy stays
+small.
 
 ## Make a USB installer
 
