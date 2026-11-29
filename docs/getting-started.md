@@ -429,7 +429,8 @@ That file holds the repository address and its credentials, so it is the
 one thing to keep somewhere other than the machine. The install writes
 the request onto the new disk, and the first boot puts your home
 directory back. If you use Wi-Fi, keep the connection when the installer
-asks: the restore needs a network before you can log in.
+asks: the restore needs a network before you can log in. If more than
+one computer backs up there, it also asks for the old computer's name.
 [How it works](concepts.md#getting-a-machine-back).
 
 ## Where to go next

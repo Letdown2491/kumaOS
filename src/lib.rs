@@ -39,13 +39,52 @@ use std::path::Path;
 /// their bytes are closed. `pub`, not `pub(crate)`: the kuma bin's
 /// lock module is compiled outside this crate and needs it too.
 pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+    write_private_for(file, text, None)
+}
+
+/// `write_private`, handing the file to somebody else. `sudo kuma` works
+/// on the declaration of whoever ran it, and a lock root kept for itself
+/// beside it is one they could not read the next time.
+pub fn write_private_for(
+    file: &Path,
+    text: &str,
+    owner: Option<(u32, u32)>,
+) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
 
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
     }
+    replace(file, text, 0o600, owner)
+}
+
+/// Replace a file somebody edits by hand, whole, so a crash or a full
+/// disk part way leaves the old one. A link is followed, because people
+/// keep these in a dotfiles repository, and the owner and mode stay.
+///
+/// Written in place where replacing it would change what it is: a file
+/// with another name, one that belongs to somebody else, or one in a
+/// directory that takes no new files.
+pub fn rewrite(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let file = std::fs::canonicalize(file)?;
+    let meta = std::fs::metadata(&file)?;
+    let me = unsafe { libc::geteuid() };
+    if meta.nlink() > 1 || (me != 0 && meta.uid() != me) {
+        return std::fs::write(&file, text);
+    }
+    match replace(&file, text, meta.mode() & 0o7777, Some((meta.uid(), meta.gid()))) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => std::fs::write(&file, text),
+        done => done,
+    }
+}
+
+fn replace(file: &Path, text: &str, mode: u32, owner: Option<(u32, u32)>) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
     let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("state");
     let tmp = file.with_file_name(format!(".{name}.kuma-tmp"));
     // A tmp a kill left behind must not wedge every later flush, so it
@@ -59,6 +98,13 @@ pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)?;
+        // On the open file and not its path, which somebody else may be
+        // able to swap. The mode after the owner, which can clear bits
+        // of it, and after the umask took its share.
+        if let Some((uid, gid)) = owner {
+            std::os::unix::fs::fchown(&f, Some(uid), Some(gid))?;
+        }
+        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         drop(f);
@@ -68,6 +114,26 @@ pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// Seconds since the epoch as `YYYY-MM-DDTHH:MM:SSZ`. Hand-rolled
+/// (civil-from-days) rather than adding a date crate for one timestamp
+/// nothing parses back.
+pub fn rfc3339(secs: u64) -> String {
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Howard Hinnant's civil_from_days, with the era shifted so day 0 is
+    // 1970-01-01.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
 }
 
 /// What a daemon that panicked exits with: sysexits' EX_SOFTWARE.
@@ -90,6 +156,34 @@ pub fn exit_on_panic() {
 
 #[cfg(test)]
 mod tests {
+    /// Everything about the file somebody chose stays, and only the
+    /// text is new.
+    #[test]
+    fn rewriting_a_file_keeps_its_link_and_its_mode() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.toml");
+        let link = dir.path().join("kuma.toml");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let before = std::fs::metadata(&real).unwrap().ino();
+
+        super::rewrite(&link, "new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        let meta = std::fs::metadata(&real).unwrap();
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(meta.mode() & 0o7777, 0o664);
+        assert_ne!(meta.ino(), before, "replaced whole, not written over");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "nothing left behind");
+
+        // Another name for the same file has to keep seeing the edits.
+        let other = dir.path().join("other.toml");
+        std::fs::hard_link(&real, &other).unwrap();
+        super::rewrite(&real, "newer").unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "newer");
+    }
+
     /// The hook ends the process it is set in, so the test runs itself
     /// again as a child and reads how the child ended.
     #[test]

@@ -214,7 +214,7 @@ pub fn remove(path: &Path, names: &[String], json: bool) -> Result<()> {
         let mut found = false;
         for list in LISTS {
             while let Some(idx) = list_array(&doc, list).and_then(|arr| position(arr, name)) {
-                list_array_mut(&mut doc, list)?.remove(idx);
+                take(list_array_mut(&mut doc, list)?, idx);
                 if !removed.contains(&(name.as_str(), *list)) {
                     removed.push((name, list));
                 }
@@ -265,7 +265,23 @@ fn store(path: &Path, doc: &DocumentMut) -> Result<()> {
     let config: Config =
         toml::from_str(&text).context("refusing to write: the edit breaks the config")?;
     config.validate().context("refusing to write: the edit breaks the config")?;
-    std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
+    kuma::rewrite(path, &text).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Take one item out. On one line, the new first item takes over the
+/// spacing of the old one, or `["a", "b"]` becomes `[ "b"]`. Spread over
+/// lines, the spacing can hold somebody's comment and stays put.
+fn take(array: &mut Array, idx: usize) {
+    let removed = array.remove(idx);
+    let before = removed.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
+    if idx == 0 && !before.contains('\n') {
+        if let Some(first) = array.get_mut(0) {
+            let next = first.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
+            if !next.contains('\n') {
+                first.decor_mut().set_prefix(before);
+            }
+        }
+    }
 }
 
 fn list_array<'a>(doc: &'a DocumentMut, list: &str) -> Option<&'a Array> {
@@ -412,6 +428,20 @@ mod tests {
     }
 
     const CONFIG: &str = "# my system\nschema_version = 1\n\n[packages]\n# tools\nrpm = [\"fish\"]\nflatpak = [\n    \"org.gnome.Loupe\",\n    \"org.gnome.Papers\",\n]\n";
+
+    #[test]
+    fn removing_the_first_item_leaves_no_gap() {
+        for (before, after) in [
+            ("[\"a\", \"b\"]", "[\"b\"]"),
+            ("[ \"a\", \"b\" ]", "[ \"b\" ]"),
+            ("[\n  \"a\",\n  # why b\n  \"b\",\n]", "[\n  # why b\n  \"b\",\n]"),
+            ("[\"a\"]", "[]"),
+        ] {
+            let mut doc: toml_edit::DocumentMut = format!("x = {before}\n").parse().unwrap();
+            super::take(doc["x"].as_array_mut().unwrap(), 0);
+            assert_eq!(doc.to_string(), format!("x = {after}\n"));
+        }
+    }
 
     #[test]
     fn add_preserves_comments_and_layout() {

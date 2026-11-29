@@ -64,13 +64,22 @@ between runs, and nothing promises they will not gain detail.
 
   `backup --json` answers without touching the network, deliberately, so an
   agent polling machine health never blocks on a repository being reachable.
-  `backup --list` is the one that asks the far end.
+  `backup --list` is the one that asks the far end. `--list --json` prints
+  restic's own list, not a kuma document. `--restore` without `--from` also
+  asks, and picks this computer's newest backup. Its document names that
+  backup in `snapshot` and its computer in `host`, and the action it offers
+  carries `--from`, so it restores the backup that was previewed.
+- **`upgrade --check` can be unable to tell.** `status` is `current`,
+  `behind` or `unknown`. `current` is false for the last two, so read
+  `status` before telling anybody there is an update.
 - **What does not speak JSON, and why.** `init`, `generate`, `vm`, `iso`,
   `edit`, `schema`, `passwd`, `completions` and `run` each produce a file, a
   stream,
   or an editor rather than a report, so there is no document for them to emit
   and no next command for them to name. `edit --print` answers the one
   question an agent would ask of it: which declaration this machine resolves.
+  `kuma --json` before one of these prints a note on stderr and is otherwise
+  ignored, except that `run` refuses it.
   `schema` already emits JSON, of a different kind: the declaration's schema
   rather than a response. `run` is the odd one in the list — it runs YOUR
   command in a sandbox and passes the child's output and exit code through,
@@ -158,10 +167,14 @@ to discard, no rollback slot. What an agent needs to know:
   no terminal leaves both as the image has them. `--keymap` takes only the
   layouts the installer offers, and a wrong one lists them. Type the
   passphrase in that layout.
+- **`--restore-host` names whose backup `--restore` puts back.** Pass it
+  whenever more than one computer uses the repository. Without it, a first
+  boot that cannot tell which one restores nothing.
 
 Without `--config`, kuma reads `~/.config/kuma/kuma.toml`, falling back
 to `./kuma.toml`. When both exist it uses the first and says so on
-stderr. Neither is ever created implicitly. With no
+stderr. Under `sudo`, when root has no declaration of its own, the first
+means the one in the home of whoever ran it, and kuma names it on stderr. Neither is ever created implicitly. With no
 working copy at all, read-only commands fall back to the machine's baked
 declaration, so an ISO-installed machine can `kuma update --yes` without
 ever creating a file; editing is what requires one.

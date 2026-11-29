@@ -259,6 +259,12 @@ enum Cmd {
         /// of its own yet, so the address comes from the file.
         #[arg(long, value_name = "FILE")]
         restore: Option<PathBuf>,
+        /// Which computer's backup to restore, by its name, when more than
+        /// one backs up to that repository. Asked for on a terminal when
+        /// this is left off. Otherwise first boot uses the only one there,
+        /// or the one named like the new machine, or stops and says so.
+        #[arg(long, value_name = "NAME", requires = "restore")]
+        restore_host: Option<String>,
         /// Install without a terminal to ask on. Without this, a script or
         /// `--json` only gets the plan. In a terminal kuma asks its
         /// questions with or without this, and erases nothing until you
@@ -723,6 +729,13 @@ fn main() -> Result<()> {
     if json_mode || read_json {
         host::set_json_output();
     }
+    // Accepted before any command since 44.0, so not refused now, but a
+    // caller expecting a document should hear why there is none.
+    if root_json {
+        if let Some(name) = without_json(&command) {
+            eprintln!("note: kuma {name} has no --json output, so --json is ignored");
+        }
+    }
     let result = run(command, &config_path, explicit, root_json, json_mode);
     if json_mode || read_json {
         if let Err(err) = &result {
@@ -738,6 +751,22 @@ fn main() -> Result<()> {
         }
     }
     result
+}
+
+/// The commands that make a file or a stream, or open an editor, so have
+/// no document to print. The same list as docs/agents.md, less `schema`,
+/// whose output is JSON, and `run`, which refuses.
+fn without_json(command: &Cmd) -> Option<&'static str> {
+    match command {
+        Cmd::Init { .. } => Some("init"),
+        Cmd::Generate => Some("generate"),
+        Cmd::Vm { .. } => Some("vm"),
+        Cmd::Iso { .. } => Some("iso"),
+        Cmd::Edit { .. } => Some("edit"),
+        Cmd::Passwd { .. } => Some("passwd"),
+        Cmd::Completions { .. } => Some("completions"),
+        _ => None,
+    }
 }
 
 fn run(
@@ -786,6 +815,7 @@ fn run(
             keymap,
             timezone,
             restore,
+            restore_host,
             yes,
             json,
         } => {
@@ -822,6 +852,7 @@ fn run(
                 keymap,
                 timezone,
                 restore,
+                restore_host,
                 config_path: config_path.to_path_buf(),
                 media,
                 yes,
@@ -973,7 +1004,9 @@ fn run(
             // or-pattern); status is a read verb and resolves its own,
             // the way diff and doctor do.
             KeymapCmd::Apply { layout, json: _ } => keymap::apply(&layout, json),
-            KeymapCmd::Status { json } => keymap::status(json || root_json),
+            KeymapCmd::Status { json } => {
+                keymap::status(&read_config_path(config_path, explicit, false), json || root_json)
+            }
         },
         Cmd::Hibernate { size, off, yes, json: _ } => hibernate_cmd(size, off, yes, json),
         Cmd::Schema => schema(),
@@ -1283,7 +1316,19 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|base| base.join("kuma/kuma.toml"));
     let implicit = explicit.is_none();
-    let (resolved, shadowed) = resolve_config_against(explicit, &cwd, xdg);
+    // Under sudo that is root's home, and the declaration is in the home
+    // of whoever ran it. `sudo kuma backup` is how the docs say to run
+    // it, and it read the image's copy instead of the one being edited.
+    let theirs = match &xdg {
+        _ if !implicit => None,
+        Some(path) if present(path) => None,
+        _ => invoking_home().map(|home| home.join(".config/kuma/kuma.toml")),
+    };
+    let theirs = theirs.filter(|path| present(path));
+    let (resolved, shadowed) = resolve_config_against(explicit, &cwd, theirs.clone().or(xdg));
+    if theirs.as_ref() == Some(&resolved) {
+        eprintln!("note: running under sudo, using {}", resolved.display());
+    }
     if let Some(shadowed) = shadowed {
         eprintln!(
             "note: two declarations are visible: using {}, ignoring {}. \
@@ -1316,6 +1361,18 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
         );
     }
     resolved
+}
+
+/// The home of whoever ran sudo. None when this is not root under sudo,
+/// where HOME already answers.
+fn invoking_home() -> Option<PathBuf> {
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    let user = std::env::var("SUDO_USER").ok().filter(|name| !name.is_empty() && name != "root")?;
+    let record = host_output(&["getent", "passwd", "--", &user]).ok()?;
+    let (home, _) = passwd_home_uid(&record).ok()?;
+    Some(PathBuf::from(home))
 }
 
 /// Whether the sudo note warrants: the declaration resolved by
@@ -1447,6 +1504,10 @@ fn build_response(tag: &str, actions: &[Action]) -> response::Response {
     response::Response::new().field("built", true).field("tag", tag).actions(actions)
 }
 
+fn vm_action(tag: &str) -> Action {
+    Action::new("vm", format!("kuma vm{}", state::tag_flag(tag)), "boot it in a disposable VM")
+}
+
 fn build(config_path: &Path, tag: &str, json: bool) -> Result<()> {
     build_image(config_path, tag)?;
     // The edges out of "built" depend on where we are: only a bootc
@@ -1459,11 +1520,7 @@ fn build(config_path: &Path, tag: &str, json: bool) -> Result<()> {
             "stage it onto this machine (applies on reboot)",
         ));
     }
-    actions.push(Action::new(
-        "vm",
-        format!("kuma vm{}", state::tag_flag(tag)),
-        "boot it in a disposable VM",
-    ));
+    actions.push(vm_action(tag));
     build_response(tag, &actions).print(json, &format!("\nBuilt {tag}."));
     Ok(())
 }
@@ -1662,7 +1719,30 @@ fn switch_staged_response(tag: &str, reboot: Action) -> response::Response {
     response::Response::new().field("staged", true).field("tag", tag).action(reboot)
 }
 
+/// Whether kuma can change what this machine boots. Asked through the
+/// host, because kuma can be running in a container on it.
+fn boots_images() -> bool {
+    host_output(&["sh", "-c", "test -e /run/ostree-booted && command -v bootc"]).is_ok()
+}
+
+/// Asked first by everything that changes it. `update` used to build for
+/// many minutes before bootc was found missing, and `switch` copied the
+/// whole image.
+fn require_bootc() -> Result<()> {
+    if !boots_images() {
+        bail!(
+            "kuma can't change what this machine boots: it does not run an installed bootc \
+             system. `kuma vm` boots the image here in a VM, and `kuma iso` builds an \
+             installer for it."
+        );
+    }
+    Ok(())
+}
+
 fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
+    if yes {
+        require_bootc()?;
+    }
     // The lock's record of the built image drives the sync: the tag
     // names different images in different stores, and "the built one"
     // is the fact worth syncing (#120). No lock — first build, foreign
@@ -1674,7 +1754,10 @@ fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
         // it describes could only fail. Same passwordless check the bare
         // `kuma` probe uses; the --yes path gets its error from stage().
         let exists = image_id(tag).is_ok();
-        let actions = if exists {
+        let here = boots_images();
+        let actions = if exists && !here {
+            vec![vm_action(tag)]
+        } else if exists {
             vec![Action::new(
                 "apply",
                 format!("kuma switch{} --yes", state::tag_flag(tag)),
@@ -1689,6 +1772,8 @@ fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
         };
         let prose = if !exists {
             format!("{tag} is not built; there is nothing to switch to yet.\n")
+        } else if !here {
+            format!("{tag} is built, but this machine does not run an installed bootc system, so it can't switch to it.\n")
         } else {
             format!(
                 "Would sync {tag} into root podman storage, then run (as root):\n\n  bootc switch --transport containers-storage {tag}\n\nRe-run with --yes to apply. The change takes effect on next boot;\nthe previous deployment stays available for `kuma rollback`.\n"
@@ -1964,7 +2049,23 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
 /// (which still builds, so `built` is true), and the staged answer.
 /// Assembled apart from the prints so the shape tests can hold their
 /// exact keys without pulling a base or staging a deployment.
-fn update_preview_response(tag: &str, changes: Value, fedora_release: Value) -> response::Response {
+fn update_preview_response(
+    tag: &str,
+    changes: Value,
+    fedora_release: Value,
+    here: bool,
+) -> response::Response {
+    let next = if here {
+        Action::new(
+            "stage",
+            // Not `kuma update --yes`, which would build again and could
+            // stage something other than what this run just showed.
+            format!("kuma switch{} --yes", state::tag_flag(tag)),
+            "stage it: applies on reboot; the previous deployment stays for kuma rollback",
+        )
+    } else {
+        vm_action(tag)
+    };
     response::Response::new()
         .dry_run()
         .field("built", true)
@@ -1972,13 +2073,7 @@ fn update_preview_response(tag: &str, changes: Value, fedora_release: Value) -> 
         .field("tag", tag)
         .field("changes", changes)
         .field("fedora_release", fedora_release)
-        .action(Action::new(
-            "stage",
-            // Not `kuma update --yes`, which would build again and could
-            // stage something other than what this run just showed.
-            format!("kuma switch{} --yes", state::tag_flag(tag)),
-            "stage it: applies on reboot; the previous deployment stays for kuma rollback",
-        ))
+        .action(next)
 }
 
 fn update_staged_response(
@@ -2023,12 +2118,13 @@ fn upgrade_preview_response(origin: &str, actions: &[Action], lane: &str) -> res
 fn upgrade_check_response(
     origin: &str,
     fetch: bool,
-    running_version: Option<String>,
-    running_digest: Option<String>,
-    release_version: Option<String>,
-    release_digest: Option<String>,
+    running: (Option<String>, Option<String>),
+    release: (Option<String>, Option<String>),
+    verdict: &DeltaVerdict,
     actions: &[Action],
 ) -> response::Response {
+    let (running_version, running_digest) = running;
+    let (release_version, release_digest) = release;
     response::Response::new()
         .field("check", true)
         .field("lane", if fetch { "fetch" } else { "delta" })
@@ -2046,6 +2142,9 @@ fn upgrade_check_response(
             }),
         )
         .field("current", actions.is_empty())
+        // `current` is false both when there is a newer release and when
+        // nothing could be compared. This tells them apart.
+        .field("status", verdict.name())
         .actions(actions)
 }
 
@@ -2066,6 +2165,9 @@ fn upgrade_staged_response(
 }
 
 fn update(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
+    if yes {
+        require_bootc()?;
+    }
     // A dev install is a lease, and the machine just committed to moving
     // its image: the moment before that move is when the lease's own
     // terms (retire when the image reaches you) say the retirement runs.
@@ -2113,6 +2215,7 @@ fn update(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
             tag,
             lock_diff_json(moved.as_ref()),
             release_move_json(release_move.as_ref(), &after_release),
+            boots_images(),
         )
         .print(json, &format!("\nBuilt {tag}."));
         return Ok(());
@@ -2259,6 +2362,7 @@ fn release_move_json(
 }
 
 fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()> {
+    require_bootc()?;
     // Same lease logic as update's, but a check measures and does not
     // touch: the retirement runs only on the apply lanes. An image that
     // just moved past the dev install is the moment the lease ends, and
@@ -2389,6 +2493,16 @@ enum DeltaVerdict {
     Unknown,
 }
 
+impl DeltaVerdict {
+    fn name(&self) -> &'static str {
+        match self {
+            DeltaVerdict::Current => "current",
+            DeltaVerdict::Behind => "behind",
+            DeltaVerdict::Unknown => "unknown",
+        }
+    }
+}
+
 fn delta_verdict(lock_release: Option<&lock::Release>, tag_digest: &str) -> DeltaVerdict {
     match lock_release {
         Some(release) if release.digest == tag_digest => DeltaVerdict::Current,
@@ -2475,10 +2589,9 @@ fn upgrade_check(
         upgrade_check_response(
             origin,
             fetch,
-            deps.booted.version.clone(),
-            deps.booted.digest.clone(),
-            release_version,
-            Some(digest.clone()),
+            (deps.booted.version.clone(), deps.booted.digest.clone()),
+            (release_version, Some(digest.clone())),
+            &verdict,
             &actions,
         )
         .print(json, "");
@@ -3096,6 +3209,9 @@ fn flatpak_overrides(scope: config::Scope) -> Result<()> {
 /// next boot lands on, and surface the one sharp edge: a staged-but-
 /// never-booted deployment is discarded by the swap.
 fn rollback(yes: bool, json: bool) -> Result<()> {
+    if yes {
+        require_bootc()?;
+    }
     if !yes {
         response::Response::new()
             .dry_run()
@@ -3399,30 +3515,35 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     // telling the truth, together a lie. Naming the holder turns the
     // finding into a road; deleting the container stays the holder's
     // owner's call.
-    let held: Vec<String> = host_output(&["podman", "images", "-f", "dangling=true", "-q"])
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|id| {
-            let holders = host_output(&[
-                "podman",
-                "ps",
-                "-a",
-                "--filter",
-                &format!("ancestor={id}"),
-                "--format",
-                "{{.Names}}",
-            ])
-            .ok()?;
-            let holders: Vec<&str> = holders.lines().filter(|l| !l.trim().is_empty()).collect();
-            (!holders.is_empty()).then(|| format!("{id} (held by {})", holders.join(", ")))
-        })
-        .collect();
+    let held: Vec<(String, Vec<String>)> =
+        host_output(&["podman", "images", "-f", "dangling=true", "-q"])
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .filter_map(|id| {
+                let holders = host_output(&[
+                    "podman",
+                    "ps",
+                    "-a",
+                    "--filter",
+                    &format!("ancestor={id}"),
+                    "--format",
+                    "{{.Names}}",
+                ])
+                .ok()?;
+                let holders: Vec<String> =
+                    holders.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+                (!holders.is_empty()).then(|| (id.to_string(), holders))
+            })
+            .collect();
     if !held.is_empty() {
         say(format!(
             "{} dangling image(s) not reclaimed, held by containers; remove the containers to reclaim them: {}",
             held.len(),
-            held.join(", ")
+            held.iter()
+                .map(|(id, by)| format!("{id} (held by {})", by.join(", ")))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
 
@@ -3523,6 +3644,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
             menu_cache_removed,
             freed,
         )
+        .field("images_held", held_json(&held))
         .print(json, "");
     } else if nothing {
         println!("Nothing to reclaim.");
@@ -3534,6 +3656,13 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
 
 fn prune_dangling(cmd: &[&str]) -> Result<usize> {
     Ok(host_output(cmd)?.lines().filter(|l| !l.trim().is_empty()).count())
+}
+
+/// The stranded images `clean` left, and the containers to remove first.
+/// Without these, a caller is told nothing is left that doctor still
+/// warns about.
+fn held_json(held: &[(String, Vec<String>)]) -> Vec<Value> {
+    held.iter().map(|(id, by)| serde_json::json!({ "id": id, "held_by": by })).collect()
 }
 
 /// The document `clean` prints. Assembled apart from the print so the
@@ -3697,7 +3826,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         .unwrap_or_default();
     let provenance = install::Provenance {
         kuma: VERSION.to_string(),
-        installed_at: crate::lock::rfc3339(now),
+        installed_at: kuma::rfc3339(now),
         declaration,
         base: None,
         // The vm-disk road has no lock: the image was already built, and
@@ -3721,7 +3850,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         None,
         None,
         &layout,
-        false,
+        None,
         &partition::Settings::default(),
     )?;
     println!("Converting to qcow2 (this takes a minute)...");
@@ -3764,7 +3893,7 @@ fn run_install(
     passphrase: Option<&str>,
     swap_mib: Option<u64>,
     layout: &[partition::Partition],
-    restore: bool,
+    restore: Option<&str>,
     settings: &partition::Settings,
 ) -> Result<()> {
     root.credential("kuma-user", &install::user_file(account, ssh_key))?;
@@ -3927,6 +4056,7 @@ struct Summary<'a> {
     timezone: Option<&'a str>,
     wifi: Option<&'a str>,
     restore: Option<&'a Path>,
+    restore_host: Option<&'a str>,
 }
 
 /// On stderr with the questions, so `--json --yes` keeps its stdout.
@@ -3960,6 +4090,7 @@ fn print_install_summary(view: &Summary) {
     }
     if let Some(path) = view.restore {
         row("Restore from", &path.display().to_string());
+        row("Backup of", view.restore_host.unwrap_or("the only computer there"));
     }
     eprintln!("\nEverything on {} will be erased. This can't be undone.", view.disk.display());
 }
@@ -4484,7 +4615,7 @@ fn install_provenance(
         .unwrap_or_default();
     install::Provenance {
         kuma: VERSION.to_string(),
-        installed_at: crate::lock::rfc3339(now),
+        installed_at: kuma::rfc3339(now),
         declaration,
         base,
         base_ref,
@@ -4511,6 +4642,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         keymap: keymap_flag,
         timezone: timezone_flag,
         restore,
+        restore_host,
         config_path,
         media,
         yes,
@@ -4543,6 +4675,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         timezone::check(zone)?;
     }
     let sizes = partition::resolve_sizes(esp_flag.as_deref(), boot_flag.as_deref())?;
+    if let Some(host) = &restore_host {
+        install::check_restore_host(host)?;
+    }
     let restore_text = match &restore {
         Some(path) => {
             let text = std::fs::read_to_string(path)
@@ -4874,6 +5009,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         if let Some(restore) = &restore {
             flags.push_str(&format!(" --restore {}", state::shell_quote(path_str(restore)?)));
         }
+        if let Some(host) = &restore_host {
+            flags.push_str(&format!(" --restore-host {}", state::shell_quote(host)));
+        }
         if let Some(user) = &user {
             flags.push_str(&format!(" --user {}", state::shell_quote(user)));
         }
@@ -4908,6 +5046,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             asks.push("whether to create a swapfile for hibernate");
         }
         asks.extend(["account name", "password", "hostname"]);
+        if restore.is_some() && restore_host.is_none() {
+            asks.push("which computer's backup to restore");
+        }
         if timezone_flag.is_none() {
             asks.push("time zone");
         }
@@ -4979,6 +5120,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // warning about.
     let account = install::ask_account(user, groups, shell)?;
     let hostname = install::ask_hostname(hostname)?;
+    let restore_host = match restore_host {
+        None if person && restore.is_some() => install::ask_restore_host()?,
+        given => given,
+    };
+    let restore_request =
+        restore.is_some().then(|| install::restore_request(restore_host.as_deref()));
     let timezone = match timezone_flag {
         Some(zone) => Some(zone),
         // UTC is what a machine nobody has set says, not where it is.
@@ -5010,9 +5157,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         _ => None,
     };
     let mut root = host::for_root()?;
-    if let Some(text) = &restore_text {
+    if let (Some(text), Some(request)) = (&restore_text, &restore_request) {
         root.credential("kuma-restore-secret", text)?;
-        root.file("kuma-restore-request", "requested by kuma install\n")?;
+        root.file("kuma-restore-request", request)?;
     }
 
     // Said before anything is written, and only when it can be known
@@ -5059,6 +5206,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             timezone: timezone.as_deref(),
             wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
             restore: restore.as_deref(),
+            restore_host: restore_host.as_deref(),
         });
         install::confirm_erase()?;
     }
@@ -5099,7 +5247,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         passphrase.as_deref(),
         swap_mib,
         &layout,
-        restore.is_some(),
+        restore_request.as_deref(),
         &partition::Settings { keymap, timezone, wifi: wifi.map(|(_, id)| id) },
     )?;
 
@@ -5979,7 +6127,7 @@ mod tests {
     #[test]
     fn an_update_preview_stages_the_image_it_built() {
         let next = |tag| {
-            let doc = update_preview_response(tag, Value::Null, Value::Null).document();
+            let doc = update_preview_response(tag, Value::Null, Value::Null, true).document();
             doc["actions"][0]["cmd"].as_str().unwrap().to_string()
         };
         assert_eq!(next(DEFAULT_TAG), "kuma switch --yes");
@@ -6212,7 +6360,8 @@ mod tests {
             switch_staged_response("localhost/kuma:latest", reboot_action()).document(),
             sync_response(Vec::new(), false, &[]).document(),
             clean_response(0, 0, 0, false, 0, false, None).document(),
-            update_preview_response("localhost/kuma:latest", Value::Null, Value::Null).document(),
+            update_preview_response("localhost/kuma:latest", Value::Null, Value::Null, true)
+                .document(),
             update_staged_response("localhost/kuma:latest", true, Value::Null, Value::Null)
                 .document(),
             check_composed_response(
@@ -6314,7 +6463,7 @@ mod tests {
             ],
         );
         shape(
-            &update_preview_response("t", Value::Null, Value::Null).document(),
+            &update_preview_response("t", Value::Null, Value::Null, true).document(),
             &["ok", "dry_run", "built", "staged", "tag", "changes", "fedora_release", "actions"],
         );
         shape(
@@ -6412,14 +6561,20 @@ mod tests {
         let doc = upgrade_check_response(
             "ghcr.io/letdown2491/kuma:niri",
             false,
-            Some("45.0.1".to_string()),
-            Some("sha256:aaa".to_string()),
-            Some("45.0.1".to_string()),
-            Some("sha256:bbb".to_string()),
+            (Some("45.0.1".to_string()), Some("sha256:aaa".to_string())),
+            (Some("45.0.1".to_string()), Some("sha256:bbb".to_string())),
+            &DeltaVerdict::Unknown,
             &[action],
         )
         .document();
-        shape(&doc, &["ok", "check", "lane", "origin", "running", "release", "current", "actions"]);
+        shape(
+            &doc,
+            &[
+                "ok", "check", "lane", "origin", "running", "release", "current", "status",
+                "actions",
+            ],
+        );
+        assert_eq!(doc.get("status"), Some(&"unknown".into()));
         assert_eq!(doc.get("current"), Some(&serde_json::Value::Bool(false)));
     }
 
@@ -6468,7 +6623,7 @@ mod tests {
         );
         assert_eq!(switch_staged_response("t", reboot_action()).document().get("dry_run"), None);
         assert_eq!(
-            update_preview_response("t", Value::Null, Value::Null).document().get("dry_run"),
+            update_preview_response("t", Value::Null, Value::Null, true).document().get("dry_run"),
             Some(&serde_json::Value::Bool(true))
         );
         assert_eq!(

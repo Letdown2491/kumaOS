@@ -517,26 +517,92 @@ fn list_snapshots(config: &Config, json: bool) -> Result<()> {
         return Ok(());
     }
     let parsed: serde_json::Value = serde_json::from_str(&raw)?;
-    let items = parsed.as_array().cloned().unwrap_or_default();
+    let items = kept(&parsed);
     if items.is_empty() {
         println!("{repo} holds no backups this declaration made.");
         return Ok(());
     }
     println!("{} backups in {repo}", items.len());
-    for item in &items {
-        let id = item["short_id"].as_str().unwrap_or("?");
-        let time = item["time"].as_str().unwrap_or("");
-        // restic's timestamp is RFC3339 with fractional seconds; the
-        // date and the minute are what anybody reads.
-        let when = time.get(..16).unwrap_or(time).replace('T', " ");
-        println!("  {id}  {when}");
+    for copy in &items {
+        println!("  {}  {}  {}", copy.id, copy.when, copy.host);
     }
     // Not an action: those run as they are, and this needs a path.
     println!(
         "\n`sudo kuma backup --restore PATH` previews bringing a file or folder back \
-         from the newest one."
+         from this computer's newest one."
     );
     Ok(())
+}
+
+/// One backup, as far as choosing between them needs.
+#[derive(Debug, PartialEq)]
+struct Kept {
+    id: String,
+    when: String,
+    host: String,
+}
+
+/// What `restic snapshots --json` listed, oldest first as restic sorts it.
+fn kept(listing: &serde_json::Value) -> Vec<Kept> {
+    let text = |item: &serde_json::Value, key: &str| {
+        item[key].as_str().unwrap_or("?").chars().filter(|c| !c.is_control()).collect::<String>()
+    };
+    listing
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let time = text(item, "time");
+            Kept {
+                id: text(item, "short_id"),
+                // restic's timestamp is RFC3339 with fractional seconds;
+                // the date and the minute are what anybody reads.
+                when: time.get(..16).unwrap_or(&time).replace('T', " "),
+                host: text(item, "hostname"),
+            }
+        })
+        .collect()
+}
+
+/// This computer's newest backup. Several can share a repository, so the
+/// newest one in it can be another computer's. Not finding one stops
+/// here, naming what there is, because the next step replaces files.
+fn newest_from(kept: Vec<Kept>, host: &str) -> Result<Kept> {
+    let mut newest: std::collections::BTreeMap<String, Kept> = Default::default();
+    for copy in kept {
+        newest.insert(copy.host.clone(), copy);
+    }
+    if let Some(found) = newest.remove(host) {
+        return Ok(found);
+    }
+    if newest.is_empty() {
+        bail!("there are no kuma backups there yet");
+    }
+    let others: Vec<String> =
+        newest.values().map(|k| format!("  {}  {}  {}", k.id, k.when, k.host)).collect();
+    bail!(
+        "there is no backup from this computer ({host}). The newest from each other one:\n{}\n\
+         To restore from one of those, add --from and its ID. `sudo kuma backup --list` shows \
+         them all.",
+        others.join("\n")
+    )
+}
+
+/// The name this computer's backups are kept under: its hostname, unless
+/// the credential file tells restic to use another.
+fn backup_host(secret: &str) -> Result<String> {
+    let named = std::fs::read_to_string(secret).ok().and_then(|text| restic_host(&text));
+    match named {
+        Some(host) => Ok(host),
+        None => Ok(host_output(&["uname", "-n"])?.trim().to_string()),
+    }
+}
+
+fn restic_host(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("RESTIC_HOST="))
+        .rfind(|host| !host.is_empty())
+        .map(str::to_string)
 }
 
 /// File-level, and in place.
@@ -582,10 +648,27 @@ fn restore_path(
         );
     }
     let (secret, repo) = ready(config)?;
-    let snapshot = from.unwrap_or("latest");
+    // Settled before anything else, and then used by name, so what gets
+    // written is the backup that was previewed even if another finishes
+    // in between.
+    let (snapshot, host, described) = match from.filter(|id| *id != "latest") {
+        Some(id) => (id.to_string(), None, id.to_string()),
+        None => {
+            let raw = host_output(&restic_argv_within(
+                &secret,
+                &repo,
+                Some(60),
+                &["snapshots", "--tag", "kuma", "--json"],
+            ))?;
+            let found = newest_from(kept(&serde_json::from_str(&raw)?), &backup_host(&secret)?)?;
+            let described = format!("{} ({}, {})", found.id, found.when, found.host);
+            (found.id, Some(found.host), described)
+        }
+    };
+    let snapshot = snapshot.as_str();
     let live = Path::new(path).exists();
 
-    let args = restore_args(path, from, yes);
+    let args = restore_args(path, snapshot, yes);
     // A dry run is a question and has to answer: unbounded, an absent or
     // unreachable repository makes it sit silent through restic's retry
     // backoff, which is the same shape as the probe that was already
@@ -596,12 +679,13 @@ fn restore_path(
     } else {
         restic_argv_within(&secret, &repo, Some(60), &args)
     };
-    let write = || Action::new("write", restore_command(path, from), "actually write it back");
+    let write = || Action::new("write", restore_command(path, snapshot), "actually write it back");
 
     if json {
         let mut document = response::Response::new()
             .field("repo", repo.as_str())
             .field("snapshot", snapshot)
+            .field("host", host)
             .field("path", path)
             .field("replaces_live_copy", live);
         if !yes {
@@ -617,13 +701,13 @@ fn restore_path(
         // "would" because it means it; saying "would" while writing is
         // how somebody reads a finished restore as a preview.
         println!(
-            "Restoring {path} from {snapshot}{}",
+            "Restoring {path} from {described}{}",
             if live { ", replacing the copy that is there" } else { "" }
         );
     } else if live {
-        println!("{path} exists and would be replaced by the copy in {snapshot} (dry run)");
+        println!("{path} exists and would be replaced by the copy in {described} (dry run)");
     } else {
-        println!("{path} would be restored from {snapshot} (dry run)");
+        println!("{path} would be restored from {described} (dry run)");
     }
 
     run_host(&argv)?;
@@ -634,26 +718,22 @@ fn restore_path(
     Ok(())
 }
 
-/// What restic is asked for. `latest` covers the whole repository unless
-/// it is narrowed, so without the tag it could be a backup kuma did not
-/// make.
-fn restore_args<'a>(path: &'a str, from: Option<&'a str>, yes: bool) -> Vec<&'a str> {
-    let mut args = vec!["restore", from.unwrap_or("latest")];
-    if from.is_none() {
-        args.extend(["--tag", "kuma"]);
-    }
-    args.extend(["--target", "/", "--include", path]);
+fn restore_args<'a>(path: &'a str, snapshot: &'a str, yes: bool) -> Vec<&'a str> {
+    let mut args = vec!["restore", snapshot, "--target", "/", "--include", path];
     if !yes {
         args.push("--dry-run");
     }
     args
 }
 
-/// The command a preview offers. It keeps `--from`, or it would restore
-/// the newest backup instead of the one previewed.
-fn restore_command(path: &str, from: Option<&str>) -> String {
-    let from = from.map(|id| format!(" --from {}", shell_quote(id))).unwrap_or_default();
-    format!("sudo kuma backup --restore {}{from} --yes", shell_quote(path))
+/// The command a preview offers. It always names the backup, or it would
+/// restore whichever is newest by then instead of the one previewed.
+fn restore_command(path: &str, snapshot: &str) -> String {
+    format!(
+        "sudo kuma backup --restore {} --from {} --yes",
+        shell_quote(path),
+        shell_quote(snapshot)
+    )
 }
 
 #[cfg(test)]
@@ -842,19 +922,36 @@ mod tests {
     #[test]
     fn the_offered_restore_is_the_one_that_was_previewed() {
         assert_eq!(
-            restore_command("/var/home/a b", Some("1a2b3c4d")),
+            restore_command("/var/home/a b", "1a2b3c4d"),
             "sudo kuma backup --restore '/var/home/a b' --from 1a2b3c4d --yes"
         );
-        assert_eq!(restore_command("/etc/x", None), "sudo kuma backup --restore /etc/x --yes");
     }
 
+    /// Two computers in one repository: the newest backup there is not
+    /// this computer's, and restoring it would be somebody else's files.
     #[test]
-    fn the_newest_backup_is_the_newest_one_kuma_made() {
-        let newest = restore_args("/etc/x", None, true);
-        assert_eq!(newest[..4], ["restore", "latest", "--tag", "kuma"]);
-        let named = restore_args("/etc/x", Some("1a2b3c4d"), false);
-        assert_eq!(named[..2], ["restore", "1a2b3c4d"]);
-        assert_eq!(named.last(), Some(&"--dry-run"));
+    fn the_newest_backup_is_this_computers_own() {
+        let listing = || {
+            kept(&serde_json::json!([
+                {"short_id": "aaaa1111", "time": "2026-01-01T09:00:00.5-07:00", "hostname": "den"},
+                {"short_id": "bbbb2222", "time": "2026-01-02T09:00:00.5-07:00", "hostname": "den"},
+                {"short_id": "cccc3333", "time": "2026-01-03T09:00:00.5-07:00", "hostname": "office"},
+            ]))
+        };
+        let found = newest_from(listing(), "den").unwrap();
+        assert_eq!((found.id.as_str(), found.when.as_str()), ("bbbb2222", "2026-01-02 09:00"));
+
+        let err = newest_from(listing(), "new").unwrap_err().to_string();
+        assert!(err.contains("bbbb2222") && err.contains("cccc3333"), "{err}");
+        assert!(err.contains("--from") && !err.contains("aaaa1111"), "{err}");
+        assert!(newest_from(kept(&serde_json::Value::Null), "den").is_err());
+
+        assert_eq!(restic_host("RESTIC_PASSWORD=x\nRESTIC_HOST=den\n").as_deref(), Some("den"));
+        assert_eq!(restic_host("RESTIC_PASSWORD=x\nRESTIC_HOST=\n"), None);
+
+        let args = restore_args("/etc/x", "bbbb2222", false);
+        assert_eq!(args[..2], ["restore", "bbbb2222"]);
+        assert_eq!(args.last(), Some(&"--dry-run"));
     }
 
     #[test]

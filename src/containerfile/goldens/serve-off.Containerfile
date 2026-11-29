@@ -184,6 +184,13 @@ COPY containers-policy.json /etc/containers/policy.json
 COPY kuma-sigstore.yaml /etc/containers/registries.d/kuma-sigstore.yaml
 RUN systemctl enable fwupd-refresh.timer
 
+RUN --mount=type=cache,target=/var/cache/libdnf5 \
+    dnf -y install --setopt=keepcache=1 restic
+COPY kuma-restic-tmpfiles.conf /usr/lib/tmpfiles.d/kuma-restic.conf
+COPY --chmod=755 kuma-restore /usr/libexec/kuma-restore
+COPY kuma-restore.service /usr/lib/systemd/system/kuma-restore.service
+RUN systemctl enable kuma-restore.service
+
 COPY --chmod=755 kuma-nostrd /usr/bin/kuma-nostrd
 COPY --chmod=755 kuma-nostr /usr/bin/kuma-nostr
 COPY kuma-nostrd.service /usr/lib/systemd/user/kuma-nostrd.service

@@ -1401,17 +1401,19 @@ mod tests {
         // The default base is kuma's own composed one, content-addressed
         // so the FROM is deterministic before any compose has run.
         assert!(out.contains("FROM localhost/kuma-base:m"));
-        // Five dnf layers even in a minimal image, and all five are
+        // Six dnf layers even in a minimal image, and all six are
         // promises rather than features: greenboot's never-worse-than-
         // before rollback, the FUSE 2 pair that lets a downloaded
         // AppImage run without a declaration naming it, plymouth
         // drawing the LUKS prompt on any encrypted machine this image
         // ever becomes, desktop-file-utils for the nostr layer's
-        // build-time cache, and tar for the nostr transport's verbatim
+        // build-time cache, restic so any machine can be restored onto,
+        // and tar for the nostr transport's verbatim
         // archive — a minimal base ships neither tool, and the layer
         // pays for its own. Everything else is opt-in, and the count
         // is what keeps it that way.
-        assert_eq!(out.matches("dnf -y install").count(), 5);
+        assert_eq!(out.matches("dnf -y install").count(), 6);
+        assert!(out.contains(&dnf_install("restic")));
         assert!(out.contains(&dnf_install("greenboot")));
         assert!(out.contains(&dnf_install("fuse fuse-libs")));
         assert!(out.contains(&dnf_install("desktop-file-utils")));
@@ -3198,6 +3200,11 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let noted = at(r#"sync "$tried""#);
         assert!(at("overwrite=always") < noted, "decided before this attempt is noted");
         assert!(noted < at("no network, so nothing") && noted < at("restic snapshots"));
+        // `kuma install` looks for this to know a name will be used.
+        assert!(RESTORE_SCRIPT.contains("wanted="));
+        // Whose backup it is gets settled before the latest one is named.
+        let refused = at("nothing was restored: no backup here is from");
+        assert!(refused < at(r#"restic snapshots latest --tag kuma --host "$host""#));
         assert!(RESTORE_SERVICE.contains("ExecStopPost=/usr/libexec/kuma-restore --settle"));
         // Except the one request nothing can ever satisfy.
         let no_secret = RESTORE_SCRIPT.find("is not there").unwrap();
@@ -3228,8 +3235,10 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     fn backup_is_absent_until_declared() {
         let without = generate(&config("schema_version = 1\n[snapshots]\nenable = true\n"));
         assert!(!without.contains("kuma-backup"));
-        assert!(!without.contains("kuma-restore"), "no backup means nothing to restore from");
-        assert!(!without.contains("restic"));
+        // The restore is not part of it. The published image declares no
+        // backup, and it is what the official installer puts on a disk.
+        assert!(without.contains("RUN systemctl enable kuma-restore.service"));
+        assert!(without.contains(&dnf_install("restic")), "the restore needs it too");
 
         let with = generate(&config(
             "schema_version = 1\n[snapshots]\nenable = true\n\

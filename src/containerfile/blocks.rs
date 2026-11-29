@@ -1591,8 +1591,32 @@ install -d -m 0700 /var/cache/restic
 #
 # Once one has started writing, a retry also uses the same snapshot. By
 # then, the latest one could be a backup of this half restored home.
+#
+# Several computers can share a repository, and its latest snapshot can
+# be any of theirs. So: the one named at install, or the only one there,
+# or the one this machine is named after. Never a guess, which would put
+# somebody else's files here.
 if [ ! -s "$begun" ]; then
-    snapshot=$(restic snapshots latest --tag kuma --json \
+    wanted=$(sed -n 's/^host=//p' "$request" | head -n 1)
+    hosts=$(restic snapshots --tag kuma --json \
+        | grep -oE '"hostname":"[^"]*"' | cut -d'"' -f4 | sort -u) || true
+    if [ -z "$hosts" ]; then
+        echo "cannot find a kuma snapshot in $RESTIC_REPOSITORY; trying again at the next boot" >&2
+        exit 1
+    fi
+    if [ -n "$wanted" ]; then
+        host=$wanted
+    elif [ "$(wc -l <<< "$hosts")" -eq 1 ]; then
+        host=$hosts
+    else
+        host=$(uname -n)
+    fi
+    if ! grep -qxF -- "$host" <<< "$hosts"; then
+        echo "nothing was restored: no backup here is from $host, only from: ${hosts//$'\n'/, }" >&2
+        echo "choose one with: echo host=NAME | sudo tee $request, then restart" >&2
+        exit 1
+    fi
+    snapshot=$(restic snapshots latest --tag kuma --host "$host" --json \
         | grep -oE '"id":"[0-9a-f]{64}"' | tail -1 | cut -d'"' -f4) || true
     if [ -z "$snapshot" ]; then
         echo "cannot find a kuma snapshot in $RESTIC_REPOSITORY; trying again at the next boot" >&2
@@ -5067,19 +5091,29 @@ fn backup(e: &mut Emitter<'_>) {
     let backup = e.stage("kuma-backup", backup_script(config));
     let service = e.stage("kuma-backup.service", backup_service(config));
     let timer = e.stage("kuma-backup.timer", backup_timer(&config.backup.interval));
+
+    e.raw("\n");
+    e.copy_exec(&backup, "/usr/libexec/kuma-backup");
+    e.copy(&service, "/usr/lib/systemd/system/kuma-backup.service");
+    e.copy(&timer, "/usr/lib/systemd/system/kuma-backup.timer");
+    e.enable(&["kuma-backup.timer"]);
+}
+
+/// The first-boot restore, in every image and not only one that backs
+/// up. The official installer installs the published image, which
+/// declares no backup, so `kuma install --restore` wrote a request there
+/// that nothing on the machine would ever read.
+fn restore(e: &mut Emitter<'_>) {
     let restore = e.stage("kuma-restore", RESTORE_SCRIPT);
     let restore_service = e.stage("kuma-restore.service", RESTORE_SERVICE);
     let tmpfiles = e.stage("kuma-restic-tmpfiles.conf", RESTIC_TMPFILES);
 
     // restic is named for the same reason btrfs-progs is above: a
     // timer that dies on a missing binary is a backup that silently
-    // is not one. Fedora packages it, so nothing is vendored.
+    // is not one. The backup block uses this one. Fedora packages it,
+    // so nothing is vendored.
     e.raw("\n");
     e.raw(&dnf_install("restic"));
-    e.copy_exec(&backup, "/usr/libexec/kuma-backup");
-    e.copy(&service, "/usr/lib/systemd/system/kuma-backup.service");
-    e.copy(&timer, "/usr/lib/systemd/system/kuma-backup.timer");
-    e.enable(&["kuma-backup.timer"]);
     // The cache dir must exist before either unit's namespace is
     // assembled — see RESTIC_TMPFILES.
     e.copy(&tmpfiles, "/usr/lib/tmpfiles.d/kuma-restic.conf");
@@ -6039,8 +6073,15 @@ pub(super) static BLOCKS: &[Block] = &[
     Block {
         name: "backup",
         emit: backup,
+        units: &[(
+            "kuma-backup.timer",
+            Live::Masked("nothing in a live session should be armed on a schedule"),
+        )],
+    },
+    Block {
+        name: "restore",
+        emit: restore,
         units: &[
-            ("kuma-backup.timer", Live::Masked("nothing in a live session should be armed on a schedule")),
             ("kuma-restore.service", Live::Conditioned("waits for a restore request nobody writes on media: ConditionPathExists=/var/lib/kuma/restore-request")),
         ],
     },

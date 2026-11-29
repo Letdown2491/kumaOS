@@ -810,11 +810,24 @@ If the repository cannot be reached on that first boot, the request
 stays and the next boot tries again. A bad day costs a retry, not the
 data.
 
-Two things to know before you need this. The image you install must
-have been built from a declaration with `[backup]`, since that is what
-carries restic and the restore unit; installing your own image is the
-normal case. And restoring needs **two** things: this file and the
-credential it names.
+**If several computers back up to one repository, say which one to
+restore.** The installer asks for its name, and `--restore-host NAME`
+answers from a script. Without one, the first boot uses the only computer
+there, or the one with the new machine's name. If neither fits, it
+restores nothing and its log lists the names. Choose one with
+`echo host=NAME | sudo tee /var/lib/kuma/restore-request`, then restart.
+Give each computer its own name: kuma cannot tell apart two that share
+one. `kuma backup --restore` uses this computer's own newest backup in
+the same way, and `--from` takes any other.
+
+Every image built by kuma 45.9.0 or newer can restore, including the
+published ones. Older images can only if their declaration has
+`[backup]`, and the install refuses one that can't. It can only find that
+out after the disk is erased. The backup is not touched, so install again
+with a newer image.
+
+A restore does not turn backups on. Add `[backup]` to the new machine's
+declaration and put its credential in place, or it will not back up.
 
 ## What your machine trusts
 

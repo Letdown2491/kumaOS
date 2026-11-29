@@ -293,6 +293,17 @@ pub(crate) struct Drift {
     pub why: String,
 }
 
+impl Drift {
+    /// The fix. An edit needs a declaration to open, and with only the
+    /// image's own there has to be a copy of that first.
+    pub(crate) fn action(&self, config_path: &Path) -> Action {
+        match self.verb {
+            "edit" => crate::state::edit_action(config_path, self.why.clone()),
+            _ => Action::new(self.verb, self.cmd.clone(), self.why.clone()),
+        }
+    }
+}
+
 /// The layout out of a stanza file: the `layout "de"` line of the
 /// format `stanza()` writes. Anything else in the file is ignored, so a
 /// hand-tuned stanza still answers status and doctor with the layout it
@@ -461,11 +472,10 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
 /// `kuma keymap status`: every layer's layout, plus the drift lines —
 /// the same words doctor grades, so a caller never reconciles two
 /// vocabularies for one fact.
-pub(crate) fn status(json: bool) -> Result<()> {
+pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
     let layers = Layers::read();
     let drifts = layers.drifts();
-    let actions: Vec<Action> =
-        drifts.iter().map(|d| Action::new(d.verb, d.cmd.clone(), d.why.clone())).collect();
+    let actions: Vec<Action> = drifts.iter().map(|drift| drift.action(config_path)).collect();
     if json {
         println!(
             "{}",

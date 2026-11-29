@@ -996,7 +996,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
         check_encryption(&mut report);
         check_hibernate(&mut report);
         check_etc_drift(&mut report, baked.as_ref());
-        check_keymap(&mut report);
+        check_keymap(config_path, &mut report);
         check_mime_defaults(&mut report);
         check_oo7_posture(&mut report);
         check_dev_install(&mut report);
@@ -3832,7 +3832,7 @@ fn plain(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-fn check_keymap(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
+fn check_keymap(config_path: &Path, report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     let layers = crate::keymap::Layers::read();
     let drifts = layers.drifts();
     if drifts.is_empty() {
@@ -3852,12 +3852,7 @@ fn check_keymap(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
         return;
     }
     for drift in &drifts {
-        report(
-            Grade::Warn,
-            "keymap",
-            drift.detail.clone(),
-            Some(Action::new(drift.verb, drift.cmd.clone(), drift.why.clone())),
-        );
+        report(Grade::Warn, "keymap", drift.detail.clone(), Some(drift.action(config_path)));
     }
 }
 

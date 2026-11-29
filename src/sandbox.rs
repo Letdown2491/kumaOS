@@ -70,9 +70,10 @@ fn defeats_empty_home(cwd: &Path, home: &str) -> bool {
 }
 
 /// Whether binding this directory would put back the session's sockets.
-/// The bind comes after the empty /run/user and /run/dbus, so it wins.
+/// The bind comes after the empty /run/user, /run/dbus and /tmp, so it
+/// wins. /tmp holds the X server's socket; a project under it is fine.
 fn exposes_sockets(cwd: &Path) -> bool {
-    ["/run/user", "/run/dbus"]
+    ["/run/user", "/run/dbus", "/tmp/.X11-unix", "/tmp/.ICE-unix"]
         .iter()
         .any(|closed| cwd.starts_with(closed) || Path::new(closed).starts_with(cwd))
 }

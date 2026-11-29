@@ -484,7 +484,7 @@ fn render(value: &serde_json::Value) -> Result<()> {
             for entry in log {
                 println!(
                     "{}  {}  {}  {}",
-                    entry["at"].as_u64().unwrap_or(0),
+                    kuma::rfc3339(entry["at"].as_u64().unwrap_or(0)),
                     // Char-boundary truncation: `get(..16)` on a
                     // multi-byte value never failed, but the fallback
                     // traded the whole field for a bare "?" — take

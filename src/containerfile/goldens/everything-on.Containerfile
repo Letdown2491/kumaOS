@@ -206,12 +206,13 @@ COPY kuma-snapshot.service /usr/lib/systemd/system/kuma-snapshot.service
 COPY kuma-snapshot.timer /usr/lib/systemd/system/kuma-snapshot.timer
 RUN systemctl enable kuma-snapshot.timer
 
-RUN --mount=type=cache,target=/var/cache/libdnf5 \
-    dnf -y install --setopt=keepcache=1 restic
 COPY --chmod=755 kuma-backup /usr/libexec/kuma-backup
 COPY kuma-backup.service /usr/lib/systemd/system/kuma-backup.service
 COPY kuma-backup.timer /usr/lib/systemd/system/kuma-backup.timer
 RUN systemctl enable kuma-backup.timer
+
+RUN --mount=type=cache,target=/var/cache/libdnf5 \
+    dnf -y install --setopt=keepcache=1 restic
 COPY kuma-restic-tmpfiles.conf /usr/lib/tmpfiles.d/kuma-restic.conf
 COPY --chmod=755 kuma-restore /usr/libexec/kuma-restore
 COPY kuma-restore.service /usr/lib/systemd/system/kuma-restore.service
