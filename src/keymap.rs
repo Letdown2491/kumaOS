@@ -54,6 +54,47 @@ pub(crate) const SESSION_CONFIG: &str = "/etc/niri/config.kdl";
 /// by a containerfile test, so a moved include is a moved needle.
 pub(crate) const KDL_INCLUDE: &str = "include optional=true \"/etc/kuma/keymap.kdl\"";
 
+/// The layouts the installer offers, the name a person knows first.
+///
+/// Each code names a console keymap and an XKB layout, so one answer
+/// works at the disk passphrase prompt and in the desktop. Each was
+/// typed at the real prompt in a VM. Layouts that cannot type plain
+/// letters are left out, since a passphrase and a login need them:
+/// `kuma keymap apply` adds one after installing.
+pub(crate) const OFFERED: &[(&str, &str)] = &[
+    ("us", "English (US)"),
+    ("gb", "English (UK)"),
+    ("be", "Belgian"),
+    ("br", "Brazilian"),
+    ("cz", "Czech"),
+    ("dk", "Danish"),
+    ("nl", "Dutch"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("at", "German (Austria)"),
+    ("hu", "Hungarian"),
+    ("it", "Italian"),
+    ("no", "Norwegian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("es", "Spanish"),
+    ("latam", "Spanish (Latin America)"),
+    ("se", "Swedish"),
+    ("ch", "Swiss"),
+    ("tr", "Turkish"),
+];
+
+/// What an offered layout is called. None for any other.
+pub(crate) fn offered_name(layout: &str) -> Option<&'static str> {
+    OFFERED.iter().find(|(code, _)| *code == layout).map(|(_, name)| *name)
+}
+
+/// Sets the layout the boot prompt uses, ahead of what the image's
+/// initramfs carries. Only the initramfs reads it, so a console or a
+/// desktop moved later stays moved.
+pub(crate) const BOOT_KARG: &str = "rd.vconsole.keymap";
+
 /// The stanza's vocabulary: what a keymap name may be spelled from.
 /// `localectl list-keymaps` names are lowercase with hyphens ("us",
 /// "de-latin1"); the value is written into a KDL string and a
@@ -116,6 +157,10 @@ pub(crate) struct Layers {
     /// The image's own `[system].keymap`: the layout its initramfs —
     /// the LUKS passphrase prompt — was baked with.
     pub baked: Option<String>,
+    /// The layout this machine boots its passphrase prompt with, which
+    /// wins over the image's. `kuma install` sets it to the layout the
+    /// passphrase was typed in, so it must not follow a later change.
+    pub boot: Option<String>,
     /// Whether the booted image's session config wires the stanza file
     /// at all. False on images that predate the include: the stanza then
     /// reaches only the TTYs.
@@ -131,6 +176,7 @@ impl Layers {
                 .as_deref()
                 .and_then(parse_vconsole),
             baked: baked_keymap().ok().flatten(),
+            boot: std::fs::read_to_string("/proc/cmdline").ok().as_deref().and_then(parse_boot),
             wired: std::fs::read_to_string(SESSION_CONFIG)
                 .map(|config| config.contains(KDL_INCLUDE))
                 .unwrap_or(false),
@@ -177,7 +223,10 @@ impl Layers {
         // runtime verb can move: the initramfs the LUKS passphrase
         // prompt speaks is image content, and until a compose carries
         // the layout the prompt keeps speaking the baked one.
-        if self.chosen.as_deref() != self.baked.as_deref() {
+        // Nothing to fix where the machine sets its own: moving the
+        // prompt would change which keys type the passphrase.
+        let moved = self.chosen.as_deref() != self.baked.as_deref();
+        if moved && (self.boot.is_none() || self.chosen.is_none()) {
             match (&self.chosen, &self.baked) {
                 (Some(c), Some(b)) => out.push(Drift {
                     detail: format!(
@@ -278,6 +327,16 @@ fn parse_vconsole(text: &str) -> Option<String> {
     None
 }
 
+/// The boot prompt's layout out of the kernel command line. The last one
+/// wins, as it does for the kernel's readers.
+fn parse_boot(cmdline: &str) -> Option<String> {
+    cmdline
+        .split_whitespace()
+        .filter_map(|arg| arg.strip_prefix(BOOT_KARG)?.strip_prefix('='))
+        .rfind(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 /// The baked declaration's `[system].keymap`, read tolerantly: a baked
 /// declaration from a newer kuma may carry sections this one cannot
 /// parse as Config, and the keymap question should still get its
@@ -370,10 +429,16 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
              greeter pick the layout up on the next image that carries the include",
         );
     }
-    note(
-        "the initramfs (the LUKS passphrase prompt) is image content: set [system].keymap \
-         in kuma.toml and run `kuma update` to move it — a runtime apply never can",
-    );
+    match &layers.boot {
+        Some(boot) => note(&format!(
+            "the disk passphrase prompt stays on {boot:?}, set when this machine was installed"
+        )),
+        None => note(
+            "the initramfs (the LUKS passphrase prompt) is image content: set \
+             [system].keymap in kuma.toml and run `kuma update` to move it. A runtime \
+             apply never can",
+        ),
+    }
 
     if json {
         println!(
@@ -384,6 +449,7 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
                 "chosen": layers.chosen,
                 "vconsole": layers.vconsole,
                 "baked": layers.baked,
+                "boot": layers.boot,
                 "session_includes_keymap": layers.wired,
                 "actions": [],
             }))?
@@ -408,6 +474,7 @@ pub(crate) fn status(json: bool) -> Result<()> {
                 "chosen": layers.chosen,
                 "vconsole": layers.vconsole,
                 "baked": layers.baked,
+                "boot": layers.boot,
                 "session_includes_keymap": layers.wired,
                 "drift": drifts.iter().map(|d| &d.detail).collect::<Vec<_>>(),
                 "actions": actions.iter().map(action_json).collect::<Vec<_>>(),
@@ -428,10 +495,13 @@ pub(crate) fn status(json: bool) -> Result<()> {
              only the TTYs"
         );
     }
-    println!(
-        "the initramfs (the LUKS passphrase prompt) speaks the baked layout: a runtime \
-         apply cannot move it, a compose carrying [system].keymap can"
-    );
+    match &layers.boot {
+        Some(boot) => println!("disk passphrase prompt: {boot} (set when this was installed)"),
+        None => println!(
+            "the initramfs (the LUKS passphrase prompt) speaks the baked layout: a runtime \
+             apply cannot move it, a compose carrying [system].keymap can"
+        ),
+    }
     for drift in &drifts {
         println!("drift: {}", drift.detail);
     }
@@ -493,13 +563,15 @@ mod tests {
 
     #[test]
     fn layers_that_agree_are_not_drift() {
-        let all_none = Layers { chosen: None, vconsole: None, baked: None, wired: true };
+        let all_none =
+            Layers { chosen: None, vconsole: None, baked: None, boot: None, wired: true };
         assert!(all_none.drifts().is_empty(), "nothing named anywhere agrees by construction");
 
         let all_de = Layers {
             chosen: Some("de".into()),
             vconsole: Some("de".into()),
             baked: Some("de".into()),
+            boot: None,
             wired: true,
         };
         assert!(all_de.drifts().is_empty());
@@ -512,6 +584,7 @@ mod tests {
             chosen: None,
             vconsole: Some("us".into()),
             baked: Some("us".into()),
+            boot: None,
             wired: true,
         };
         let drifts = console_only.drifts();
@@ -528,6 +601,7 @@ mod tests {
             chosen: Some("de".into()),
             vconsole: Some("de".into()),
             baked: None,
+            boot: None,
             wired: true,
         };
         let drifts = applied.drifts();
@@ -538,12 +612,47 @@ mod tests {
         assert!(drifts[0].why.contains("[system].keymap"), "{}", drifts[0].why);
     }
 
+    /// The prompt keeps the layout the passphrase was typed in. Telling
+    /// somebody to move it is how they get locked out.
+    #[test]
+    fn a_prompt_the_installer_set_is_left_alone() {
+        let moved = Layers {
+            chosen: Some("fr".into()),
+            vconsole: Some("fr".into()),
+            baked: None,
+            boot: Some("de".into()),
+            wired: true,
+        };
+        assert!(moved.drifts().is_empty(), "{:?}", moved.drifts());
+        assert_eq!(parse_boot("quiet rd.vconsole.keymap=de rw").as_deref(), Some("de"));
+        assert_eq!(
+            parse_boot("rd.vconsole.keymap=de rd.vconsole.keymap=fr").as_deref(),
+            Some("fr")
+        );
+        for none in
+            ["", "rd.vconsole.keymap=", "rd.vconsole.keymap.toggle=de", "vconsole.keymap=de"]
+        {
+            assert_eq!(parse_boot(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn every_offered_layout_is_one_the_other_layers_take() {
+        assert_eq!(OFFERED[0].0, "us", "the default comes first");
+        for (code, _) in OFFERED {
+            validate(code).unwrap();
+        }
+        assert_eq!(offered_name("de"), Some("German"));
+        assert_eq!(offered_name("ru"), None);
+    }
+
     #[test]
     fn layer_mismatches_each_name_the_pair_that_disagrees() {
         let crossed = Layers {
             chosen: Some("de".into()),
             vconsole: Some("us".into()),
             baked: Some("de".into()),
+            boot: None,
             wired: true,
         };
         let drifts = crossed.drifts();
@@ -556,6 +665,7 @@ mod tests {
             chosen: Some("fr".into()),
             vconsole: Some("fr".into()),
             baked: Some("de".into()),
+            boot: None,
             wired: true,
         };
         let drifts = rebaked.drifts();
@@ -565,8 +675,13 @@ mod tests {
 
         // The stanza file deleted: everything fell back to the default,
         // the image still bakes the layout — apply it back.
-        let deleted =
-            Layers { chosen: None, vconsole: None, baked: Some("de".into()), wired: true };
+        let deleted = Layers {
+            chosen: None,
+            vconsole: None,
+            baked: Some("de".into()),
+            boot: None,
+            wired: true,
+        };
         let drifts = deleted.drifts();
         assert_eq!(drifts.len(), 1, "{drifts:?}");
         assert!(drifts[0].cmd.contains("apply de"), "{}", drifts[0].cmd);
@@ -603,6 +718,7 @@ mod tests {
             chosen: Some("de".into()),
             vconsole: Some("de".into()),
             baked: Some("de".into()),
+            boot: None,
             wired: false,
         };
         let drifts = old_image.drifts();

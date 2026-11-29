@@ -874,7 +874,20 @@ mod tests {
             for swap in [None, Some(16 * 1024)] {
                 let layout = plan(40 << 30, encrypt, &Sizes::DEFAULT).unwrap();
                 let name = format!("install.encrypt-{encrypt}.swap-{}.sh", swap.is_some());
-                std::fs::write(out.join(name), install_script(&layout, encrypt, swap)).unwrap();
+                std::fs::write(
+                    out.join(name),
+                    install_script(
+                        &layout,
+                        encrypt,
+                        swap,
+                        &crate::partition::Settings {
+                            keymap: Some("de".into()),
+                            timezone: Some("Europe/Berlin".into()),
+                            wifi: Some("1b2c-3d".into()),
+                        },
+                    ),
+                )
+                .unwrap();
             }
         }
         std::fs::write(out.join("hibernate-on.sh"), crate::hibernate::enable_script()).unwrap();

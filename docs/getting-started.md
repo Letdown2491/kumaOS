@@ -56,24 +56,41 @@ terminal. Then:
 $ kuma install
 ```
 
-It lists the disks it found, asks which one to use, prints the partition
-layout and changes nothing. It ends with the command that does the
-install, which names the disk you picked and ends in `--yes`. Run that
-command, and it asks: whether to encrypt the disk, how big the EFI system partition and `/boot`
-should be (enter takes the defaults, 600M and 2G), whether to create a
-swapfile so the machine can hibernate, a passphrase for the disk if you
-chose encryption, an account name and password, and a hostname. Pick an
-account name the system doesn't already use: `root`, `wheel` and names
-made only of digits are refused.
+It asks a few plain questions, one at a time:
 
-There is no last "are you sure?". Once you answer the hostname question,
-it erases the disk.
+1. Which disk to install onto.
+2. Which keyboard you have. The live session switches to it, and you type
+   something you can see to check it.
+3. Whether to encrypt the disk and, if so, a passphrase.
+4. Whether to set up hibernation.
+5. A username, a password and a name for the computer.
+6. A city or country, to set the clock.
+7. If you are on Wi-Fi, whether to keep that connection.
+
+Pressing Enter takes the suggested answer wherever there is one. If you
+mistype something, it asks again. Then it shows everything you chose,
+and **nothing is erased until you type `erase`**. Anything else cancels.
+
+The username can't be one the system already uses, such as `root` or
+`wheel`, or only digits. Partition sizes are not asked: the EFI system
+partition is 600M and `/boot` is 2G, unless you pass `--esp` or `--boot`.
 
 **Which image you get.** This media installs
 `ghcr.io/letdown2491/kuma:niri`, the desktop image this project
 publishes, and says so before it starts. Installing pulls that image from
 the registry rather than copying the one you booted, which is why the
 network matters.
+
+**Your keyboard.** The layout you choose is used for the disk passphrase,
+the login screen and the desktop. On COSMIC, choose it again in the
+desktop's own settings. The list only has layouts that work at the
+passphrase prompt. For any other, install with one of these, then run
+`sudo kuma keymap apply` with yours. That changes everything except the
+passphrase prompt, which keeps the layout you typed the passphrase in.
+
+**Your Wi-Fi.** Keeping the connection saves its password on the new
+disk, where only root can read it. The first start needs the internet to
+download your applications.
 
 The account is asked for rather than declared because the image is
 shared and you are not. kuma writes your answers onto the target disk,
@@ -94,7 +111,8 @@ with.
 
 This is the one command in kuma that cannot be undone. There is no
 staged change to discard and no rollback slot. It refuses a disk with
-anything mounted on it, and without `--yes` it only prints the plan.
+anything mounted on it. From a script, it only prints the plan unless
+you pass `--yes`, and then it does not ask before erasing.
 
 ## 4. The first boot
 
@@ -410,7 +428,9 @@ $ sudo kuma install --disk /dev/nvme0n1 --restore recovery.env
 That file holds the repository address and its credentials, so it is the
 one thing to keep somewhere other than the machine. The install writes
 the request onto the new disk, and the first boot puts your home
-directory back. [How it works](concepts.md#getting-a-machine-back).
+directory back. If you use Wi-Fi, keep the connection when the installer
+asks: the restore needs a network before you can log in.
+[How it works](concepts.md#getting-a-machine-back).
 
 ## Where to go next
 

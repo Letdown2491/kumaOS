@@ -134,24 +134,30 @@ between runs, and nothing promises they will not gain detail.
 
 `kuma install` is the one exception, and worth understanding before driving
 it. It writes a disk immediately and cannot be undone: no staged deployment
-to discard, no rollback slot. Three things make it drivable anyway:
+to discard, no rollback slot. What an agent needs to know:
 
-- **It dry-runs by default.** Without `--yes` it reports the disk, the image,
+- **It dry-runs by default, off a terminal.** With `--json`, or with stdin
+  that is not a terminal, and without `--yes`, it reports the disk, the image,
   whether that image is already local, the partition `layout` it will write,
   whether the root will be `encrypted`, and what it will ask a person for
   (`asks`). It also refuses a disk with anything mounted on it.
-- **It is the only verb that prompts.** Give it `--user`, `--hostname` and
+- **On a terminal it always asks.** With a terminal on stdin, with or
+  without `--yes`, it asks for anything missing and then for the word
+  `erase` before it writes. `--json` without `--yes` is still a dry run. An
+  agent given a terminal must not type that word without a person's go-ahead.
+- **With `--yes` and no terminal, nothing asks for confirmation.** Give it `--user`, `--hostname` and
   `--disk` and the password is the one remaining answer, read from stdin
   rather than a flag, so it never reaches `ps` or a shell history.
 - **Encryption is opt-in from a program.** `--encrypt` makes stdin two lines,
   the disk passphrase first and the account password second, in the order a
   person is asked. Without the flag an install driven this way is never
   encrypted, because the question is only put to a terminal.
-- **Partition sizes are answerable from a program.** `--esp` and `--boot`
-  name the two sizes the layout will carry, and like `--encrypt` they are the
-  whole of the answer a non-terminal can give: an install driven this way
-  without them takes the defaults, 600M and 2G. The dry run's `layout` shows
-  what was resolved, and `asks` names each size that was not.
+- **Partition sizes are flags and never asked.** Without `--esp` and
+  `--boot` they are 600M and 2G. The dry run's `layout` shows both.
+- **`--keymap` and `--timezone` are optional.** Without them, an install with
+  no terminal leaves both as the image has them. `--keymap` takes only the
+  layouts the installer offers, and a wrong one lists them. Type the
+  passphrase in that layout.
 
 Without `--config`, kuma reads `~/.config/kuma/kuma.toml`, falling back
 to `./kuma.toml`. When both exist it uses the first and says so on

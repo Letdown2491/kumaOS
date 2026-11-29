@@ -850,12 +850,12 @@ fn classify(obs: &Observed) -> Snapshot {
             //
             // Bare `kuma install`, with no device path, because that is
             // the form a stranger can act on: it lists the disks it
-            // found and asks. It is also a dry run, so following it
-            // prints the plan rather than destroying anything.
+            // found and asks. It is safe to follow: a person has to type
+            // `erase` first, and anything else only gets the plan.
             actions: vec![Action::new(
                 "install",
                 "kuma install",
-                "write this system to a disk (it asks which, and shows the plan first)",
+                "install onto a disk (it asks a few questions, then checks before erasing)",
             )],
         };
     }

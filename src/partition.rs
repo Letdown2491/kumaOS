@@ -116,46 +116,22 @@ fn resolve_one(text: &str, what: &str, floor_mib: u64, why: &str) -> Result<u64>
     Ok(mib)
 }
 
-/// Which of the two named sizes a question is about. The interview asks
-/// them one at a time and re-asks a bad answer rather than failing the
-/// whole install, so it needs the per-size refusal rather than the
-/// pair-shaped `resolve_sizes`. Copy because a re-ask loop hands the
-/// same question to the resolver once per answer.
-#[derive(Clone, Copy)]
-pub enum Which {
-    Esp,
-    Boot,
-}
-
-/// One partition size as typed, parsed and floor-checked, fatal.
-///
-/// Public for `ask_sizes`, which validates one answer at a time; the
-/// floors and their reasons stay here, where the layout is decided,
-/// rather than where the question is asked.
-pub fn resolve_size(text: &str, which: Which) -> Result<u64> {
-    match which {
-        Which::Esp => resolve_one(text, "ESP", MIN_ESP_MIB, ESP_FLOOR_WHY),
-        Which::Boot => resolve_one(text, "/boot", MIN_BOOT_MIB, BOOT_FLOOR_WHY),
-    }
-}
-
-/// The sizes the layout will carry, from what the flags or the
-/// interview gave.
+/// The sizes the layout will carry, from what the flags gave. Nobody is
+/// asked: few people could answer, and the defaults suit nearly any disk.
 ///
 /// Each `None` takes the default for that partition, so naming one
 /// leaves the other alone. Each `Some` is parsed by the shared
 /// spelling and refused below its floor with the reason the floor
-/// exists, which is the one place a bad size is explained: not by
-/// clap, which cannot know the floors, and not by the interview, which
-/// re-asks rather than failing.
+/// exists, which is the one place a bad size is explained: clap cannot
+/// know the floors.
 pub fn resolve_sizes(esp: Option<&str>, boot: Option<&str>) -> Result<Sizes> {
     Ok(Sizes {
         esp_mib: match esp {
-            Some(text) => resolve_size(text, Which::Esp)?,
+            Some(text) => resolve_one(text, "ESP", MIN_ESP_MIB, ESP_FLOOR_WHY)?,
             None => ESP_MIB,
         },
         boot_mib: match boot {
-            Some(text) => resolve_size(text, Which::Boot)?,
+            Some(text) => resolve_one(text, "/boot", MIN_BOOT_MIB, BOOT_FLOOR_WHY)?,
             None => BOOT_MIB,
         },
     })
@@ -510,7 +486,12 @@ pub fn format_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -
 /// is full of braces, and escaping every one of them to satisfy a
 /// formatter makes the script unreadable in the place it most needs
 /// reading.
-pub fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -> String {
+pub fn install_script(
+    plan: &[Partition],
+    encrypt: bool,
+    swap_mib: Option<u64>,
+    settings: &Settings,
+) -> String {
     // The formatting half, minus its shebang and argument preamble,
     // which this script has already done for itself.
     let format_body: String = format_script(plan, encrypt, swap_mib)
@@ -634,7 +615,15 @@ pub fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) 
         ),
         None => String::new(),
     };
+    // Always set when somebody chose, US included: the image may carry
+    // another layout, and the passphrase was typed in this one.
+    let key_karg = match &settings.keymap {
+        Some(keymap) => format!("        --karg \"{}={keymap}\" \\\n", crate::keymap::BOOT_KARG),
+        None => String::new(),
+    };
     INSTALL_TEMPLATE
+        .replace("@KEYKARG@", &key_karg)
+        .replace("@SETTINGS@", &settings_script(settings))
         .replace("@TOOLPATH@", &TOOL_DIRS.join(":"))
         .replace("@READPASS@", read_pass)
         .replace("@FORMAT@", &format_body)
@@ -645,6 +634,82 @@ pub fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) 
         .replace("@STORE@", STORE_SUBVOL)
         .replace("@TAG@", INSTALL_TAG)
         .replace("@SUBVOL@", ROOT_SUBVOL)
+}
+
+/// The answers that are settings on the installed machine.
+///
+/// Checked before they get here, against the layouts kuma offers, by
+/// `timezone::check` and by `install::wifi_in_use`: they all end up in a
+/// script root runs.
+#[derive(Default)]
+pub struct Settings {
+    pub keymap: Option<String>,
+    pub timezone: Option<String>,
+    /// The NetworkManager id of the Wi-Fi connection to keep.
+    pub wifi: Option<String>,
+}
+
+/// Write those settings where the machine keeps its own.
+///
+/// Into the deployment's /etc, like the fstab lines and for the same
+/// reason. These are local changes there, which every update keeps, and
+/// `kuma keymap apply` and `timedatectl` change the same files later.
+/// The label is copied from the directory because the machine doing the
+/// install may not be the one that wrote the rest.
+fn settings_script(settings: &Settings) -> String {
+    if settings.keymap.is_none() && settings.timezone.is_none() && settings.wifi.is_none() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "# The settings chosen for this machine, in the etc that boots.\n\
+         etc=\"\"\n\
+         for candidate in \"$mnt\"/ostree/deploy/*/deploy/*/etc; do\n    \
+         [ -d \"$candidate\" ] && etc=$candidate && break\n\
+         done\n\
+         if [ -z \"$etc\" ]; then\n    \
+         echo \"kuma: the deployment has no /etc for this machine's settings\" >&2\n    \
+         exit 1\n\
+         fi\n",
+    );
+    if let Some(keymap) = &settings.keymap {
+        out.push_str(&format!(
+            "printf 'KEYMAP={keymap}\\nXKBLAYOUT={keymap}\\n' > \"$etc/vconsole.conf\"\n\
+             mkdir -p \"$etc/kuma\"\n\
+             cat > \"$etc/kuma/keymap.kdl\" <<'KDL'\n{}KDL\n\
+             chmod 755 \"$etc/kuma\"\n\
+             chmod 644 \"$etc/vconsole.conf\" \"$etc/kuma/keymap.kdl\"\n\
+             chcon --reference=\"$etc\" \"$etc/vconsole.conf\" \"$etc/kuma\" \\\n    \
+             \"$etc/kuma/keymap.kdl\" 2>/dev/null || true\n",
+            crate::keymap::stanza(keymap)
+        ));
+    }
+    if let Some(zone) = &settings.timezone {
+        out.push_str(&format!(
+            "ln -sfn '../usr/share/zoneinfo/{zone}' \"$etc/localtime\"\n\
+             chcon -h --reference=\"$etc\" \"$etc/localtime\" 2>/dev/null || true\n"
+        ));
+    }
+    // Found by id, because only root can read these files. One somebody
+    // made for their own account alone never connects for anybody else,
+    // so that line is left out. A warning and not a failure: the machine
+    // is complete, and Wi-Fi can be joined from its desktop.
+    if let Some(id) = &settings.wifi {
+        out.push_str(&format!(
+            "connections=\"$etc/NetworkManager/system-connections\"\n\
+             wifi=$(grep -lsx 'uuid={id}' /etc/NetworkManager/system-connections/* \\\n    \
+             /run/NetworkManager/system-connections/* | head -n 1) || true\n\
+             if [ -n \"$wifi\" ] && mkdir -p \"$connections\" \\\n    \
+             && (umask 077 && sed '/^permissions=/d' \"$wifi\" \\\n        \
+             > \"$connections/kuma-install.nmconnection\"); then\n    \
+             chcon --reference=\"$connections\" \\\n        \
+             \"$connections/kuma-install.nmconnection\" 2>/dev/null || true\n\
+             else\n    \
+             echo \"kuma: could not copy the Wi-Fi connection; join it again after the restart\" >&2\n\
+             fi\n"
+        ));
+    }
+    out.push('\n');
+    out
 }
 
 const INSTALL_TEMPLATE: &str = r##"#!/usr/bin/bash
@@ -869,10 +934,10 @@ podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
         --root-mount-spec "LABEL=root" \
         --boot-mount-spec "UUID=$boot_uuid" \
         --karg "rootflags=subvol=@SUBVOL@" \
-@LUKSKARG@@SWAPKARG@        --target-imgref "$updates" \
+@LUKSKARG@@SWAPKARG@@KEYKARG@        --target-imgref "$updates" \
         "$mnt"
 
-@SWAPFSTAB@# What --skip-finalize skipped, minus the part that cannot work here.
+@SWAPFSTAB@@SETTINGS@# What --skip-finalize skipped, minus the part that cannot work here.
 # Finalizing ends by remounting the target read-only, and the target is
 # mounted three times over by then: this script has the filesystem top
 # level and the subvolume, and the container has a bind of both. The
@@ -884,6 +949,34 @@ podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Most of these tests are about the disk, not the settings.
+    fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -> String {
+        super::install_script(plan, encrypt, swap_mib, &Settings::default())
+    }
+
+    /// The layout has to reach the boot prompt as well as the desktop,
+    /// or the passphrase somebody just typed is refused.
+    #[test]
+    fn the_chosen_settings_reach_the_boot_prompt_and_the_installed_etc() {
+        let layout = plan(64 << 30, true, &Sizes::DEFAULT).unwrap();
+        let settings = Settings {
+            keymap: Some("de".into()),
+            timezone: Some("Europe/Berlin".into()),
+            wifi: Some("1b2c-3d".into()),
+        };
+        let script = super::install_script(&layout, true, None, &settings);
+        let bootc = script.find("bootc install to-filesystem").unwrap();
+        let karg = script.find("--karg \"rd.vconsole.keymap=de\"").unwrap();
+        let write = script.find("KEYMAP=de\\nXKBLAYOUT=de").unwrap();
+        assert!(bootc < karg && karg < write, "the /etc only exists once bootc has run");
+        assert!(script.contains("layout \"de\""));
+        assert!(script.contains("ln -sfn '../usr/share/zoneinfo/Europe/Berlin' \"$etc/localtime\""));
+        assert_eq!(unreplaced_placeholder(&script), None);
+
+        let none = install_script(&layout, true, None);
+        assert!(!none.contains("rd.vconsole") && !none.contains("localtime"));
+    }
 
     /// sfdisk is what asks the kernel whether the disk is in use, so
     /// anything that writes ahead of it writes unasked. `wipefs --force`

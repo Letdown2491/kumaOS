@@ -20,8 +20,8 @@
 //! therefore has an account and still tracks the public tag.
 //!
 //! Scope is deliberately whole-disk: kuma owns the partitioning (see
-//! `partition`) and asks for its two sizes, but not where the partitions
-//! go. Installing beside another system is a separate decision and a
+//! `partition`). Flags can change two of its sizes, but not where the
+//! partitions go. Installing beside another system is a separate decision and a
 //! later one.
 //!
 //! Encryption is offered rather than assumed. It is asked for, not
@@ -75,12 +75,14 @@ pub struct Request {
     /// knows how to explain it, rather than by clap.
     pub swap: Option<String>,
     /// The ESP and /boot sizes as they were typed, or None each for
-    /// "ask on a terminal with the default shown; the default when
-    /// nobody is there to ask". Carried unparsed for the same reason
-    /// `swap` is, and there is no "none" for either: every install
-    /// writes both partitions.
+    /// the default. Carried unparsed for the same reason `swap` is, and
+    /// there is no "none" for either: every install writes both.
     pub esp: Option<String>,
     pub boot: Option<String>,
+    /// The keyboard layout and time zone, asked for on a terminal when
+    /// absent and left as the image has them anywhere else.
+    pub keymap: Option<String>,
+    pub timezone: Option<String>,
     /// A file naming the repository and its credentials, written onto
     /// the target so its first boot puts the home directory back.
     pub restore: Option<std::path::PathBuf>,
@@ -424,7 +426,8 @@ pub fn ask_hostname(given: Option<String>) -> Result<String> {
         return Ok(DEFAULT_HOSTNAME.to_string());
     }
     loop {
-        let name = ask_line(&format!("Hostname for the installed machine [{DEFAULT_HOSTNAME}]: "))?;
+        let name =
+            ask_line(&format!("\nName this computer, or press Enter for {DEFAULT_HOSTNAME}: "))?;
         if name.is_empty() {
             return Ok(DEFAULT_HOSTNAME.to_string());
         }
@@ -694,11 +697,9 @@ pub fn image_for_media(recorded: Option<&str>) -> (String, Option<String>) {
         return (recorded.to_string(), None);
     }
     let note = format!(
-        "This media was built from {recorded}, which \
-         cannot be pulled from here. Installing {published} instead, so the installed machine \
-         has somewhere to update from.\n\n\
-         To install what this media is running, push that image to a registry and name it: \
-         kuma install --image ghcr.io/<owner>/kuma:<tag>"
+        "This will download and install {published}. It can differ from the system you \
+         started from this media, which was built from {recorded} and can't be downloaded. \
+         To install another image, name it: kuma install --image ghcr.io/<owner>/kuma:<tag>"
     );
     (published, Some(note))
 }
@@ -750,6 +751,10 @@ pub fn disks_from_lsblk(json: &str) -> Result<Vec<Disk>> {
         if name.is_empty() || name.starts_with("zram") || name.starts_with("loop") {
             continue;
         }
+        // A card reader with no card in it.
+        if dev.get("size").and_then(|v| v.as_str()) == Some("0B") {
+            continue;
+        }
         let mut mounts = Vec::new();
         mounts_of(dev, &mut mounts);
         out.push(Disk {
@@ -760,6 +765,19 @@ pub fn disks_from_lsblk(json: &str) -> Result<Vec<Disk>> {
         });
     }
     Ok(out)
+}
+
+impl Disk {
+    /// Why this disk cannot be chosen, if it cannot.
+    fn unavailable(&self) -> Option<&'static str> {
+        if self.mounts.iter().any(|at| at.starts_with("/run/initramfs/")) {
+            Some("can't be used: you started from this one")
+        } else if !self.mounts.is_empty() {
+            Some("can't be used: it's in use")
+        } else {
+            None
+        }
+    }
 }
 
 /// Ask which disk, listing what was found.
@@ -781,28 +799,25 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
         bail!("no disks found to install onto");
     }
     // stderr, like every other prompt: stdout is the document's.
-    eprintln!("\nDisks on this machine:\n");
+    eprintln!("\nWhich disk should kumaOS go on? Everything on it will be erased.\n");
     for (index, disk) in disks.iter().enumerate() {
-        let model = if disk.model.is_empty() { String::new() } else { format!("  {}", disk.model) };
-        // Naming every mount is unreadable and adds nothing: an encrypted
-        // root reports seven, and the reader needs to know the disk is
-        // busy, not the shape of its filesystem tree.
-        let state = if disk.mounts.is_empty() {
-            String::new()
-        } else {
-            let shown = disk.mounts.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
-            let rest = disk.mounts.len().saturating_sub(2);
-            let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
-            format!("   in use at {shown}{more}  (refused)")
-        };
-        eprintln!("  {}  {:<14} {:>8}{}{}", index + 1, disk.path, disk.size, model, state);
+        // The name and size first: that is how people know their disks
+        // apart. The path is there for whoever goes by it.
+        let model = if disk.model.is_empty() { "Unnamed disk" } else { &disk.model };
+        eprintln!(
+            "  {:>2}  {model}, {}  ({}){}",
+            index + 1,
+            disk.size,
+            disk.path,
+            disk.unavailable().map(|why| format!("  {why}")).unwrap_or_default()
+        );
     }
     let free = disks.iter().filter(|d| d.mounts.is_empty()).count();
     if free == 0 {
         bail!("every disk here is in use; nothing can be installed onto safely");
     }
     loop {
-        eprint!("\nWhich disk should kuma install onto? [1-{}, or q] ", disks.len());
+        eprint!("\nType a number, or q to quit: ");
         std::io::stderr().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
@@ -816,7 +831,7 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
             Ok(n) if n >= 1 && n <= disks.len() => {
                 let disk = &disks[n - 1];
                 if !disk.mounts.is_empty() {
-                    eprintln!("{} is in use at {}.", disk.path, disk.mounts.join(", "));
+                    eprintln!("You can't use that one. Pick another.");
                     continue;
                 }
                 // The whole Disk, not its path: what it knows about being
@@ -824,7 +839,7 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
                 // and asking twice is how two answers start to differ.
                 return Ok(disks.swap_remove(n - 1));
             }
-            _ => eprintln!("Answer with a number from the list, or q to stop."),
+            _ => eprintln!("Type a number from the list, or q to quit."),
         }
     }
 }
@@ -886,7 +901,11 @@ pub fn ask_encrypt(flagged: bool) -> Result<bool> {
         // stderr, like `ask_account` and `ask_hostname`. A prompt on
         // stdout would land inside the JSON document that `--json --yes`
         // promises is the only thing there.
-        eprint!("\nEncrypt this disk with a passphrase? [y/N] ");
+        eprint!(
+            "\nEncrypt this disk? It keeps your files private if the computer is lost or\n\
+             stolen. You'll type a passphrase every time it starts, and if you forget it,\n\
+             nobody can get your files back. [y/N] "
+        );
         std::io::stderr().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
@@ -948,13 +967,23 @@ pub fn ask_swap(
     loop {
         // stderr, like every other prompt here: stdout is where
         // `--json --yes` promises exactly one document.
-        eprint!("\nCreate a swapfile so this machine can hibernate? [y/N] ");
+        eprint!(
+            "\nSet up hibernation? It saves what's open to disk and turns the computer off,\n\
+             so it uses no battery."
+        );
+        if let Some(mib) = default_mib {
+            eprint!(" It takes {} of disk space.", hibernate::size_text(mib));
+        }
+        eprint!(" [y/N] ");
         std::io::stderr().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
             return Ok(None);
         }
         match line.trim().to_ascii_lowercase().as_str() {
+            // The size of memory is the right answer whenever it fits,
+            // and `--swap` is there for anybody who wants another.
+            "y" | "yes" if default_mib.is_some() => return Ok(default_mib),
             "y" | "yes" => break,
             "" | "n" | "no" => return Ok(None),
             _ => eprintln!("Answer y or n."),
@@ -965,26 +994,19 @@ pub fn ask_swap(
             Some(mib) => format!(", this machine has {} of memory", hibernate::size_text(mib)),
             None => String::new(),
         };
-        match default_mib {
-            Some(mib) => {
-                eprint!("Size? [{}{memory}] ", hibernate::size_text(mib))
-            }
-            None => eprint!("Size?{} ", if memory.is_empty() { "" } else { &memory[2..] }),
-        }
+        eprint!(
+            "How much disk space for it? There is {} to spare{memory}. Type a size, or none: ",
+            hibernate::size_text(spare_mib)
+        );
         std::io::stderr().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
-            return Ok(default_mib);
+            return Ok(None);
         }
         let answer = line.trim();
         if answer.is_empty() {
-            match default_mib {
-                Some(mib) => return Ok(Some(mib)),
-                None => {
-                    eprintln!("No default here; type a size like 16G, or none.");
-                    continue;
-                }
-            }
+            eprintln!("Type a size like 16G, or none.");
+            continue;
         }
         let parsed = match hibernate::parse_size(answer) {
             Ok(parsed) => parsed,
@@ -1002,81 +1024,162 @@ pub fn ask_swap(
     }
 }
 
-/// One size question, for `ask_sizes`.
+/// Which keyboard layout, from a short list.
 ///
-/// Every install writes both partitions, so there is no yes or no in
-/// front, the shape `ask_swap` uses: the question shows the default and
-/// enter takes it, the shape `ask_hostname` uses. A bad answer is
-/// re-asked rather than fatal, the shape `ask_swap` uses, because the
-/// disk is standing right there to be measured against and a typo costs
-/// one retype.
-///
-/// A flag answers early and fatally, exactly like `ask_swap`'s flagged
-/// branch: a flag is not a conversation, and a bad one has to stop the
-/// install before anything else is asked rather than mid-interview.
-/// Nobody on the other end of a pipe gets the default, like both of
-/// those.
-fn ask_size(
-    given: Option<&str>,
-    which: crate::partition::Which,
-    label: &str,
-    default_mib: u64,
-) -> Result<u64> {
-    use std::io::{IsTerminal, Write};
-    if let Some(text) = given {
-        return crate::partition::resolve_size(text, which);
-    }
-    if !std::io::stdin().is_terminal() {
-        return Ok(default_mib);
+/// Only layouts that work at the boot prompt and in the desktop are
+/// offered, so there is no choice here that leaves either one wrong.
+pub fn ask_keymap(current: &str) -> Result<String> {
+    use crate::keymap::{offered_name, OFFERED};
+    let default = if offered_name(current).is_some() { current } else { OFFERED[0].0 };
+    eprintln!("\nWhich keyboard do you have?\n");
+    for (index, (_, name)) in OFFERED.iter().enumerate() {
+        eprintln!("  {:>2}  {name}", index + 1);
     }
     loop {
-        // stderr, like every other prompt here: stdout is where
-        // `--json --yes` promises exactly one document.
-        eprint!("\n{label} [{}]? ", hibernate::size_text(default_mib));
-        std::io::stderr().flush()?;
-        let mut line = String::new();
-        if std::io::stdin().read_line(&mut line)? == 0 {
-            return Ok(default_mib);
+        let shown = offered_name(default).unwrap_or(default);
+        let typed = ask_line(&format!("\nType a number, or press Enter for {shown}: "))?;
+        if typed.is_empty() {
+            return Ok(default.to_string());
         }
-        let answer = line.trim();
-        if answer.is_empty() {
-            return Ok(default_mib);
-        }
-        match crate::partition::resolve_size(answer, which) {
-            Ok(mib) => return Ok(mib),
-            Err(why) => eprintln!("{why}"),
+        match chosen_keymap(&typed) {
+            Some(code) => return Ok(code.to_string()),
+            None => eprintln!("Type a number from 1 to {}.", OFFERED.len()),
         }
     }
 }
 
-/// The ESP and /boot sizes, asked one question at a time when nobody
-/// flagged either.
-///
-/// Both questions are asked with their defaults, because the sizes
-/// cannot be revised without reinstalling but the defaults are right
-/// for almost every disk: a person who does not care presses enter
-/// twice, and one who does is not asked to go edit a plan after the
-/// fact. Asking both even when one was flagged would re-ask an
-/// answered question, so each is asked only when its flag is absent.
-///
-/// Asked before the plan is computed, like encryption and for the same
-/// reason: the plan prints these sizes, and a layout shown before its
-/// sizes were known would be describing a disk nobody had decided on.
-pub fn ask_sizes(esp: Option<&str>, boot: Option<&str>) -> Result<crate::partition::Sizes> {
-    Ok(crate::partition::Sizes {
-        esp_mib: ask_size(
-            esp,
-            crate::partition::Which::Esp,
-            "ESP system partition size",
-            crate::partition::Sizes::DEFAULT.esp_mib,
-        )?,
-        boot_mib: ask_size(
-            boot,
-            crate::partition::Which::Boot,
-            "/boot size",
-            crate::partition::Sizes::DEFAULT.boot_mib,
-        )?,
+/// A layout by its number in the list, its name or its code.
+fn chosen_keymap(typed: &str) -> Option<&'static str> {
+    let offered = crate::keymap::OFFERED;
+    if let Ok(number) = typed.parse::<usize>() {
+        return number.checked_sub(1).and_then(|at| offered.get(at)).map(|(code, _)| *code);
+    }
+    offered
+        .iter()
+        .find(|(code, name)| code.eq_ignore_ascii_case(typed) || name.eq_ignore_ascii_case(typed))
+        .map(|(code, _)| *code)
+}
+
+/// Refuse a layout that might not work at the boot prompt.
+pub fn check_keymap(layout: &str) -> Result<()> {
+    if crate::keymap::offered_name(layout).is_none() {
+        let codes: Vec<&str> = crate::keymap::OFFERED.iter().map(|(code, _)| *code).collect();
+        bail!(
+            "the installer does not offer the keyboard layout {layout:?}.\n\nChoose one of: \
+             {}\n\nFor any other, install with one of these and run `sudo kuma keymap apply` \
+             afterwards.",
+            codes.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Let somebody see what their keys type before they type a passphrase
+/// nobody can see. This is the only chance to notice: a passphrase typed
+/// in the wrong layout matches itself twice, then fails at every boot.
+pub fn keyboard_types_right() -> Result<bool> {
+    ask_line("\nLet's check it. Type a few letters and symbols, then press Enter:\n> ")?;
+    loop {
+        match ask_line("Did every key type what you expected? [y/n] ")?.to_lowercase().as_str() {
+            "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => eprintln!("Type y or n."),
+        }
+    }
+}
+
+/// Where this computer is, as a time zone, from a city or a country.
+/// None leaves it on UTC. `current` is offered when this session has one.
+pub fn ask_timezone(current: Option<&str>) -> Result<Option<String>> {
+    use crate::timezone::{search, zones};
+    let zones = zones();
+    if zones.is_empty() {
+        return Ok(current.map(str::to_string));
+    }
+    let enter = match current {
+        Some(zone) => format!("for {zone}"),
+        None => "to skip and use UTC".to_string(),
+    };
+    loop {
+        let typed = ask_line(&format!(
+            "\nFor the clock, type a big city near you or your country.\n\
+             Or press Enter {enter}: "
+        ))?;
+        if typed.is_empty() {
+            return Ok(current.map(str::to_string));
+        }
+        if typed.eq_ignore_ascii_case("utc") {
+            return Ok(Some("UTC".to_string()));
+        }
+        let found = search(&zones, &typed);
+        match found.as_slice() {
+            [] => eprintln!("Nothing matches that. Try a bigger city nearby, or your country."),
+            [only] => return Ok(Some(only.name.clone())),
+            several if several.len() > 40 => {
+                eprintln!("That matches too many places. Try a city.")
+            }
+            several => {
+                eprintln!();
+                for (index, zone) in several.iter().enumerate() {
+                    eprintln!("  {:>2}  {}", index + 1, zone.label());
+                }
+                let number = ask_line("\nType a number, or press Enter to search again: ")?;
+                if let Some(zone) =
+                    number.parse::<usize>().ok().and_then(|n| several.get(n.checked_sub(1)?))
+                {
+                    return Ok(Some(zone.name.clone()));
+                }
+            }
+        }
+    }
+}
+
+/// The Wi-Fi connection in use, as its name and NetworkManager id, from
+/// `nmcli -t -e no -f UUID,TYPE,NAME connection show --active`. The name
+/// comes last because it can hold a colon.
+pub fn wifi_in_use(nmcli: &str) -> Option<(String, String)> {
+    nmcli.lines().find_map(|line| {
+        let mut fields = line.splitn(3, ':');
+        let (id, kind, name) = (fields.next()?, fields.next()?, fields.next()?);
+        let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        // Anybody nearby can name a network, so it is cleaned before it
+        // is printed.
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        (kind == "802-11-wireless" && plain).then(|| (name, id.to_string()))
     })
+}
+
+/// Whether to keep the Wi-Fi connection this session is using.
+///
+/// Asked because the password is saved on the new disk. Yes by default
+/// because the first start downloads apps, and a restore needs a network
+/// before anybody can log in to join one.
+pub fn ask_keep_wifi(name: &str) -> Result<bool> {
+    loop {
+        let typed = ask_line(&format!(
+            "\nKeep using the Wi-Fi network {name} after installing? The new system\n\
+             needs the internet to finish setting up. This saves its password there. [Y/n] "
+        ))?;
+        match typed.to_lowercase().as_str() {
+            "" | "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => eprintln!("Type y or n."),
+        }
+    }
+}
+
+/// The last question. A word rather than y or Enter, because those are
+/// what a hand does by itself after a dozen questions.
+pub fn confirm_erase() -> Result<()> {
+    let typed = ask_line("\nType erase to start, or press Enter to cancel: ")?;
+    if !agrees_to_erase(&typed) {
+        bail!("cancelled; nothing was erased");
+    }
+    Ok(())
+}
+
+fn agrees_to_erase(typed: &str) -> bool {
+    typed.trim().eq_ignore_ascii_case("erase")
 }
 
 /// The passphrase that unlocks the disk at every boot.
@@ -1094,7 +1197,7 @@ pub fn ask_sizes(esp: Option<&str>, boot: Option<&str>) -> Result<crate::partiti
 pub fn ask_passphrase() -> Result<String> {
     use std::io::IsTerminal;
     let passphrase = if std::io::stdin().is_terminal() {
-        ask_secret("Passphrase to unlock this disk at boot: ", "Retype the disk passphrase: ")?
+        ask_secret("Choose a disk passphrase: ", "Type it again: ")?
     } else {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
@@ -1186,7 +1289,7 @@ pub fn ask_account(
     let name = match name {
         Some(name) => name,
         None if interactive => loop {
-            let name = ask_line("Account name for the installed machine: ")?;
+            let name = ask_line("\nChoose a username, like sam: ")?;
             match check_account(Some(&name), &[], None, &system_names()) {
                 Ok(()) => break name,
                 Err(why) => eprintln!("{why:#}"),
@@ -1196,7 +1299,7 @@ pub fn ask_account(
     };
 
     let password = if interactive {
-        ask_secret(&format!("Password for {name}: "), "Retype to confirm: ")?
+        ask_secret(&format!("Choose a password for {name}: "), "Type it again: ")?
     } else {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
@@ -1665,6 +1768,55 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         // nobody is there to answer.
         assert_eq!(ask_hostname(None).unwrap(), DEFAULT_HOSTNAME);
         assert!(ask_hostname(Some("not a hostname".into())).is_err());
+    }
+
+    #[test]
+    fn a_layout_is_chosen_by_number_name_or_code_and_only_from_the_list() {
+        assert_eq!(chosen_keymap("1"), Some("us"));
+        assert_eq!(chosen_keymap("german"), Some("de"));
+        assert_eq!(chosen_keymap("DE"), Some("de"));
+        for bad in ["0", "99", "-1", "klingon", "d'e"] {
+            assert_eq!(chosen_keymap(bad), None, "{bad}");
+        }
+        assert!(check_keymap("de").is_ok());
+        assert!(check_keymap("ru").unwrap_err().to_string().contains("kuma keymap apply"));
+    }
+
+    #[test]
+    fn the_wifi_in_use_is_found_among_other_connections() {
+        let listing =
+            "aaaa-1:802-3-ethernet:Wired\nbbbb-2:802-11-wireless:Cafe: up\u{1b}[2Jstairs\n";
+        assert_eq!(wifi_in_use(listing), Some(("Cafe: up[2Jstairs".into(), "bbbb-2".into())));
+        for none in ["", "aaaa-1:802-3-ethernet:Wired\n", "a'b:802-11-wireless:x\n", "junk"] {
+            assert_eq!(wifi_in_use(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn the_stick_you_started_from_is_named_and_an_empty_reader_is_left_out() {
+        let disks = disks_from_lsblk(
+            r#"{"blockdevices":[
+            {"name":"sda","size":"58G","type":"disk","mountpoints":[null],
+             "children":[{"name":"sda1","mountpoints":["/run/initramfs/live"]}]},
+            {"name":"sdb","size":"0B","type":"disk","mountpoints":[null]},
+            {"name":"sdc","size":"1T","type":"disk","mountpoints":["/data"]},
+            {"name":"sdd","size":"1T","type":"disk","mountpoints":[null]}]}"#,
+        )
+        .unwrap();
+        let why: Vec<_> = disks.iter().map(|d| (d.path.as_str(), d.unavailable())).collect();
+        assert_eq!(why.len(), 3, "{why:?}");
+        assert!(why[0].1.unwrap().contains("started from"));
+        assert!(why[1].1.unwrap().contains("in use"));
+        assert_eq!(why[2], ("/dev/sdd", None));
+    }
+
+    /// Every habit a hand has must cancel.
+    #[test]
+    fn only_the_word_erases_the_disk() {
+        assert!(agrees_to_erase("erase") && agrees_to_erase(" Erase "));
+        for no in ["", "y", "yes", "n", "eras", "erase it", "don't erase"] {
+            assert!(!agrees_to_erase(no), "{no}");
+        }
     }
 
     /// systemd ignores a hostname it does not like, and the machine

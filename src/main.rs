@@ -23,6 +23,7 @@ mod sandbox;
 mod seam;
 mod snapshot;
 mod state;
+mod timezone;
 mod updates;
 
 use anyhow::{bail, Context, Result};
@@ -236,24 +237,32 @@ enum Cmd {
         #[arg(long, value_name = "SIZE")]
         swap: Option<String>,
         /// Size for the EFI system partition the firmware reads, e.g. 1G.
-        /// Asked for on a terminal when this is left off; 600M when it is
-        /// left off and nobody is there to ask. Refused below 256M, with
-        /// the reason in the refusal.
+        /// 600M when this is left off. Refused below 256M.
         #[arg(long, value_name = "SIZE")]
         esp: Option<String>,
         /// Size for /boot, which holds a kernel per deployment, e.g. 4G.
-        /// Asked for on a terminal when this is left off; 2G when it is
-        /// left off and nobody is there to ask. Refused below 1G, with
-        /// the reason in the refusal.
+        /// 2G when this is left off. Refused below 1G.
         #[arg(long, value_name = "SIZE")]
         boot: Option<String>,
+        /// Keyboard layout, e.g. us or de, for the disk passphrase, the
+        /// login screen and the desktop. Asked for on a terminal when
+        /// this is left off; the image's own when nobody is there to ask.
+        #[arg(long, value_name = "LAYOUT")]
+        keymap: Option<String>,
+        /// Time zone, e.g. Europe/Berlin. Asked for on a terminal when
+        /// this is left off; the image's own when nobody is there to ask.
+        #[arg(long, value_name = "ZONE")]
+        timezone: Option<String>,
         /// Put this machine's home directory back from an offsite backup
         /// on its first boot. Takes a file setting RESTIC_REPOSITORY and
         /// the repository's credentials: the machine has no declaration
         /// of its own yet, so the address comes from the file.
         #[arg(long, value_name = "FILE")]
         restore: Option<PathBuf>,
-        /// Do it. Without this, print the plan and change nothing.
+        /// Install without a terminal to ask on. Without this, a script or
+        /// `--json` only gets the plan. In a terminal kuma asks its
+        /// questions with or without this, and erases nothing until you
+        /// type `erase`.
         #[arg(long)]
         yes: bool,
         #[arg(long)]
@@ -774,6 +783,8 @@ fn run(
             swap,
             esp,
             boot,
+            keymap,
+            timezone,
             restore,
             yes,
             json,
@@ -808,6 +819,8 @@ fn run(
                 swap,
                 esp,
                 boot,
+                keymap,
+                timezone,
                 restore,
                 config_path: config_path.to_path_buf(),
                 media,
@@ -3709,6 +3722,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         None,
         &layout,
         false,
+        &partition::Settings::default(),
     )?;
     println!("Converting to qcow2 (this takes a minute)...");
     let qcow2_dir = output.join("qcow2");
@@ -3751,11 +3765,13 @@ fn run_install(
     swap_mib: Option<u64>,
     layout: &[partition::Partition],
     restore: bool,
+    settings: &partition::Settings,
 ) -> Result<()> {
     root.credential("kuma-user", &install::user_file(account, ssh_key))?;
     root.file("kuma-hostname", &format!("{hostname}\n"))?;
     root.file("Containerfile", &install::install_containerfile(image, account, restore))?;
-    let script = root.file("install", &partition::install_script(layout, encrypt, swap_mib))?;
+    let script =
+        root.file("install", &partition::install_script(layout, encrypt, swap_mib, settings))?;
     note("Partitioning, formatting and installing (this destroys the target)...");
     let disk_str = path_str(disk)?;
     let ctx = path_str(root.path())?;
@@ -3893,6 +3909,94 @@ fn print_install_plan(view: &PlanView) {
         for warning in warnings {
             println!("           {warning}");
         }
+    }
+}
+
+/// Everything somebody chose, for the last question to be about.
+struct Summary<'a> {
+    disk: &'a Path,
+    /// Its size and model, which is how people know their disks apart.
+    about: String,
+    image: &'a str,
+    updates: &'a str,
+    encrypt: bool,
+    swap: Option<&'a (u64, Vec<String>)>,
+    keymap: Option<&'a str>,
+    account: &'a install::Account,
+    hostname: &'a str,
+    timezone: Option<&'a str>,
+    wifi: Option<&'a str>,
+    restore: Option<&'a Path>,
+}
+
+/// On stderr with the questions, so `--json --yes` keeps its stdout.
+fn print_install_summary(view: &Summary) {
+    let row = |name: &str, value: &str| eprintln!("  {name:<14}{value}");
+    eprintln!("\nReady to install:\n");
+    let about = view.about.split_whitespace().collect::<Vec<_>>().join(" ");
+    row("Disk", &format!("{}  ({about})", view.disk.display()));
+    row("System", view.image);
+    if view.updates != view.image {
+        row("Updates from", view.updates);
+    }
+    if let Some(keymap) = view.keymap {
+        row("Keyboard", keymap::offered_name(keymap).unwrap_or(keymap));
+    }
+    row("Encryption", if view.encrypt { "on" } else { "off" });
+    match view.swap {
+        Some((mib, warnings)) => {
+            row("Hibernation", &format!("on, using {}", hibernate::size_text(*mib)));
+            for warning in warnings {
+                row("", warning);
+            }
+        }
+        None => row("Hibernation", "off"),
+    }
+    row("Username", &view.account.name);
+    row("Computer name", view.hostname);
+    row("Time zone", view.timezone.unwrap_or("not set (UTC unless the image sets one)"));
+    if let Some(name) = view.wifi {
+        row("Keep Wi-Fi", name);
+    }
+    if let Some(path) = view.restore {
+        row("Restore from", &path.display().to_string());
+    }
+    eprintln!("\nEverything on {} will be erased. This can't be undone.", view.disk.display());
+}
+
+/// Ask which keyboard, and make sure it is what is being typed on.
+///
+/// On live media the session is switched to it first. Choosing one
+/// layout and typing a hidden passphrase in another is the lockout this
+/// question is here to prevent. Anywhere else the session is somebody's
+/// own and is left alone, and the check shows whether the two agree.
+fn choose_keymap(flag: Option<&str>) -> Result<String> {
+    let live = Path::new(liveiso::LIVE_MARKER).exists();
+    let layers = keymap::Layers::read();
+    let mut current = layers.chosen.or(layers.vconsole).unwrap_or_else(|| "us".to_string());
+    let mut given = flag.map(str::to_string);
+    loop {
+        let picked = match given.take() {
+            Some(layout) => layout,
+            None => install::ask_keymap(&current)?,
+        };
+        if live && picked != current {
+            let kuma = std::env::current_exe().context("cannot locate the running kuma")?;
+            if let Err(why) =
+                host_output(&["sudo", path_str(&kuma)?, "keymap", "apply", picked.as_str()])
+            {
+                note(&format!("Could not switch this session's keyboard: {why:#}"));
+            }
+            current = picked.clone();
+        }
+        // Live media starts in US, so only there can US go unchecked.
+        if (live && picked == "us") || install::keyboard_types_right()? {
+            return Ok(picked);
+        }
+        eprintln!(
+            "\nPick the one that matches your keyboard. If you already did, press Ctrl+C, \
+             change it\nin this session's settings, and run kuma install again."
+        );
     }
 }
 
@@ -4391,6 +4495,7 @@ fn install_provenance(
 }
 
 fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
+    use std::io::IsTerminal;
     let install::Request {
         image: image_owned,
         default_image,
@@ -4403,6 +4508,8 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         swap: swap_flag,
         esp: esp_flag,
         boot: boot_flag,
+        keymap: keymap_flag,
+        timezone: timezone_flag,
         restore,
         config_path,
         media,
@@ -4410,6 +4517,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         json,
     } = request;
     let image = image_owned.as_str();
+    // Somebody to ask. They get every question and then the one that
+    // starts it, `--yes` or not, so there is no second command to copy
+    // and no way past the last question. `--json` without `--yes` stays
+    // a preview: whoever asked for a document is not here to be asked.
+    let person = std::io::stdin().is_terminal() && (yes || !json);
+    let installing = yes || person;
     // What the machine fetches updates from, which is the image being
     // installed unless told otherwise.
     let updates_owned = update_from.unwrap_or_else(|| image_owned.clone());
@@ -4423,6 +4536,13 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     if let Some(hostname) = &hostname {
         install::check_hostname(hostname)?;
     }
+    if let Some(keymap) = &keymap_flag {
+        install::check_keymap(keymap)?;
+    }
+    if let Some(zone) = &timezone_flag {
+        timezone::check(zone)?;
+    }
+    let sizes = partition::resolve_sizes(esp_flag.as_deref(), boot_flag.as_deref())?;
     let restore_text = match &restore {
         Some(path) => {
             let text = std::fs::read_to_string(path)
@@ -4434,6 +4554,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         None => None,
     };
+    if person {
+        eprintln!("Let's install kumaOS. Nothing is erased until you type \"erase\" at the end.");
+    }
     // No --disk means ask, and asking means listing. A verb whose only
     // entry point is a device path is one a person cannot walk through:
     // on live media they would have to know about lsblk, know which of
@@ -4554,7 +4677,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // skipped rather than fatal when skopeo is missing, because a check
     // that cannot run is not a reason to refuse an install that would
     // have worked.
-    if yes && !local {
+    if installing && !local {
         note(&format!("Checking {image} is reachable..."));
         // --command-timeout, because the comment above promises "half a
         // second of skopeo" and an unbounded call delivers an indefinite
@@ -4580,20 +4703,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
     }
 
-    let encrypt = if yes { install::ask_encrypt(encrypt_flag)? } else { encrypt_flag };
+    // Before any passphrase or password: both are hidden as they are
+    // typed, and both have to be typed in the layout chosen here.
+    let keymap =
+        if person { Some(choose_keymap(keymap_flag.as_deref())?) } else { keymap_flag.clone() };
 
-    // Asked right after encryption and for the same reason: the answer
-    // changes the plan, which prints these sizes, and a layout shown
-    // before its sizes were known would be describing a disk nobody had
-    // decided on. Flags are parsed on every run, dry or not, so a bad
-    // --esp fails while it still costs nothing, like --swap; the
-    // interview re-asks rather than failing, and a pipe gets the
-    // defaults for whatever was not flagged.
-    let sizes = if yes {
-        install::ask_sizes(esp_flag.as_deref(), boot_flag.as_deref())?
-    } else {
-        partition::resolve_sizes(esp_flag.as_deref(), boot_flag.as_deref())?
-    };
+    let encrypt = if installing { install::ask_encrypt(encrypt_flag)? } else { encrypt_flag };
 
     // With the objections, for the same reason they are: this is the
     // verb that cannot be undone, so everything that would stop it stops
@@ -4633,6 +4748,11 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     let layout = partition::plan(disk_bytes, encrypt, &sizes)
         .with_context(|| format!("cannot install to {}", disk.display()))?;
 
+    // Here rather than with the account, so the passphrase follows the
+    // question that asked for it. Still ahead of the password, which is
+    // the order a pipe gives them in.
+    let passphrase = if encrypt && installing { Some(install::ask_passphrase()?) } else { None };
+
     // After the layout, because what a swapfile can take is what the
     // layout has left over, and after the encryption question, because
     // the answer decides whether hibernating writes memory to this disk
@@ -4653,7 +4773,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // is refused while it still costs nothing. Asked only under --yes,
     // like encryption: a dry run changes nothing and has no business
     // prompting.
-    let swap_mib = if yes {
+    let swap_mib = if installing {
         install::ask_swap(
             swap_flag.as_deref(),
             ram_mib,
@@ -4743,6 +4863,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         if let Some(boot) = &boot_flag {
             flags.push_str(&format!(" --boot {boot}"));
         }
+        if let Some(keymap) = &keymap_flag {
+            flags.push_str(&format!(" --keymap {keymap}"));
+        }
+        if let Some(zone) = &timezone_flag {
+            flags.push_str(&format!(" --timezone {zone}"));
+        }
         // Left out, this is a command that installs over the disk and
         // never restores the backup the dry run was told about.
         if let Some(restore) = &restore {
@@ -4771,22 +4897,20 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         // Built before the document rather than inside it: the list is
         // conditional twice over.
         let mut asks = Vec::new();
-        // In the order the questions are asked: the sizes and the
-        // swapfile are answered before the plan is printed, and only
-        // then is anything typed at a hidden prompt.
-        if esp_flag.is_none() {
-            asks.push("the ESP size, defaulting to 600M");
-        }
-        if boot_flag.is_none() {
-            asks.push("the /boot size, defaulting to 2G");
-        }
-        if swap_flag.is_none() {
-            asks.push("whether to create a swapfile for hibernate");
+        // In the order the questions are asked.
+        if keymap_flag.is_none() {
+            asks.push("keyboard layout");
         }
         if encrypt {
             asks.push("disk passphrase");
         }
+        if swap_flag.is_none() {
+            asks.push("whether to create a swapfile for hibernate");
+        }
         asks.extend(["account name", "password", "hostname"]);
+        if timezone_flag.is_none() {
+            asks.push("time zone");
+        }
         // What `--encrypt` would make it, not what a person would be
         // asked: an agent is not a terminal, so the flag is the whole
         // of the answer it can give. Same for the swapfile size.
@@ -4812,9 +4936,10 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         .print(true, "");
         return Ok(());
     }
-    // Prose only for a person. `--json --yes` promised exactly one
-    // document on stdout and then printed a plan above it.
-    if !json {
+    // `--json --yes` promised exactly one document on stdout and then
+    // printed a plan above it. Somebody answering questions gets a
+    // summary instead, once there are answers to put in it.
+    if !json && !person {
         print_install_plan(&PlanView {
             disk,
             to_file,
@@ -4828,49 +4953,16 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             disk_mib,
         });
     }
-    if !yes {
-        // Describe, do not rehearse. The interview belongs behind --yes,
-        // so a dry run that asked for a name and a password it then threw
-        // away would be theatre: it would look like an install right up
-        // until it silently was not one. Saying what --yes asks for costs
-        // three lines and leaves nobody surprised by a prompt.
-        println!("\nNothing has been changed. Re-run with --yes and kuma will ask for:\n");
-        // In the order the questions are actually asked: the encryption
-        // question, then the partition sizes, then the swapfile, and only
-        // then the passphrase, because the first three decide a plan that
-        // is printed before anything is typed at a hidden prompt.
-        if !encrypt {
-            println!("  whether to encrypt the disk    a passphrase typed at every boot;");
-            println!("                                 off unless you say so, and not a");
-            println!("                                 thing that can be added afterwards");
-            println!("                                 without installing again");
-        }
-        if esp_flag.is_none() || boot_flag.is_none() {
-            println!("  the partition sizes            the ESP and /boot sizes, for any not");
-            println!("                                 named on the command line, asked with");
-            println!("                                 their defaults shown; enter takes");
-            println!("                                 them, 600M and 2G unless you say");
-            println!("                                 otherwise");
-        }
-        if swap_flag.is_none() {
-            println!("  whether to hibernate           a swapfile the size of memory, on the");
-            println!("                                 root; off unless you say so, and it can");
-            println!("                                 be added later with kuma hibernate");
-        }
-        if encrypt {
-            println!("  a disk passphrase              typed at every boot to unlock the");
-            println!("                                 root, and not recoverable if lost");
-        }
-        println!("  an account name and password   created on the first boot of the");
-        println!("                                 installed machine, since a published");
-        println!("                                 image declares no account");
-        println!("  a hostname                     defaults to {}", install::DEFAULT_HOSTNAME);
+    if !installing {
         println!(
-            "\nand then destroy {}. This is the one kuma verb with no way back: no staged \
-             deployment to discard, no rollback slot.\n",
-            disk.display()
+            "\nNothing has been changed. Run this in a terminal and kuma asks for anything \
+             missing, then\nfor one last confirmation before it erases {}. With --yes and no \
+             terminal there is no\nconfirmation: it needs --user, reads {}from standard input, \
+             and cannot be undone.\n",
+            disk.display(),
+            if encrypt { "the disk passphrase and then the password " } else { "the password " }
         );
-        print_actions(&[Action::new("install", confirm, "ask those, then write it")]);
+        print_actions(&[Action::new("install", confirm, "install it")]);
         return Ok(());
     }
 
@@ -4885,12 +4977,38 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // under. An image already in local storage is read further down,
     // where running it costs nothing and what it declares is worth
     // warning about.
-    // Before the account, so that a pipe driving this reads in the same
-    // order the questions are asked: the passphrase decides the shape of
-    // the disk, the account only what is on it.
-    let passphrase = if encrypt { Some(install::ask_passphrase()?) } else { None };
     let account = install::ask_account(user, groups, shell)?;
     let hostname = install::ask_hostname(hostname)?;
+    let timezone = match timezone_flag {
+        Some(zone) => Some(zone),
+        // UTC is what a machine nobody has set says, not where it is.
+        None if person => {
+            install::ask_timezone(host_timezone().filter(|zone| !zone.ends_with("UTC")).as_deref())?
+        }
+        None => None,
+    };
+    // Live media only: that session's connection was joined to install
+    // this machine. Anywhere else, it belongs to another computer.
+    let wifi = match person && Path::new(liveiso::LIVE_MARKER).exists() {
+        true => host_output(&[
+            "nmcli",
+            "-t",
+            "-e",
+            "no",
+            "-f",
+            "UUID,TYPE,NAME",
+            "connection",
+            "show",
+            "--active",
+        ])
+        .ok()
+        .and_then(|listing| install::wifi_in_use(&listing)),
+        false => None,
+    };
+    let wifi = match wifi {
+        Some(found) if install::ask_keep_wifi(&found.0)? => Some(found),
+        _ => None,
+    };
     let mut root = host::for_root()?;
     if let Some(text) = &restore_text {
         root.credential("kuma-restore-secret", text)?;
@@ -4923,6 +5041,28 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
                 note(&format!("\n{warning}\n"));
             }
         }
+    }
+    if person {
+        print_install_summary(&Summary {
+            disk,
+            about: (!to_file)
+                .then(|| host_output(&["lsblk", "-dno", "SIZE,MODEL", disk_str]).ok())
+                .flatten()
+                .unwrap_or_else(|| hibernate::size_text(disk_mib)),
+            image,
+            updates,
+            encrypt,
+            swap: swap_view.as_ref(),
+            keymap: keymap.as_deref(),
+            account: &account,
+            hostname: &hostname,
+            timezone: timezone.as_deref(),
+            wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
+            restore: restore.as_deref(),
+        });
+        install::confirm_erase()?;
+    }
+    if local {
         // The install script runs as root, and root's podman is a
         // different store than the one that built this image. Everything
         // else that hands an image to a root-side tool syncs it first
@@ -4960,6 +5100,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         swap_mib,
         &layout,
         restore.is_some(),
+        &partition::Settings { keymap, timezone, wifi: wifi.map(|(_, id)| id) },
     )?;
 
     let reboot = Action::new(

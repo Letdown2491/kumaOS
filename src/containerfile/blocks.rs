@@ -1534,6 +1534,29 @@ if [ -z "${RESTIC_REPOSITORY:-}" ]; then
     exit 1
 fi
 
+# With no network at all, restic retries for a quarter of an hour, and
+# the login screen waits for this. Somebody who has to log in to join
+# their Wi-Fi would wait that long to be allowed to. So this waits under
+# a minute, then leaves it to the next boot. 1 is NetworkManager for no
+# network; anything else could still reach a repository, and so could an
+# answer that cannot be read. One on a disk needs no network.
+case "$RESTIC_REPOSITORY" in
+    /* | local:*) ;;
+    *)
+        tries=0
+        while [ "$(busctl get-property org.freedesktop.NetworkManager \
+            /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Connectivity \
+            2>/dev/null)" = "u 1" ]; do
+            tries=$((tries + 1))
+            if [ "$tries" -gt 15 ]; then
+                echo "no network, so nothing was restored; connect, then restart to try again" >&2
+                exit 1
+            fi
+            sleep 3
+        done
+        ;;
+esac
+
 # Same reason as the converger: a unit has no HOME, and restic will not
 # start without somewhere to cache.
 export RESTIC_CACHE_DIR=/var/cache/restic

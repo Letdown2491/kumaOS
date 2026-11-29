@@ -779,8 +779,9 @@ $ sudo kuma install --disk /dev/nvme0n1 --restore recovery.env
 credentials. It carries `RESTIC_REPOSITORY` as well as the keys,
 because the machine being restored has no declaration yet. Put it on
 the stick beside the ISO and a dead disk needs nothing else typed. The
-install refuses to touch the disk if it cannot open the repository,
-since the old machine may still be the only copy.
+install refuses to touch the disk if the file is missing one of those
+settings. It does not connect to the repository, so check that the file
+opens it before you erase anything.
 
 **Write the values as plain text.** A value containing `$`, a backtick,
 a quote, or a backslash is refused, by `kuma install --restore` and by
@@ -796,7 +797,10 @@ value.
 **The install does not restore anything itself.** It writes the request
 and the credential onto the new machine. The first boot does the work,
 after the unit that gives `/var/home` its own subvolume has run and
-after your account exists. That ordering is forced: `/var/home` does
+after your account exists. The login screen waits for it. With no
+network, it gives up in under a minute and tries again at the next boot.
+Connect, then restart **before you start working**: the first attempt
+that reaches the backup replaces files of the same name. That ordering is forced: `/var/home` does
 not exist at install time at all.
 
 If the repository cannot be reached on that first boot, the request
@@ -878,7 +882,10 @@ includes ahead of `local.kdl`, so the machine's layout beats the image's
 defaults and your `local.kdl` — written by the shell's own settings —
 still beats the machine. `kuma keymap apply` moves it on a running
 machine; declaring `[system] keymap` bakes it into the image too, the
-part no runtime verb can reach.
+part no runtime verb can reach. A layout chosen in `kuma install` also
+sets the disk passphrase prompt, with the `rd.vconsole.keymap` kernel
+argument. That argument wins over the image, and nothing kuma does later
+moves it, because the passphrase was typed in that layout.
 
 **Everything else in `/etc` the image never shipped.** `kuma doctor`
 watches the files this image owns and says nothing about the rest. A
