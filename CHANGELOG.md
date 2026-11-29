@@ -104,6 +104,9 @@ disks again, restores that pick the right backup, and a smaller image.
   older ISO, from plain `kuma iso`, carries the image. 44.2.0 said
   `--live` would become the default in 45.0.0. It has not, and won't
   until live media can carry the image too.
+- **`kuma iso` builds again.** Fedora 45 moved its repository files, and
+  the older ISO's builder stopped with "There are no enabled
+  repositories". Your image isn't changed.
 
 ### Backups and restores
 

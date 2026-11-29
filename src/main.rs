@@ -4032,13 +4032,54 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let def_mount =
         format!("{}:/usr/share/bootc-image-builder/defs/{distro}.yaml:ro", path_str(&def_path)?);
 
+    // The same for the one line that says where the image keeps its
+    // repositories. Not a copy of them in the image: the media has to
+    // install exactly what was built.
+    let mut solver = host_output(&[
+        "sudo",
+        "podman",
+        "run",
+        "--rm",
+        "--entrypoint",
+        "cat",
+        BIB_IMAGE,
+        BIB_SOLVER,
+    ])
+    .context("cannot read how bootc-image-builder finds repositories")?;
+    solver.push('\n');
+    let solver_path = output.join("installer-solver.py");
+    std::fs::write(&solver_path, solver_with_dnf5_repos(&solver)?)?;
+    let solver_mount = format!("{}:{BIB_SOLVER}:ro", path_str(&solver_path)?);
+
     println!("Building installer ISO with bootc-image-builder (this takes a while; it assembles a full Anaconda environment)...");
-    run_bib(&output, &bib_config, "anaconda-iso", tag, &[def_mount])?;
+    run_bib(&output, &bib_config, "anaconda-iso", tag, &[def_mount, solver_mount])?;
     std::fs::write(output.join("image-id"), &local_id)?;
     let iso_path = output.join("bootiso/install.iso");
     println!("ISO ready: {}", iso_path.display());
     println!("Boot it in GNOME Boxes, or write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.", iso_path.display());
     Ok(())
+}
+
+/// bib's package solver, in `BIB_IMAGE`.
+const BIB_SOLVER: &str = "/usr/lib/python3.13/site-packages/osbuild/solver/dnf.py";
+
+/// The solver, looking for the image's repositories where Fedora 45
+/// keeps them as well as in /etc. Fedora 45 moved them to
+/// /usr/share/dnf5/repos.d, the pinned bib only knows the old place, and
+/// so it stopped at "There are no enabled repositories". The builder is
+/// pinned by digest, so this line can only change when somebody moves
+/// the pin, and then this says so.
+fn solver_with_dnf5_repos(solver: &str) -> Result<String> {
+    const OLD: &str = "self.base.conf.reposdir = repos_dir\n";
+    const NEW: &str = "self.base.conf.reposdir = [repos_dir, \
+                       os.path.join(self.root_dir, \"usr/share/dnf5/repos.d\")]\n";
+    if solver.matches(OLD).count() != 1 {
+        bail!(
+            "bootc-image-builder finds repositories in a way this kuma does not know, so it cannot \
+             be told where Fedora keeps them. This is a bug in kuma"
+        );
+    }
+    Ok(solver.replace(OLD, NEW))
 }
 
 /// What the plan prints, gathered rather than passed as eight
@@ -7177,6 +7218,24 @@ mod tests {
             super::loop_mounts_in(mountinfo),
             ["/run/media/mira/root", "/run/media/mira/boot"]
         );
+    }
+
+    /// Without this, `kuma iso` cannot build from a Fedora 45 image.
+    /// The old place stays in the list, for somebody's own repositories.
+    #[test]
+    fn the_iso_builder_looks_where_fedora_45_keeps_repositories() {
+        let solver =
+            "                repos_dir = os.path.join(self.root_dir, \"etc/yum.repos.d\")\n\
+                      \x20               self.base.conf.reposdir = repos_dir\n\
+                      \x20               self.base.read_all_repos()\n";
+        let patched = solver_with_dnf5_repos(solver).unwrap();
+        assert!(patched.contains(
+            "                self.base.conf.reposdir = [repos_dir, \
+             os.path.join(self.root_dir, \"usr/share/dnf5/repos.d\")]\n"
+        ));
+        assert_eq!(patched.lines().count(), solver.lines().count());
+        assert!(solver_with_dnf5_repos("something else").is_err());
+        assert!(solver_with_dnf5_repos(&patched).is_err());
     }
 
     #[test]
