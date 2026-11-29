@@ -4624,7 +4624,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // Named once. It is the string somebody copies to destroy a disk, so
     // two spellings of it is two chances to get one wrong.
     let confirm = {
-        let mut flags = format!("--disk {}", disk.display());
+        let mut flags = format!("--disk {}", state::shell_quote(path_str(disk)?));
         // Against what a bare run resolves to *here*, not against the
         // published image. On installer media built from a registry
         // reference, the default is that reference, and naming it would
@@ -4661,6 +4661,23 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         if let Some(boot) = &boot_flag {
             flags.push_str(&format!(" --boot {boot}"));
+        }
+        // Left out, this is a command that installs over the disk and
+        // never restores the backup the dry run was told about.
+        if let Some(restore) = &restore {
+            flags.push_str(&format!(" --restore {}", state::shell_quote(path_str(restore)?)));
+        }
+        if let Some(user) = &user {
+            flags.push_str(&format!(" --user {}", state::shell_quote(user)));
+        }
+        if groups != ["wheel"] {
+            flags.push_str(&format!(" --groups {}", state::shell_quote(&groups.join(","))));
+        }
+        if let Some(shell) = &shell {
+            flags.push_str(&format!(" --shell {}", state::shell_quote(shell)));
+        }
+        if let Some(hostname) = &hostname {
+            flags.push_str(&format!(" --hostname {}", state::shell_quote(hostname)));
         }
         format!("kuma install {flags} --yes")
     };

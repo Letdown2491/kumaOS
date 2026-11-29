@@ -697,6 +697,10 @@ cleanup() {
     # Not tidiness: that subvolume holds the image layer carrying the
     # account's password hash, and it must not survive the install.
     btrfs subvolume delete "$fsmnt/@STORE@" >/dev/null 2>&1 || true
+    if [ -e "$fsmnt/@STORE@" ]; then
+        echo "kuma: could not delete the install's image store, so the disk still has a copy" >&2
+        echo "kuma: of the account's password hash, readable by root, in the @STORE@ subvolume" >&2
+    fi
     # Before the filesystem it lives on goes away.
     if [ -n "${bound_tmp:-}" ]; then umount /var/tmp 2>/dev/null || true; fi
     rm -rf "$fsmnt/tmp" 2>/dev/null || true
