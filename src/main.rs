@@ -791,9 +791,8 @@ fn run(
                     default_image.clone()
                 }
             };
-            // Provenance before the move: it names the same image.
-            let media = if inspect::live_source().is_some() { "live media" } else { "host" };
-            let provenance = install_provenance(config_path, media, image.as_str());
+            let media =
+                if Path::new(liveiso::LIVE_MARKER).exists() { "live media" } else { "host" };
             let request = install::Request {
                 image,
                 default_image,
@@ -807,7 +806,8 @@ fn run(
                 esp,
                 boot,
                 restore,
-                provenance,
+                config_path: config_path.to_path_buf(),
+                media,
                 yes,
                 json,
             };
@@ -3785,27 +3785,7 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
          pulls the image over the network by design.\n"
     );
     let config = Config::load(config_path)?;
-    // Installer media outlives the machine it was meant for — surface
-    // what identity it carries at the moment it's being baked in.
-    if let Some(user) = &config.user {
-        println!(
-            "note: this installer bakes the declared user '{}' (account and password hash,\ncreated at first boot). For media you'll share, build from a declaration\nwithout [user]; Anaconda's create-a-user screen comes back automatically.\n",
-            user.name
-        );
-    }
-    if !config.other_users.is_empty() {
-        // Same hazard, one section over: the additional accounts' files
-        // are image content, so installer media built from this
-        // declaration carries them — and a password hash can ride in
-        // one — onto every disk it installs.
-        let names: Vec<String> = config.other_users.keys().cloned().collect();
-        println!(
-            "note: this installer also bakes {} additional declared account{} ({}),\ncreated at first boot on every machine this media installs.\n",
-            names.len(),
-            if names.len() == 1 { "" } else { "s" },
-            names.join(", ")
-        );
-    }
+    print_media_identity(&config);
     std::fs::create_dir_all(output)
         .with_context(|| format!("cannot create {}", output.display()))?;
     let output = std::fs::canonicalize(output)?;
@@ -4374,18 +4354,25 @@ fn install_done_response(
         .action(reboot)
 }
 
-/// The install-time facts the caller knows and the verb cannot see: the
-/// declaration the install was driven from, the base digest the lock
-/// beside it resolved, and what physically ran the install. Absent
-/// where unknowable — the file records what it can, and readers grade
-/// nothing on absence.
-fn install_provenance(config_path: &Path, media: &str, image: &str) -> install::Provenance {
-    let declaration = std::fs::read(config_path).ok().map(|bytes| {
+/// What the target records about its own install. Each fact is about the
+/// image being installed: `baked` is the declaration read out of it, and
+/// the lock counts only if this image is the one it records building.
+/// The declaration and lock on the machine running this can belong to
+/// another image, and live media installs one it never built.
+fn install_provenance(
+    config_path: &Path,
+    media: &str,
+    image: &str,
+    baked: Option<&str>,
+) -> install::Provenance {
+    let declaration = baked.map(|text| {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&bytes);
+        let digest = Sha256::digest(text.as_bytes());
         format!("sha256:{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
     });
+    let image_digest = image_id(image).ok();
     let (base, base_ref) = crate::lock::Lock::load(&crate::lock::path_for(config_path))
+        .filter(|lock| lock.image.is_some() && lock.image == image_digest)
         .map(|lock| (Some(lock.base.digest), Some(lock.base.reference)))
         .unwrap_or((None, None));
     let now = std::time::SystemTime::now()
@@ -4399,7 +4386,7 @@ fn install_provenance(config_path: &Path, media: &str, image: &str) -> install::
         base,
         base_ref,
         image: image.to_string(),
-        image_digest: image_id(image).ok(),
+        image_digest,
         media: media.to_string(),
     }
 }
@@ -4418,7 +4405,8 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         esp: esp_flag,
         boot: boot_flag,
         restore,
-        provenance,
+        config_path,
+        media,
         yes,
         json,
     } = request;
@@ -4430,6 +4418,23 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     if let Some(why) = install::unreachable_update_source(updates) {
         bail!("refusing to install: {why}");
     }
+    // Everything already on the command line is checked before the first
+    // question, dry run or not: the command a dry run prints has to work.
+    install::check_account(user.as_deref(), &groups, shell.as_deref(), &install::system_names())?;
+    if let Some(hostname) = &hostname {
+        install::check_hostname(hostname)?;
+    }
+    let restore_text = match &restore {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read the restore file {}", path.display()))?;
+            if let Err(why) = install::restore_file_is_usable(&text) {
+                bail!("refusing to install: {why}");
+            }
+            Some(text)
+        }
+        None => None,
+    };
     // No --disk means ask, and asking means listing. A verb whose only
     // entry point is a device path is one a person cannot walk through:
     // on live media they would have to know about lsblk, know which of
@@ -4888,19 +4893,8 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     let account = install::ask_account(user, groups, shell)?;
     let hostname = install::ask_hostname(hostname)?;
     let mut root = host::for_root()?;
-    // Install-time facts, onto the target the same way the account and
-    // hostname travel: one layer, /var, written once at install.
-    root.file("kuma-install", &provenance.to_json())?;
-    // The restore file is read and checked here, before anything is
-    // written to a disk. A restore that cannot work is worth finding out
-    // about while the old machine's data is still the only copy.
-    if let Some(path) = &restore {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read the restore file {}", path.display()))?;
-        if let Err(why) = install::restore_file_is_usable(&text) {
-            bail!("refusing to install: {why}");
-        }
-        root.credential("kuma-restore-secret", &text)?;
+    if let Some(text) = &restore_text {
+        root.credential("kuma-restore-secret", text)?;
         root.file("kuma-restore-request", "requested by kuma install\n")?;
     }
 
@@ -4918,11 +4912,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // trust: this is the image about to become the machine. It is
     // guarded on `local` because on live media the same read would mean
     // a pull into RAM.
+    let mut baked = None;
     if local {
-        if let Ok(baked) =
-            host_output(&["podman", "run", "--rm", image, "cat", "/usr/lib/kuma/kuma.toml"])
-        {
-            if let Some(warning) = install::baked_user_warning(&baked, &account.name) {
+        baked =
+            host_output(&["podman", "run", "--rm", image, "cat", "/usr/lib/kuma/kuma.toml"]).ok();
+        if let Some(baked) = &baked {
+            if let Some(warning) = install::baked_user_warning(baked, &account.name) {
                 // note(), not println!(): in JSON mode this belongs on
                 // stderr with the rest of the progress, not inside the
                 // one document stdout promised.
@@ -4940,6 +4935,11 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         // `docker://localhost/...` and a refused connection.
         sync_image_to_root(image, None)?;
     }
+
+    // Install-time facts, onto the target the same way the account and
+    // hostname travel: one layer, /var, written once at install.
+    let provenance = install_provenance(&config_path, media, image, baked.as_deref());
+    root.file("kuma-install", &provenance.to_json())?;
 
     // Read before, compared after. Installing to a file leaves a boot
     // entry in this machine's firmware naming a partition inside that
@@ -5017,6 +5017,26 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     Ok(())
 }
 
+/// Say whose accounts installer media carries, while it is being made.
+/// The image's files ride on both kinds, password hashes included, so
+/// anybody holding the media can read them.
+fn print_media_identity(config: &Config) {
+    let names: Vec<&str> = config
+        .user
+        .iter()
+        .map(|user| user.name.as_str())
+        .chain(config.other_users.keys().map(String::as_str))
+        .collect();
+    if !names.is_empty() {
+        println!(
+            "note: this media carries the accounts your declaration names ({}), with any \
+             password hash it\nsets. For media you'll share, build from a declaration with no \
+             accounts.\n",
+            names.join(", ")
+        );
+    }
+}
+
 /// The container the ISO is assembled inside. Fedora rather than the
 /// kuma image itself: mksquashfs and xorriso are build tools that no
 /// kuma machine should carry, and installing them into a throwaway
@@ -5042,6 +5062,7 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     if host_output(&["podman", "image", "exists", tag]).is_err() {
         bail!("no image {tag}. Build it first:\n\n  kuma build{}\n", state::tag_flag(tag));
     }
+    print_media_identity(&config);
     std::fs::create_dir_all(output)
         .with_context(|| format!("cannot create {}", output.display()))?;
     let output = std::fs::canonicalize(output)?;
@@ -5109,7 +5130,8 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let size = std::fs::metadata(&iso_path).map(|m| m.len()).unwrap_or(0);
     println!("\nISO ready: {} ({:.2} GB)", iso_path.display(), size as f64 / 1e9);
     println!(
-        "It boots to a live {} session as '{}', and `kuma install` from inside it\nwrites a machine to a disk. Installing pulls the published image over the\nnetwork rather than copying this media, so the ISO carries one system\nrather than two.",
+        "It boots to a live {} session as '{}'. `kuma install` there downloads the image\n\
+         it installs instead of copying this media.",
         match config.system.desktop {
             config::Desktop::Cosmic => "COSMIC",
             config::Desktop::Niri => "niri",
@@ -5117,6 +5139,17 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
         },
         liveiso::LIVE_USER
     );
+    // Said here, where the media can still be built from something else.
+    let (installs, substituted) = install::image_for_media(Some(tag));
+    if substituted.is_some() {
+        println!(
+            "\nnote: {tag} exists only on this machine, so by default this media installs\n\
+             {installs} instead, not the system it boots. To install\n\
+             your own, push it to a registry and build the media with that --tag."
+        );
+    } else {
+        println!("By default it installs {installs}.");
+    }
     println!(
         "Write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.",
         iso_path.display()

@@ -2246,10 +2246,17 @@ converge_account() {
         fi
     fi
     [ -n "${KUMA_SHELL:-}" ] && usermod -s "$KUMA_SHELL" "$KUMA_USER"
+    # One missing group must not cost the account its other groups, wheel
+    # among them, or stop the accounts after it. The unit still fails.
     for group in ${KUMA_GROUPS:-}; do
-        usermod -aG "$group" "$KUMA_USER"
+        if ! usermod -aG "$group" "$KUMA_USER"; then
+            echo "kuma: could not add $KUMA_USER to the group $group" >&2
+            failed=1
+        fi
     done
 }
+
+failed=0
 
 converge_account
 
@@ -2283,6 +2290,8 @@ for account_file in /var/lib/kuma/users.d/*; do
     . "$account_file"
     converge_account
 done
+
+exit "$failed"
 "#;
 
 /// Declared keys live in root-owned image content, consulted alongside —

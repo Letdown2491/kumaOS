@@ -510,6 +510,10 @@ struct Observed {
     /// names the image `kuma install` would write, and that answer is
     /// this media's own when it can be pulled.
     live_source: Option<String>,
+    /// The machine runs an image straight from a registry, and a release
+    /// exists for its desktop: the case `kuma upgrade` fetches for.
+    /// `kuma update` would move it to a local build.
+    fetches_releases: bool,
     /// Convergence units running right now, by the name a person would
     /// recognise ("flatpak", "brew", "user").
     ///
@@ -661,6 +665,14 @@ fn observe(config_path: &Path) -> Observed {
     // that runs `systemctl` to learn nothing is a probe that costs
     // something for it.
     let machine = observe_machine();
+    let desktop = [config_path, Path::new(BAKED_CONFIG)]
+        .into_iter()
+        .find(|path| path.exists())
+        .and_then(|path| Config::load(path).ok())
+        .map(|config| config.system.desktop);
+    let fetches_releases = matches!(machine, MachineFact::Kuma { .. })
+        && desktop.is_some_and(|desktop| desktop.release_tag().is_some())
+        && booted_origin().is_some_and(|origin| origin_is_registry(&origin));
     let converging =
         if matches!(machine, MachineFact::Kuma { .. }) { observe_converging() } else { Vec::new() };
 
@@ -671,8 +683,40 @@ fn observe(config_path: &Path) -> Observed {
         machine,
         live: Path::new(crate::liveiso::LIVE_MARKER).exists(),
         live_source: crate::inspect::live_source(),
+        fetches_releases,
         converging,
     }
+}
+
+/// The booted deployment's origin file. `bootc status` says the same and
+/// needs root, which bare `kuma` never asks for. None wherever it cannot
+/// be read, a container included.
+fn booted_origin() -> Option<String> {
+    let cmdline = std::fs::read_to_string("/proc/cmdline").ok()?;
+    let link = cmdline.split_whitespace().find_map(|arg| arg.strip_prefix("ostree="))?;
+    let deployment = std::fs::canonicalize(format!("/sysroot{link}")).ok()?;
+    std::fs::read_to_string(format!("{}.origin", deployment.display())).ok()
+}
+
+/// Whether an origin file names an image in a registry. The question
+/// `upgrade_lane` asks of bootc, asked of the file bootc reads.
+fn origin_is_registry(origin: &str) -> bool {
+    let Some(reference) =
+        origin.lines().find_map(|line| line.trim().strip_prefix("container-image-reference="))
+    else {
+        return false;
+    };
+    // The signature policy comes first, and one kind names a remote:
+    // `ostree-unverified-image:docker://ghcr.io/...`, or
+    // `ostree-unverified-registry:ghcr.io/...`.
+    let image = match reference.split_once("docker://") {
+        Some((_, image)) => image,
+        None => match reference.split_once("-registry:") {
+            Some((_, image)) => image,
+            None => return false,
+        },
+    };
+    !image.is_empty() && !image.starts_with("localhost/")
 }
 
 /// Which convergence units are running, asked passwordlessly like every
@@ -977,11 +1021,11 @@ fn classify(obs: &Observed) -> Snapshot {
     }
     if matches!(&obs.machine, MachineFact::Kuma { .. }) && actions.is_empty() {
         claim("in-sync", "machine matches its declaration; nothing pending".into());
-        actions.push(Action::new(
-            "update",
-            "kuma update",
-            "pull the latest base image and rebuild",
-        ));
+        actions.push(if obs.fetches_releases {
+            Action::new("upgrade", "kuma upgrade", "move to the newest published release")
+        } else {
+            Action::new("update", "kuma update", "pull the latest base image and rebuild")
+        });
         actions.push(Action::new("doctor", "kuma doctor", "deeper machine health checks"));
     }
     match &obs.config {
@@ -1104,6 +1148,7 @@ mod tests {
             machine,
             live: false,
             live_source: None,
+            fetches_releases: false,
             converging: Vec::new(),
         }
     }
@@ -1514,6 +1559,32 @@ mod tests {
         ));
         assert_eq!(snap.state, "in-sync");
         assert!(snap.actions.iter().any(|a| a.rel == "update"));
+    }
+
+    /// `kuma update --yes` on one of these is a full local build that
+    /// also takes the machine off the published image.
+    #[test]
+    fn a_machine_on_a_registry_image_is_offered_upgrade() {
+        let mut obs =
+            workspace(loaded(), image(false), kuma_machine(false, vec![], Some("sha256:aaa")));
+        obs.fetches_releases = true;
+        let snap = classify(&obs);
+        assert_eq!(snap.state, "in-sync");
+        assert!(snap.actions.iter().any(|a| a.cmd == "kuma upgrade"));
+        assert!(!snap.actions.iter().any(|a| a.rel == "update"));
+    }
+
+    #[test]
+    fn the_origin_file_says_whether_the_image_came_from_a_registry() {
+        let from = |reference: &str| {
+            origin_is_registry(&format!("[origin]\ncontainer-image-reference={reference}\n"))
+        };
+        assert!(from("ostree-unverified-image:docker://ghcr.io/o/kuma:niri"));
+        assert!(from("ostree-unverified-registry:ghcr.io/o/kuma:niri"));
+        assert!(from("ostree-image-signed:docker://ghcr.io/o/kuma:niri"));
+        assert!(!from("ostree-unverified-image:containers-storage:localhost/kuma:latest"));
+        assert!(!from("ostree-unverified-registry:localhost/kuma:latest"));
+        assert!(!origin_is_registry("[origin]\nrefspec=fedora:x\n"));
     }
 
     #[test]

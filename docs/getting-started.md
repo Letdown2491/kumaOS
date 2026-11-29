@@ -56,12 +56,18 @@ terminal. Then:
 $ kuma install
 ```
 
-It lists the disks it found and asks which one to use. Then it asks:
-whether to encrypt the disk, how big the EFI system partition and `/boot`
+It lists the disks it found, asks which one to use, prints the partition
+layout and changes nothing. It ends with the command that does the
+install, which names the disk you picked and ends in `--yes`. Run that
+command, and it asks: whether to encrypt the disk, how big the EFI system partition and `/boot`
 should be (enter takes the defaults, 600M and 2G), whether to create a
 swapfile so the machine can hibernate, a passphrase for the disk if you
-chose encryption, an account name and password, and a hostname. It prints
-the partition layout it will write before it writes anything.
+chose encryption, an account name and password, and a hostname. Pick an
+account name the system doesn't already use: `root`, `wheel` and names
+made only of digits are refused.
+
+There is no last "are you sure?". Once you answer the hostname question,
+it erases the disk.
 
 **Which image you get.** This media installs
 `ghcr.io/letdown2491/kuma:niri`, the desktop image this project
