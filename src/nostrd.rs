@@ -208,9 +208,8 @@ fn main() -> anyhow::Result<()> {
                     // wait on a person, up to the prompt TTL) parks a
                     // per-ask thread, not the transport — every other
                     // app's asks plan, decide, and answer while one
-                    // card waits (#82). The worker keeps planning; the
-                    // prompt cap and the per-sender buckets are the
-                    // bounds, and both were already concurrency-safe.
+                    // card waits (#82). The worker keeps planning, and
+                    // spawn_ask bounds how many can wait.
                     Daemon::spawn_ask(&worker, engine.clone(), plan);
                 }
             }

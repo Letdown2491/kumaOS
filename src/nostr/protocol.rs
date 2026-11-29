@@ -312,6 +312,52 @@ pub fn encode(response: &Response) -> String {
     line
 }
 
+/// How many asks may be in flight, each on a thread of its own: one
+/// app's share, and everyone's. The prompt cap counts cards, and any
+/// number of identical asks share one card, so it bounds no threads. A
+/// share is above the rate limiter's burst, so a batch it admits is
+/// never refused here, and four apps have to fill theirs before anyone
+/// else is turned away.
+const ASKS_PER_APP: usize = 32;
+const ASKS_MAX: usize = 128;
+
+/// The asks in flight, by app.
+#[derive(Clone, Default)]
+struct Asks(Arc<std::sync::Mutex<HashMap<PublicKey, usize>>>);
+
+/// One ask's place. Dropping it gives the place back, however the ask
+/// ended.
+struct AskPlace {
+    asks: Asks,
+    app: PublicKey,
+}
+
+impl Asks {
+    /// A place for this app's ask, or `None` at either limit.
+    fn take(&self, app: PublicKey) -> Option<AskPlace> {
+        let mut asks = self.0.lock().expect("the asks lock");
+        let mine = asks.get(&app).copied().unwrap_or(0);
+        if mine >= ASKS_PER_APP || asks.values().sum::<usize>() >= ASKS_MAX {
+            return None;
+        }
+        asks.insert(app, mine + 1);
+        Some(AskPlace { asks: self.clone(), app })
+    }
+}
+
+impl Drop for AskPlace {
+    fn drop(&mut self) {
+        let mut asks = self.asks.0.lock().expect("the asks lock");
+        if let Some(mine) = asks.get_mut(&self.app) {
+            *mine -= 1;
+            // No entry at zero: the map stays as small as the asks.
+            if *mine == 0 {
+                asks.remove(&self.app);
+            }
+        }
+    }
+}
+
 /// The daemon's brain: the vault, the bunker it arms when the gate
 /// opens, and the relay pool that carries the bunker — behind one
 /// mutex, because the socket verbs and the bunker worker both hold it,
@@ -330,6 +376,7 @@ pub struct Daemon<S: super::vault::SecretStore> {
     replay: super::bunker::Replay,
     pool: Option<RelayPool>,
     engine: super::policy::Engine,
+    asks: Asks,
     /// The sender every spawned pool gets a clone of, and the receiver
     /// the bunker worker consumes; made once in [`Daemon::new`], so a
     /// lock-unlock cycle spawns a fresh pool onto a channel the worker
@@ -387,6 +434,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             replay: super::bunker::Replay::starting_now(),
             pool: None,
             engine: super::policy::Engine::new(state_dir),
+            asks: Asks::default(),
             inbound,
             status_tx,
             status_rx,
@@ -478,8 +526,12 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// while one card waits (#82). The FIFO answer order the single
     /// worker gave for free is gone — NIP-46 clients correlate by id,
     /// the spec requires no ordering, and nothing in-tree consumed
-    /// it. The prompt cap and the per-sender buckets, not the worker,
-    /// are the bounds now; both were already concurrency-correct.
+    /// it.
+    ///
+    /// [`ASKS_PER_APP`] and [`ASKS_MAX`] bound the threads. An ask past
+    /// either, or one whose thread or runtime cannot start, is answered
+    /// busy and returns `None`. Running out of threads must cost the
+    /// one ask and not the daemon, which any panic ends.
     pub fn spawn_ask(
         daemon: &std::sync::Arc<std::sync::Mutex<Self>>,
         engine: super::policy::Engine,
@@ -490,21 +542,36 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     {
         // Only an Ask rides this road; every other plan is the
         // worker's straight-line business.
-        if !matches!(ask, super::bunker::Plan::Ask { .. }) {
+        let super::bunker::Plan::Ask { request, .. } = &ask else {
             return None;
-        }
-        let daemon = std::sync::Arc::clone(daemon);
-        Some(std::thread::spawn(move || {
+        };
+        let app = request.pubkey;
+        let asks = daemon.lock().expect("the daemon lock").asks.clone();
+        let Some(place) = asks.take(app) else {
+            Self::refuse_busy(daemon, ask, "too many asks waiting");
+            return None;
+        };
+        // The ask is handed over once its thread exists: a closure that
+        // owned it would take it down with a spawn that failed, and
+        // leave nothing to answer.
+        let (hand_over, handed) = sync_channel::<(super::bunker::Plan, AskPlace)>(1);
+        let shared = std::sync::Arc::clone(daemon);
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let daemon = shared;
+            let Ok((ask, _place)) = handed.recv() else { return };
             // The runtime is the ask's own, for the reason the socket
             // connection's is: the vault's futures are un-`Send`, and
             // a current-thread runtime polls what it spawned only
             // while its own thread is inside `block_on`. An ask of
             // one's own parks a thread of one's own — that is the
             // point.
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("building the ask runtime");
+            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime,
+                Err(e) => {
+                    Self::refuse_busy(&daemon, ask, &format!("no runtime for it: {e}"));
+                    return;
+                }
+            };
             use crate::nostr::bunker::Gate;
             let decision = match &ask {
                 super::bunker::Plan::Ask { request, method, params, .. } => {
@@ -521,7 +588,38 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                     eprintln!("kuma-nostrd: the answer was not published: {e:#}");
                 }
             }
-        }))
+        });
+        match spawned {
+            Ok(thread) => {
+                // The thread is waiting on this, and the channel has
+                // room for it.
+                let _ = hand_over.send((ask, place));
+                Some(thread)
+            }
+            Err(e) => {
+                Self::refuse_busy(daemon, ask, &format!("no thread for it: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Answer an ask there is no room to wait on, and log it as a note,
+    /// so a flood of these cannot push the decisions out of the log.
+    fn refuse_busy(
+        daemon: &std::sync::Arc<std::sync::Mutex<Self>>,
+        ask: super::bunker::Plan,
+        why: &str,
+    ) {
+        let super::bunker::Plan::Ask { request, .. } = &ask else { return };
+        let app = request.pubkey.to_string();
+        let mut daemon = daemon.lock().expect("the daemon lock");
+        daemon.engine.noted(&app, "ask_limit", why.to_string(), "refused");
+        let busy = super::bunker::Decision::Deny("the bunker is busy; try again".into());
+        if let Some(answer) = daemon.execute_bunker_event(ask, busy) {
+            if let Err(e) = daemon.publish(&answer) {
+                eprintln!("kuma-nostrd: the answer was not published: {e:#}");
+            }
+        }
     }
 
     /// A pairing's completion, off the worker: the connect's secret
@@ -536,26 +634,30 @@ impl<S: super::vault::SecretStore> Daemon<S> {
         daemon: &std::sync::Arc<std::sync::Mutex<Self>>,
         answer: Event,
         burned: super::bunker::Outstanding,
-    ) -> std::thread::JoinHandle<()>
-    where
+    ) where
         S: std::marker::Send + 'static,
     {
         let daemon = std::sync::Arc::clone(daemon);
-        std::thread::spawn(move || {
-            // The ask runtime's own rationale, one pairing wide.
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("building the burn runtime");
-            if let Err(e) =
-                runtime.block_on(daemon.lock().expect("the daemon lock").burn(&burned.secret))
-            {
+        let spawned = std::thread::Builder::new().spawn(move || {
+            // The ask runtime's own rationale, one pairing wide. With
+            // no runtime the burn is lost and the ack still goes out,
+            // the same as when the keyring refuses the write.
+            let burn = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => {
+                    runtime.block_on(daemon.lock().expect("the daemon lock").burn(&burned.secret))
+                }
+                Err(e) => Err(anyhow!("no runtime to burn it on: {e}")),
+            };
+            if let Err(e) = burn {
                 eprintln!("kuma-nostrd: the burned secret did not persist: {e:#}");
             }
             if let Err(e) = daemon.lock().expect("the daemon lock").publish(&answer) {
                 eprintln!("kuma-nostrd: the answer was not published: {e:#}");
             }
-        })
+        });
+        if let Err(e) = spawned {
+            eprintln!("kuma-nostrd: no thread to finish a pairing, so its secret was not burned in the keyring: {e}");
+        }
     }
 
     pub async fn handle(&mut self, request: Request) -> Response {
@@ -1505,6 +1607,79 @@ mod tests {
             daemon.execute_bunker_event(ask, Decision::Allow).is_none(),
             "the new identity answered a request made to the old one"
         );
+    }
+
+    #[tokio::test]
+    async fn waiting_asks_are_bounded_per_app_and_overall() {
+        use nostr::nips::nip46::NostrConnectMethod;
+        let mut daemon = daemon().await;
+        daemon.handle(decode(SETUP).unwrap()).await;
+        let bunker = daemon.bunker.as_ref().unwrap().public_key();
+        let apps: Vec<Keys> = (0..6).map(|_| Keys::generate()).collect();
+        for app in &apps {
+            daemon.engine.pair_with_metadata(&app.public_key(), None, None, None, None);
+            daemon.bunker.as_mut().unwrap().seed([app.public_key()]);
+        }
+        let engine = daemon.engine();
+        let daemon = Arc::new(std::sync::Mutex::new(daemon));
+        // Every ask is the same question, the case the prompt cap
+        // never counted. Built by hand: the rate limit is not the
+        // subject.
+        let ask = |app: &Keys| {
+            let request = request_from(app, &bunker, NostrConnectMethod::GetPublicKey, vec![]);
+            let plan = crate::nostr::bunker::Plan::Ask {
+                request,
+                id: "ask".into(),
+                method: NostrConnectMethod::GetPublicKey,
+                params: vec![],
+            };
+            Daemon::spawn_ask(&daemon, engine.clone(), plan)
+        };
+
+        let mut waiting = Vec::new();
+        for i in 0..32 {
+            waiting.push(ask(&apps[0]).unwrap_or_else(|| panic!("ask {i} was refused")));
+        }
+        assert!(ask(&apps[0]).is_none(), "one app went past its share");
+        // One app at its limit costs another nothing, until the
+        // daemon's own limit.
+        for app in &apps[1..4] {
+            for _ in 0..32 {
+                waiting.push(ask(app).expect("another app's share is its own"));
+            }
+        }
+        assert_eq!(waiting.len(), 128);
+        assert!(ask(&apps[4]).is_none(), "the daemon went past its limit");
+        assert!(
+            engine.log().iter().any(|e| e.app == apps[4].public_key().to_string()
+                && e.method == "ask_limit"
+                && e.note),
+            "the refusal is in the log"
+        );
+
+        // Answering gives the places back. Every ask has joined its
+        // app's card once the retries add up.
+        for _ in 0..400 {
+            if engine.prompts().iter().map(|p| p.retries).sum::<u64>() == 128 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for prompt in engine.prompts() {
+            engine.deny(&prompt.id).unwrap();
+        }
+        for ask in waiting {
+            ask.join().unwrap();
+        }
+        let after = ask(&apps[0]).expect("answered asks free their places");
+        for _ in 0..400 {
+            if let Some(prompt) = engine.prompts().first() {
+                engine.deny(&prompt.id).unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        after.join().unwrap();
     }
 
     const SETUP: &str = r#"{"cmd":"setup","mode":{"how":"generate"}}"#;

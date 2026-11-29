@@ -100,19 +100,33 @@ pub fn serve<S: SecretStore + Send + 'static>(
                     continue;
                 }
                 let daemon = daemon.clone();
-                let live = live.clone();
-                std::thread::spawn(move || {
+                // A spawn that fails drops the closure, and the place
+                // with it.
+                let place = Place(live.clone());
+                let spawned = std::thread::Builder::new().spawn(move || {
+                    let _place = place;
                     if let Err(e) = one_connection(stream, daemon) {
                         eprintln!("kuma-nostrd: connection ended: {e}");
                     }
-                    live.fetch_sub(1, Ordering::SeqCst);
                 });
+                if let Err(e) = spawned {
+                    eprintln!("kuma-nostrd: no thread for a connection, refusing it: {e}");
+                }
             }
             Err(e) => {
                 eprintln!("kuma-nostrd: accepting on the socket failed: {e}");
                 return;
             }
         }
+    }
+}
+
+/// One connection's place under the cap, given back when it drops.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
