@@ -87,6 +87,34 @@ impl Default for RelayConfig {
     }
 }
 
+impl RelayConfig {
+    /// The door's first questions — signature, kind, timestamp window
+    /// — asked before the rate limiter spends anything, the same order
+    /// the Go pipeline answers in: a stale event does not consume a
+    /// flood's budget, and an unsigned one does not reach the window.
+    /// The `now` is the relay's own clock, passed so the suite can
+    /// wind it. It needs nothing the store holds, so the relay asks it
+    /// first: a signature check under the store's lock made every
+    /// connection wait for each forged event.
+    pub fn admission(&self, event: &Event, now: u64) -> Result<(), Rejected> {
+        if event.verify().is_err() {
+            return Err(Rejected::Signature);
+        }
+        if !CARRIED_KINDS.contains(&event.kind.as_u16()) {
+            return Err(Rejected::Kind(event.kind.as_u16()));
+        }
+        // The window is strict at the edges, the way IsInTimeWindow is:
+        // a timestamp exactly one window away is outside it.
+        let created = event.created_at.as_secs();
+        let window = self.accept_window_secs;
+        let inside = created > now.saturating_sub(window) && created < now + window;
+        if !inside {
+            return Err(Rejected::Timestamp);
+        }
+        Ok(())
+    }
+}
+
 /// Why the door refused an event. `Duplicate` is not a refusal — it is
 /// an acceptance that remembers — and the OK reply's boolean says so.
 #[derive(Debug, PartialEq)]
@@ -290,28 +318,15 @@ impl EventStore {
         Self { events: Vec::new(), seen: HashSet::new(), bytes_held: 0, config }
     }
 
-    /// The door's first questions — signature, kind, timestamp window
-    /// — asked before the rate limiter spends anything, the same order
-    /// the Go pipeline answers in: a stale event does not consume a
-    /// flood's budget, and an unsigned one does not reach the window.
-    /// The `now` is the relay's own clock, passed so the suite can
-    /// wind it.
+    /// `RelayConfig::admission`, for a caller that holds the store.
     pub fn admission(&self, event: &Event, now: u64) -> Result<(), Rejected> {
-        if event.verify().is_err() {
-            return Err(Rejected::Signature);
-        }
-        if !CARRIED_KINDS.contains(&event.kind.as_u16()) {
-            return Err(Rejected::Kind(event.kind.as_u16()));
-        }
-        // The window is strict at the edges, the way IsInTimeWindow is:
-        // a timestamp exactly one window away is outside it.
-        let created = event.created_at.as_secs();
-        let window = self.config.accept_window_secs;
-        let inside = created > now.saturating_sub(window) && created < now + window;
-        if !inside {
-            return Err(Rejected::Timestamp);
-        }
-        Ok(())
+        self.config.admission(event, now)
+    }
+
+    /// The door's numbers, for asking its first questions without
+    /// holding the store.
+    pub fn config(&self) -> RelayConfig {
+        self.config
     }
 
     /// Hold the event: dedup, then store. The admission questions have

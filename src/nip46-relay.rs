@@ -72,6 +72,17 @@ const HANDSHAKE_SECS: u64 = 10;
 /// long as it holds on.
 const QUEUE_CAP: usize = 1_000;
 
+/// How long a client may be quiet before it is pinged, and again after
+/// each ping it does not answer. Anything it sends counts as an answer,
+/// so one that sends its own pings is never asked.
+const PING_EVERY: Duration = Duration::from_secs(60);
+
+/// How many pings may go unanswered. At the deadline after that the
+/// connection is dropped. A peer that lost power or its network never
+/// closes its socket, and each one held a thread and one of the
+/// MAX_CONNECTIONS places for as long as the relay ran.
+const MAX_UNANSWERED: u32 = 2;
+
 #[derive(Parser)]
 #[command(
     name = "nip46-relay",
@@ -219,6 +230,7 @@ fn main() -> Result<()> {
                 subscriptions,
                 limiters,
                 args.rate_limit,
+                PING_EVERY,
             ) {
                 eprintln!("nip46-relay: connection {id} ended: {e:#}");
             }
@@ -228,6 +240,7 @@ fn main() -> Result<()> {
 }
 
 /// One connection's whole life: subscribe, publish, read, leave.
+#[allow(clippy::too_many_arguments)]
 fn one_connection(
     id: u64,
     stream: std::net::TcpStream,
@@ -236,6 +249,7 @@ fn one_connection(
     subscriptions: Subscriptions,
     limiters: Arc<Mutex<HashMap<nostr::key::PublicKey, RateLimiter>>>,
     rate_limit: usize,
+    ping_every: Duration,
 ) -> Result<()> {
     // tungstenite 0.26's config struct is non-exhaustive, so the one
     // field this relay cares about is set on the default.
@@ -301,6 +315,7 @@ fn one_connection(
         &subscriptions,
         &limiters,
         rate_limit,
+        ping_every,
         &rx,
         &kicked,
         &wake,
@@ -332,16 +347,18 @@ fn serve_connection(
     subscriptions: &Subscriptions,
     limiters: &Arc<Mutex<HashMap<nostr::key::PublicKey, RateLimiter>>>,
     rate_limit: usize,
+    ping_every: Duration,
     rx: &Receiver<Message>,
     kicked: &Arc<AtomicBool>,
     wake: &WakeSource,
 ) -> Result<()> {
     // The poll set: the wire and this connection's wakeup pipe. An
     // enqueue rings the pipe and the frame leaves instantly; a frame
-    // on the wire wakes the read. No ping fuse here — the queue and
-    // the kick bound a connection already, and a silent client costs
-    // a parked thread, which is what it cost the spin too, minus the
-    // wakeups.
+    // on the wire wakes the read. The only other wake is the ping
+    // deadline, once a minute on a connection with nothing to say.
+    let config = store.lock().expect("the event store").config();
+    let mut heard = std::time::Instant::now();
+    let mut unanswered = 0;
     let mut fds = [
         libc::pollfd { fd: sock_fd, events: libc::POLLIN, revents: 0 },
         libc::pollfd { fd: wake.fd(), events: libc::POLLIN, revents: 0 },
@@ -364,6 +381,15 @@ fn serve_connection(
             let _ = socket.close(None);
             return Ok(());
         }
+        // Each unanswered ping moves the deadline out by one more wait.
+        if heard.elapsed() >= ping_every * (unanswered + 1) {
+            if unanswered >= MAX_UNANSWERED {
+                let _ = socket.close(None);
+                return Ok(());
+            }
+            say(socket, Message::Ping(Default::default()))?;
+            unanswered += 1;
+        }
         // Read before parking. The naive shape — poll the fd, then
         // read one message — stalls: tungstenite's read pulls a whole
         // TCP segment and keeps the complete frames it did not return
@@ -373,7 +399,12 @@ fn serve_connection(
         // in that buffer). A WouldBlock is the only "nothing left"
         // verdict tungstenite gives — it empties its own buffer before
         // touching the stream — and it is the poll's trigger.
-        let message = match socket.read() {
+        let read = socket.read();
+        if read.is_ok() {
+            heard = std::time::Instant::now();
+            unanswered = 0;
+        }
+        let message = match read {
             Ok(Message::Text(text)) => text.to_string(),
             Ok(Message::Ping(payload)) => {
                 say(socket, Message::Pong(payload))?;
@@ -391,8 +422,11 @@ fn serve_connection(
             Err(tungstenite::Error::Io(e))
                 if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
             {
-                // Asleep until the bell or the wire — no beat, no spin.
-                poll_wait(&mut fds, -1).context("polling the connection")?;
+                // Asleep until the bell, the wire or the ping deadline.
+                // Rounded up, so it never wakes just short of it.
+                let wait = (ping_every * (unanswered + 1)).saturating_sub(heard.elapsed());
+                let wait = (wait.as_millis() + 1).min(i32::MAX as u128) as i32;
+                poll_wait(&mut fds, wait).context("polling the connection")?;
                 continue;
             }
             Err(e) => return Err(anyhow::anyhow!(e).context("reading")),
@@ -435,11 +469,8 @@ fn serve_connection(
                     // admission questions (signature, kind, window)
                     // first, the pubkey's budget second — a stale event
                     // does not consume a flood's budget.
-                    let admission = store
-                        .lock()
-                        .expect("the event store")
-                        .admission(&event, now)
-                        .map_err(|rejected| match rejected {
+                    let admission =
+                        config.admission(&event, now).map_err(|rejected| match rejected {
                             Rejected::Kind(kind) => {
                                 format!("this relay carries only kinds 24133 and 24135, not {kind}")
                             }
@@ -468,18 +499,16 @@ fn serve_connection(
                         if !limiters.contains_key(&event.pubkey) {
                             sweep_limiters(&mut limiters, now);
                         }
-                        let limiter = limiters
+                        let admitted = limiters
                             .entry(event.pubkey)
-                            .or_insert_with(|| RateLimiter::with_capacity(rate_limit));
-                        if !limiter.admit(now) {
+                            .or_insert_with(|| RateLimiter::with_capacity(rate_limit))
+                            .admit(now);
+                        drop(limiters);
+                        if !admitted {
                             Err("rate-limited: too many events, slow down".to_string())
                         } else {
-                            store
-                                .lock()
-                                .expect("the event store")
-                                .insert_admitted(event.clone(), now)
-                                .map(|_fresh| ())
-                                .map_err(|rejected| match rejected {
+                            hold_and_share(&event, now, store, outbound, subscriptions).map_err(
+                                |rejected| match rejected {
                                     Rejected::Kind(kind) => {
                                         format!(
                                         "this relay carries only kinds 24133 and 24135, not {kind}"
@@ -492,7 +521,8 @@ fn serve_connection(
                                         "invalid: the signature does not verify".to_string()
                                     }
                                     Rejected::Duplicate => String::new(),
-                                })
+                                },
+                            )
                         }
                     }
                 };
@@ -504,7 +534,6 @@ fn serve_connection(
                                 serde_json::json!(["OK", event_id, true, ""]).to_string(),
                             ),
                         )?;
-                        broadcast(&event, outbound, subscriptions);
                     }
                     Err(reason) if reason.is_empty() => {
                         // A duplicate answers true: the event IS held,
@@ -585,11 +614,31 @@ fn serve_connection(
                 // the evictor's beat is doing — the Go original's
                 // evictLocked runs on every save, and this is the read
                 // side of the same promise.
-                let replay = {
+                //
+                // The query and the registration are one step under
+                // the store's lock, which a publish holds across its
+                // own two (`hold_and_share`). An event is then either
+                // in the replay or queued behind it, never neither and
+                // never both. What was already queued answers the
+                // request this one may replace, so it goes out first.
+                let (earlier, replay) = {
                     let mut store = store.lock().expect("the event store");
                     store.evict(now_secs());
-                    store.query(&filter)
+                    let replay = store.query(&filter);
+                    let mut subs = subscriptions.lock().expect("the subscription map");
+                    let entry = subs.entry(id).or_default();
+                    // NIP-01's replace rule: a new REQ with a subscription
+                    // id already in use REPLACES the old filter. Without
+                    // this, a client that re-REQs in a loop grows its Vec
+                    // one entry a time for the life of the connection —
+                    // the spec's replace rule is also the leak's cap.
+                    entry.retain(|(existing, _)| existing != &subscription_id);
+                    entry.push((subscription_id.clone(), filter));
+                    (rx.try_iter().collect::<Vec<_>>(), replay)
                 };
+                for message in earlier {
+                    say(socket, message)?;
+                }
                 for event in replay {
                     say(
                         socket,
@@ -600,19 +649,12 @@ fn serve_connection(
                 }
                 // The frame that ends the catch-up: a client waits on
                 // it to know the replay is over and live frames begin.
+                // They are in the queue, which this thread has not
+                // touched since the registration.
                 say(
                     socket,
                     Message::text(serde_json::json!(["EOSE", subscription_id]).to_string()),
                 )?;
-                let mut subs = subscriptions.lock().expect("the subscription map");
-                let entry = subs.entry(id).or_default();
-                // NIP-01's replace rule: a new REQ with a subscription
-                // id already in use REPLACES the old filter. Without
-                // this, a client that re-REQs in a loop grows its Vec
-                // one entry a time for the life of the connection —
-                // the spec's replace rule is also the leak's cap.
-                entry.retain(|(existing, _)| existing != &subscription_id);
-                entry.push((subscription_id, filter));
             }
             "CLOSE" => {
                 let Some(subscription_id) = frame.get(1).and_then(|v| v.as_str()) else {
@@ -641,8 +683,24 @@ fn serve_connection(
     }
 }
 
-/// A held event goes to every connection whose subscriptions match —
-/// the sender's own included, because its subscription is its channel.
+/// Store an event and hand it to its subscribers as one step, under the
+/// store's lock. A REQ holds the same lock while it reads the store and
+/// registers, so it cannot fall between the two. Handing over only
+/// queues frames, so no peer's socket is waited on here. The store's
+/// lock comes before the two maps', everywhere.
+fn hold_and_share(
+    event: &Event,
+    now: u64,
+    store: &Mutex<EventStore>,
+    outbound: &Outbound,
+    subscriptions: &Subscriptions,
+) -> std::result::Result<(), Rejected> {
+    let mut store = store.lock().expect("the event store");
+    store.insert_admitted(event.clone(), now)?;
+    broadcast(event, outbound, subscriptions);
+    Ok(())
+}
+
 /// The canonical acquisition order for the relay's two maps:
 /// subscriptions first, outbound second, everywhere, forever. This
 /// function is the entire lock-rank policy — broadcast's walk and its
@@ -668,6 +726,8 @@ fn lock_maps<'a>(subscriptions: &'a Subscriptions, outbound: &'a Outbound) -> Ma
     (subs, queues)
 }
 
+/// A held event goes to every connection whose subscriptions match —
+/// the sender's own included, because its subscription is its channel.
 /// A queue that will not take a frame means a reader that stopped
 /// reading: the frame is dropped, the connection is kicked (its flag
 /// set, its queue and subscriptions taken away) and it closes itself
@@ -792,6 +852,7 @@ mod tests {
                     maps.2,
                     maps.3,
                     kuma::relay::RATE_LIMIT_PER_MINUTE,
+                    PING_EVERY,
                 );
             });
         }
@@ -958,6 +1019,7 @@ mod tests {
                 maps.2,
                 maps.3,
                 kuma::relay::RATE_LIMIT_PER_MINUTE,
+                PING_EVERY,
             );
         });
         let (mut conn, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}")).unwrap();
@@ -1027,6 +1089,7 @@ mod tests {
                 maps.2,
                 maps.3,
                 kuma::relay::RATE_LIMIT_PER_MINUTE,
+                PING_EVERY,
             );
         });
         let (mut conn, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}")).unwrap();
@@ -1067,6 +1130,185 @@ mod tests {
         assert!(closed >= 1, "the over-cap subscription is CLOSED by name");
     }
 
+    type Client = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+    /// A relay that serves every connection until the test ends, and
+    /// the store behind it.
+    fn relay(ping_every: Duration) -> (String, Arc<Mutex<EventStore>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let store = Arc::new(Mutex::new(EventStore::new(RelayConfig::default())));
+        let held = store.clone();
+        std::thread::spawn(move || {
+            let outbound: Outbound = Default::default();
+            let subscriptions: Subscriptions = Default::default();
+            let limiters = Arc::new(Mutex::new(HashMap::new()));
+            for (id, stream) in listener.incoming().enumerate() {
+                let (store, outbound) = (store.clone(), outbound.clone());
+                let (subscriptions, limiters) = (subscriptions.clone(), limiters.clone());
+                std::thread::spawn(move || {
+                    let _ = one_connection(
+                        id as u64,
+                        stream.unwrap(),
+                        store,
+                        outbound,
+                        subscriptions,
+                        limiters,
+                        kuma::relay::RATE_LIMIT_PER_MINUTE,
+                        ping_every,
+                    );
+                });
+            }
+        });
+        (url, held)
+    }
+
+    fn client(url: &str) -> Client {
+        let (mut socket, _) = tungstenite::connect(url).unwrap();
+        plain(&mut socket).set_read_timeout(Some(BEAT)).unwrap();
+        socket
+    }
+
+    fn say_json(socket: &mut Client, frame: serde_json::Value) {
+        socket.send(Message::text(frame.to_string())).unwrap();
+    }
+
+    /// The next text frame, or `None` once nothing comes for a beat.
+    fn hear(socket: &mut Client) -> Option<serde_json::Value> {
+        loop {
+            match socket.read() {
+                Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn addressed(to: &nostr::key::PublicKey, content: String) -> Event {
+        EventBuilder::new(Kind::from_u16(24133), content)
+            .tag(Tag::public_key(*to))
+            .finalize(&Keys::generate())
+            .unwrap()
+    }
+
+    #[test]
+    fn an_event_published_during_a_replay_arrives_once() {
+        let (url, store) = relay(PING_EVERY);
+        let to = bunker_conn_public_key();
+        // Far more than the kernel will buffer, so the replay is still
+        // going for as long as the subscriber does not read.
+        for i in 0..60 {
+            let event = addressed(&to, format!("{i}{}", "x".repeat(400_000)));
+            store.lock().unwrap().insert(event, now_secs()).unwrap();
+        }
+        let (mut subscriber, mut publisher) = (client(&url), client(&url));
+        let filter = serde_json::json!({ "kinds": [24133], "#p": [to.to_string()] });
+        say_json(&mut subscriber, serde_json::json!(["REQ", "sub", filter]));
+        assert_eq!(hear(&mut subscriber).unwrap()[0], "EVENT", "the replay has started");
+
+        let late = addressed(&to, "late".into());
+        say_json(&mut publisher, serde_json::json!(["EVENT", late]));
+        assert_eq!(hear(&mut publisher).unwrap()[2], true);
+
+        let (mut replayed, mut eose, mut arrived) = (1, false, 0);
+        while let Some(frame) = hear(&mut subscriber) {
+            if frame[0] == "EOSE" {
+                eose = true;
+            } else if frame[2]["id"] == late.id.to_string() {
+                assert!(eose, "a live event follows the replay");
+                arrived += 1;
+            } else {
+                replayed += 1;
+            }
+        }
+        assert_eq!((replayed, eose, arrived), (60, true, 1));
+    }
+
+    #[test]
+    fn events_published_while_requests_arrive_are_each_delivered_once() {
+        let (url, _) = relay(PING_EVERY);
+        for round in 0..10 {
+            let to = bunker_conn_public_key();
+            let events: Vec<Event> = (0..60).map(|i| addressed(&to, format!("{i}"))).collect();
+            let filter = serde_json::json!({ "kinds": [24133], "#p": [to.to_string()] });
+            let mut subscribers: Vec<Client> = (0..8).map(|_| client(&url)).collect();
+            let (mut publisher, sent) = (client(&url), events.clone());
+            let publishing = std::thread::spawn(move || {
+                for event in &sent {
+                    say_json(&mut publisher, serde_json::json!(["EVENT", event]));
+                }
+                for _ in &sent {
+                    assert_eq!(hear(&mut publisher).unwrap()[2], true);
+                }
+            });
+            for subscriber in &mut subscribers {
+                say_json(subscriber, serde_json::json!(["REQ", "sub", filter]));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            publishing.join().unwrap();
+            for subscriber in &mut subscribers {
+                plain(subscriber).set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+                let mut got = Vec::new();
+                while let Some(frame) = hear(subscriber) {
+                    if frame[0] == "EVENT" {
+                        got.push(frame[2]["id"].as_str().unwrap().to_string());
+                    }
+                }
+                got.sort();
+                let mut want: Vec<String> = events.iter().map(|e| e.id.to_string()).collect();
+                want.sort();
+                assert_eq!(got, want, "round {round}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_forged_event_never_waits_for_the_store() {
+        let (url, store) = relay(PING_EVERY);
+        let mut socket = client(&url);
+        let mut forged =
+            serde_json::to_value(addressed(&bunker_conn_public_key(), "a".into())).unwrap();
+        forged["content"] = "b".into();
+        // An answer first: a connection reads its config from the store
+        // once, when it starts.
+        say_json(&mut socket, serde_json::json!(["REQ"]));
+        assert_eq!(hear(&mut socket).unwrap()[0], "NOTICE");
+        let _held = store.lock().unwrap();
+        say_json(&mut socket, serde_json::json!(["EVENT", forged]));
+        let answer = hear(&mut socket).expect("refused while the store is busy");
+        assert_eq!(answer[2], false);
+        assert!(answer[3].as_str().unwrap().contains("signature"), "{answer}");
+    }
+
+    #[test]
+    fn a_client_that_answers_no_ping_is_dropped_and_one_that_does_stays() {
+        let (url, _) = relay(Duration::from_millis(100));
+        let (mut silent, mut alive) = (client(&url), client(&url));
+        // Reading answers pings, and only `alive` reads.
+        let start = std::time::Instant::now();
+        plain(&mut alive).set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        while start.elapsed() < Duration::from_millis(1200) {
+            match alive.read() {
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => panic!("a client that answers was dropped: {e}"),
+            }
+        }
+        say_json(&mut alive, serde_json::json!(["REQ"]));
+        plain(&mut alive).set_read_timeout(Some(BEAT)).unwrap();
+        assert_eq!(hear(&mut alive).unwrap()[0], "NOTICE");
+
+        let gone = loop {
+            match silent.read() {
+                Ok(Message::Close(_)) => break true,
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => break false,
+                Err(_) => break true,
+            }
+        };
+        assert!(gone, "a client that answers nothing is dropped");
+    }
+
     /// The bunker pubkey the test's filter addresses — a fresh key per
     /// call is fine; the relay carries no state about it.
     fn bunker_conn_public_key() -> nostr::key::PublicKey {
@@ -1095,6 +1337,7 @@ mod tests {
                 maps.2,
                 maps.3,
                 kuma::relay::RATE_LIMIT_PER_MINUTE,
+                PING_EVERY,
             );
         });
         let (mut client, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}")).unwrap();
