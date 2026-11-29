@@ -173,10 +173,15 @@ pub enum OkResponse {
     /// bound since the daemon's birth (#82's fix shape 1) — the
     /// drop was a requester's timeout with no other trace, and this
     /// field is the trace. A field gained, not a shape changed.
+    ///
+    /// `pairings_unreadable` is there only when the pairing list could
+    /// not be read, and says why. Nothing is paired until it is fixed.
     Status {
         ok: bool,
         vault: VaultFact,
         shed: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pairings_unreadable: Option<String>,
     },
     Setup {
         ok: bool,
@@ -677,7 +682,11 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                         }
                         let unlocked = self.vault.is_unlocked();
                         let pubkey = self.bunker_pubkey().await;
-                        let uri = match (&pubkey, self.vault.uri_secret(), self.bunker.is_some()) {
+                        let pairings_unreadable = self.engine.pairings_fault();
+                        // No URI while pairing is off: nothing could
+                        // connect with it.
+                        let can_pair = self.bunker.is_some() && pairings_unreadable.is_none();
+                        let uri = match (&pubkey, self.vault.uri_secret(), can_pair) {
                             (Some(npub), Some(secret), true) => {
                                 PublicKey::parse(npub).ok().map(|pk| {
                                     super::bunker::bunker_uri(&pk, &self.relays, Some(secret))
@@ -708,6 +717,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                                 },
                             },
                             shed: self.pool.as_ref().map(|p| p.shed()).unwrap_or(0),
+                            pairings_unreadable,
                         })
                     }
                     Err(e) => err_response(anyhow!("cannot read the vault: {e}")),
@@ -851,6 +861,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                         "the bunker is locked; unlock it and the pairing can land"
                     ));
                 }
+                if let Some(fault) = self.engine.pairings_fault() {
+                    return err_response(anyhow!("{fault}; no app can pair until it is fixed"));
+                }
                 let parsed = match super::bunker::parse_nostrconnect_uri(&uri) {
                     Ok(parts) => parts,
                     Err(e) => return err_response(anyhow!("the URI did not parse: {e}")),
@@ -941,6 +954,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                     return err_response(anyhow!(
                         "the bunker is locked; unlock it and the pairing URI comes with it"
                     ));
+                }
+                if let Some(fault) = self.engine.pairings_fault() {
+                    return err_response(anyhow!("{fault}; no app can pair until it is fixed"));
                 }
                 match self.vault.mint_secret(label).await {
                     Ok(secret) => {
@@ -1113,6 +1129,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             }
         }
         bunker.seed(seeded);
+        if self.engine.pairings_fault().is_some() {
+            bunker.close_pairing();
+        }
         bunker.with_relays(self.relays.clone());
         self.bunker = Some(bunker);
         public_key_bech32(&pubkey)
@@ -1854,6 +1873,117 @@ mod tests {
         let again = ask(&daemon, NostrConnectMethod::GetPublicKey);
         prompted(&daemon).await;
         again.abort();
+    }
+
+    /// Break the pairing list the way a half-written disk would, and
+    /// hand back the good text and the bad.
+    fn damage_apps(dir: &std::path::Path) -> (String, String) {
+        let good = std::fs::read_to_string(dir.join("apps.json")).unwrap();
+        let bad = good[..good.len() / 2].to_string();
+        std::fs::write(dir.join("apps.json"), &bad).unwrap();
+        (good, bad)
+    }
+
+    #[tokio::test]
+    async fn a_damaged_pairing_list_is_kept_and_pairs_nothing() {
+        use nostr::nips::nip46::NostrConnectMethod;
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, SETUP).await;
+        let kept = pair_trusted(&daemon);
+        let revoked = Keys::generate();
+        daemon.engine.pair_with_metadata(&revoked.public_key(), None, None, None, None);
+        daemon.engine.revoke(&revoked.public_key().to_string());
+        let status = encode(&daemon.handle(Request::Status).await);
+        assert!(!status.contains("pairings_unreadable"), "a good list is not mentioned: {status}");
+        drop(daemon);
+        let (good, bad) = damage_apps(dir.path());
+
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        let status = encode(&daemon.handle(Request::Status).await);
+        assert!(status.contains("pairings_unreadable"), "{status}");
+
+        // The app whose revocation is in that file, with a live secret.
+        let bunker = daemon.bunker.as_ref().unwrap().public_key();
+        let secret = daemon.vault.outstanding()[0].secret.clone();
+        let connect = request_from(
+            &revoked,
+            &bunker,
+            NostrConnectMethod::Connect,
+            vec![bunker.to_string(), secret.clone()],
+        );
+        match daemon.plan_bunker_event(&connect) {
+            Some(crate::nostr::bunker::Plan::Answer(answer)) => {
+                let (result, error) = read_answer(&revoked, &answer);
+                assert_eq!(result, None);
+                assert!(error.unwrap().contains("cannot pair"), "the refusal says why");
+            }
+            other => panic!("a connect is refused: {other:?}"),
+        }
+        for line in [
+            r#"{"cmd":"mint"}"#.to_string(),
+            format!(
+                r#"{{"cmd":"connect","uri":"nostrconnect://{}?relay=wss://relay.example&secret=s"}}"#,
+                Keys::generate().public_key()
+            ),
+        ] {
+            let answer = encode(&daemon.handle(decode(&line).unwrap()).await);
+            assert!(answer.contains("pairing list"), "{line}: {answer}");
+        }
+        // Everything that writes the list, and the flusher's period.
+        daemon.engine.pair_with_metadata(&revoked.public_key(), None, None, None, None);
+        daemon.handle(Request::Lock).await;
+        daemon.handle(Request::Unlock).await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert!(daemon.engine.apps().is_empty());
+        assert_eq!(std::fs::read_to_string(dir.path().join("apps.json")).unwrap(), bad);
+        drop(daemon);
+
+        // Repaired, it is all back, and the secret was not spent.
+        std::fs::write(dir.path().join("apps.json"), good).unwrap();
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(daemon.bunker.as_ref().unwrap().is_paired(&kept));
+        assert!(!daemon.bunker.as_ref().unwrap().is_paired(&revoked.public_key()));
+        assert_eq!(daemon.vault.outstanding()[0].secret, secret);
+    }
+
+    #[tokio::test]
+    async fn a_list_repaired_after_its_identity_went_brings_no_pairing_back() {
+        // Destroyed, then the same key again; and a lost keyring, then
+        // a new key. Each happens while the list cannot be read.
+        for destroyed in [true, false] {
+            let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+            let key = SecretKey::generate();
+            let mut daemon = daemon_over(&store, dir.path());
+            say(&mut daemon, &import_of(&key)).await;
+            pair_trusted(&daemon);
+            let revoked = pair_trusted(&daemon);
+            daemon.engine.revoke(&revoked.to_string());
+            drop(daemon);
+            let (good, bad) = damage_apps(dir.path());
+
+            let mut daemon = daemon_over(&store, dir.path());
+            if destroyed {
+                daemon.startup_unlock().await.unwrap();
+                say(&mut daemon, DESTROY).await;
+                say(&mut daemon, &import_of(&key)).await;
+            } else {
+                store.remove().await.unwrap();
+                say(&mut daemon, SETUP).await;
+            }
+            assert_eq!(std::fs::read_to_string(dir.path().join("apps.json")).unwrap(), bad);
+            drop(daemon);
+
+            std::fs::write(dir.path().join("apps.json"), good).unwrap();
+            let mut daemon = daemon_over(&store, dir.path());
+            daemon.startup_unlock().await.unwrap();
+            let apps = daemon.engine.apps();
+            assert_eq!(apps.len(), 1, "destroyed: {destroyed}: only the revoked app is back");
+            assert_eq!(apps[0].pubkey, revoked.to_string());
+            assert!(apps[0].revoked_at.is_some());
+        }
     }
 
     /// A relay that accepts connections and never says a word, so the

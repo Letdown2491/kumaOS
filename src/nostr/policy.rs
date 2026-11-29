@@ -228,6 +228,11 @@ pub struct LogEntry {
 #[derive(Default)]
 struct Inner {
     apps: Vec<Paired>,
+    /// Why apps.json could not be read at startup, when it could not.
+    /// The file may hold the only copy of who was revoked, so while
+    /// this is set nothing writes it and nothing pairs: a pairing could
+    /// be a revoked app coming back. Only a restart reads it again.
+    apps_fault: Option<String>,
     /// The identity `apps` was paired to, as its file had it. `None`
     /// when there is no file: a new machine, or one whose pairings an
     /// older version wrote.
@@ -249,6 +254,10 @@ struct Inner {
     log_dirty: bool,
     apps_dirty: bool,
 }
+
+/// What the identity file says after a destroy whose emptied list did
+/// not reach the disk. Not hex, so it names no key.
+const DESTROYED: &str = "destroyed";
 
 /// How long an Ask waits for a person before it denies itself. A
 /// prompt that waited forever was a signature waiting to happen —
@@ -320,6 +329,11 @@ fn persist_log_at(state_path: &Option<PathBuf>, inner: &mut Inner) {
 }
 
 fn persist_apps_at(state_path: &Option<PathBuf>, inner: &mut Inner) {
+    if inner.apps_fault.is_some() {
+        // Not dirty either, or the flusher would keep coming back.
+        inner.apps_dirty = false;
+        return;
+    }
     let Some(file) = state_path.as_ref().map(|dir| dir.join("apps.json")) else { return };
     match serde_json::to_string_pretty(&inner.apps) {
         Ok(text) => {
@@ -490,12 +504,26 @@ impl Engine {
 
     fn load_apps(&self) {
         let Some(file) = self.apps_file() else { return };
-        let Ok(text) = std::fs::read_to_string(&file) else { return };
-        let Ok(apps) = serde_json::from_str::<Vec<Paired>>(&text) else {
-            eprintln!("kuma-nostrd: {file:?} did not parse; starting with no pairings");
-            return;
+        let read = match std::fs::read_to_string(&file) {
+            Ok(text) => serde_json::from_str::<Vec<Paired>>(&text).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => Err(e.to_string()),
         };
-        self.inner.lock().expect("the policy lock").apps = apps;
+        let mut inner = self.inner.lock().expect("the policy lock");
+        match read {
+            Ok(apps) => inner.apps = apps,
+            Err(e) => {
+                let fault = format!("cannot read the pairing list {}: {e}", file.display());
+                eprintln!("kuma-nostrd: {fault}; pairing is off and the file is left alone");
+                inner.apps_fault = Some(fault);
+            }
+        }
+    }
+
+    /// Why the pairing list could not be read, when it could not. While
+    /// this answers, no app is paired and none can be.
+    pub fn pairings_fault(&self) -> Option<String> {
+        self.inner.lock().expect("the policy lock").apps_fault.clone()
     }
 
     fn persist_apps(&self, inner: &mut Inner) {
@@ -536,6 +564,10 @@ impl Engine {
             return;
         }
         let saved = match inner.identity {
+            // Another identity's list, and it cannot be read to be
+            // emptied. The old name stays, so the start that can read
+            // the list forgets it then.
+            Some(_) if inner.apps_fault.is_some() => return,
             Some(_) => self.forget_locked(&mut inner, "the bunker has a new identity"),
             None => true,
         };
@@ -543,8 +575,14 @@ impl Engine {
         // The list goes to disk first. Were the new name there beside
         // the old list, the next start would trust it, so if the list
         // did not save, the old name stays and that start forgets it.
-        let Some(file) = self.identity_file().filter(|_| saved) else { return };
-        if let Err(e) = write_private(&file, &hex) {
+        if saved {
+            self.write_identity(&hex);
+        }
+    }
+
+    fn write_identity(&self, identity: &str) {
+        let Some(file) = self.identity_file() else { return };
+        if let Err(e) = write_private(&file, identity) {
             eprintln!("kuma-nostrd: cannot write {file:?}: {e}");
         }
     }
@@ -553,7 +591,12 @@ impl Engine {
     /// goes with it, so even the same key imported again starts clean.
     pub fn forget_pairings(&self) {
         let mut inner = self.inner.lock().expect("the policy lock");
-        self.forget_locked(&mut inner, "the bunker's identity was destroyed");
+        if !self.forget_locked(&mut inner, "the bunker's identity was destroyed") {
+            // The old list is still on disk. The same key would claim it
+            // again, so leave a name no key has.
+            inner.identity = Some(DESTROYED.into());
+            self.write_identity(DESTROYED);
+        }
     }
 
     /// Unpair every app, and drop the remembered answers and waiting
@@ -592,7 +635,7 @@ impl Engine {
         inner.apps_dirty = true;
         self.persist_apps(inner);
         self.flush_wake.notify_all();
-        self.state_path.is_none() || !inner.apps_dirty
+        inner.apps_fault.is_none() && (self.state_path.is_none() || !inner.apps_dirty)
     }
 
     /// Pair an app, or find it already paired. The default level is
@@ -610,6 +653,10 @@ impl Engine {
         url: Option<String>,
     ) {
         let mut inner = self.inner.lock().expect("the policy lock");
+        // The bunker refuses the connect before it gets here.
+        if inner.apps_fault.is_some() {
+            return;
+        }
         let hex = app.to_string();
         if let Some(paired) = inner.apps.iter_mut().find(|p| p.pubkey == hex) {
             // A fill-in is a change to the persisted record: without

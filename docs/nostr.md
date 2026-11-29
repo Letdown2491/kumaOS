@@ -178,6 +178,25 @@ A known app that reconnects is recognized by its identity, so a client
 restarting doesn't need a new URI. `rotate` invalidates every outstanding
 pairing URI at once, for the moment you think one leaked.
 
+### When the pairing list cannot be read
+
+The apps you paired and revoked are in
+`~/.local/state/kuma-nostr/apps.json`. If the daemon cannot read that
+file when it starts, it leaves the file alone. No app is paired and none
+can pair, because a new pairing could be an app you revoked.
+`kuma-nostr status` and `kuma doctor` both say so.
+
+If you can, repair the file or restore a copy, then restart the daemon
+with `systemctl --user restart kuma-nostrd.service`.
+
+To start over instead:
+
+1. Run `kuma-nostr rotate`. Starting over forgets which apps you
+   revoked, and this stops them from using an old pairing link.
+2. Move the file away:
+   `mv ~/.local/state/kuma-nostr/apps.json ~/apps.json.damaged`
+3. Restart the daemon, then pair your apps again.
+
 ## What a relay sees
 
 Relays only ever carry signing requests and answers (kinds 24133 and

@@ -4156,6 +4156,10 @@ fn check_nostr(
                 ),
             }
 
+            if let Some((detail, fix)) = pairings_finding(&status) {
+                report(Grade::Warn, "nostr", detail, Some(fix));
+            }
+
             // The wire, from the same document — the read that would
             // have caught 45.2.1's silent afternoon. A status with no
             // wire fields (an older daemon across a dev install) is
@@ -4314,6 +4318,20 @@ fn wire_grades(
         ));
     }
     grades
+}
+
+/// The pairing list the daemon could not read, when its status says
+/// so. An older daemon has no such field and is not judged.
+fn pairings_finding(status: &serde_json::Value) -> Option<(String, Action)> {
+    let fault = status["pairings_unreadable"].as_str()?;
+    Some((
+        format!("{fault}; no app is paired or can pair, and the file is left as it was found"),
+        Action::new(
+            "repair",
+            "docs/nostr.md",
+            "the list also holds the apps you revoked; the doc says how to repair it or start over",
+        ),
+    ))
 }
 
 /// The conjunction the nostr section grades toward (fix shape 5,
@@ -6054,6 +6072,14 @@ mod tests {
     /// list is the wire's last word, and the three shapes are all it
     /// can see. The 45.2.1 release graded the middle shape Ok — an
     /// open vault answering over no wire at all.
+    #[test]
+    fn an_unreadable_pairing_list_is_a_finding_and_silence_is_not() {
+        let status = serde_json::json!({ "pairings_unreadable": "cannot read the list" });
+        let (detail, _) = pairings_finding(&status).expect("a finding");
+        assert!(detail.contains("cannot read the list"), "{detail}");
+        assert!(pairings_finding(&serde_json::json!({ "shed": 0 })).is_none());
+    }
+
     #[test]
     fn the_vault_grade_reads_the_wire_under_it() {
         // Status present, connected empty: the daemon answers and

@@ -408,6 +408,9 @@ fn render(value: &serde_json::Value) -> Result<()> {
                 (true, true, Some(npub)) => println!("vault exists, unlocked as {npub}"),
                 (true, true, None) => println!("vault exists, unlocked"),
             }
+            if let Some(fault) = value["pairings_unreadable"].as_str() {
+                println!("{fault}; no app is paired or can pair (see docs/nostr.md)");
+            }
             if let Some(switch) = vault["inactivity"].as_object() {
                 println!(
                     "inactivity lock: armed, {}s remaining of {}s",

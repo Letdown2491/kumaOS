@@ -559,6 +559,9 @@ pub struct Bunker {
     /// any URI. The engine's record is the durable side; this is the
     /// live side, marked and cleared beside it.
     revoked: HashSet<PublicKey>,
+    /// Set when the daemon could not read who was revoked. An app this
+    /// bunker does not know is then refused, whatever it carries.
+    pairing_closed: bool,
     /// The relay set the bunker answers on — what `switch_relays`
     /// serves a paired app. Arming hands it in; it travels as an
     /// argument until the declaration block exists to carry it, the
@@ -584,6 +587,7 @@ impl Bunker {
             sessions: HashSet::new(),
             expected_secrets,
             revoked: HashSet::new(),
+            pairing_closed: false,
             relays: Vec::new(),
             rate: HashMap::new(),
             rate_refill_per_sec: RATE_REFILL_PER_SEC,
@@ -656,6 +660,11 @@ impl Bunker {
     /// URI is the way back in.
     pub fn mark_unrevoked(&mut self, app: &PublicKey) {
         self.revoked.remove(app);
+    }
+
+    /// Refuse every app that is not already paired.
+    pub fn close_pairing(&mut self) {
+        self.pairing_closed = true;
     }
 
     /// The rate a test can afford to exercise: the same bucket shape
@@ -834,6 +843,16 @@ impl Bunker {
                     };
                 }
                 let known = self.is_paired(&event.pubkey);
+                // Before the secret is looked for, so it is not spent.
+                if self.pairing_closed && !known {
+                    let refusal = NostrConnectResponse::with_error(
+                        "the bunker cannot pair apps until its pairing list is repaired",
+                    );
+                    return match self.response_event(event, &id, refusal) {
+                        Some(answer) => Plan::Answer(answer),
+                        None => Plan::Ignore,
+                    };
+                }
                 // The burn is located now and executed when the answer
                 // exists — a live list that burned before a wrap that
                 // failed would disagree with the stored list, and a
