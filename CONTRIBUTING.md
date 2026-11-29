@@ -68,7 +68,7 @@ $ UPDATE_GOLDENS=1 cargo test
 people's computers. kuma's version is left out, so it won't show up as a
 change.
 
-ShellCheck runs on `scripts/smoke.sh` and all the scripts kuma generates.
+ShellCheck runs on our shell scripts and all the scripts kuma generates.
 To save the generated scripts so you can check them yourself:
 
 ```console

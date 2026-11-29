@@ -234,7 +234,7 @@ mod tests {
         for bad in ["/run", "/run/user", "/run/user/1000/build", "/run/dbus"] {
             assert!(exposes_sockets(Path::new(bad)), "{bad}");
         }
-        for fine in ["/var/home/user/project", "/tmp/build", "/run/media/user/disk"] {
+        for fine in ["/var/home/me/project", "/tmp/build", "/run/media/user/disk"] {
             assert!(!exposes_sockets(Path::new(fine)), "{fine}");
         }
     }

@@ -85,10 +85,17 @@ runs:
         cd "$(mktemp -d)"
         # ffmpeg.org resets connections from Actions egress IPs (the
         # anonymous-curl lesson, again), so the sources come from the
-        # FFmpeg GitHub mirror instead; same 8.0 source tree.
-        curl --proto '=https' --tlsv1.2 --retry 10 --location --silent --show-error --fail \
-          https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n8.0.tar.gz | tar -xz
-        cd FFmpeg-n8.0
+        # FFmpeg GitHub mirror instead. By commit (n8.0), not by tag or
+        # tarball: git checks what arrives against the commit, and
+        # GitHub does not promise an archive's bytes stay the same.
+        ffmpeg=140fd653aed8cad774f991ba083e2d01e86420c7
+        git init --quiet .
+        for attempt in 1 2 3 4 5; do
+          git fetch --quiet --depth 1 https://github.com/FFmpeg/FFmpeg "$ffmpeg" && break
+          [ "$attempt" -lt 5 ] || exit 1
+          sleep 10
+        done
+        git checkout --quiet "$ffmpeg"
         ./configure --prefix=/usr/local \
           --disable-doc --disable-programs --disable-avdevice \
           --disable-network --disable-autodetect \

@@ -38,6 +38,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # v0.11.0, by digest for the reason the actionlint step gives.
+  SHELLCHECK: koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
   # The 2026-09-30 fedora-bootc float (44.20260930.0) broke every boot
   # stage at once: the composed tree's bootloader-update.service died
   # parsing the .bootc-aleph.json its own install writes. While that
@@ -223,7 +225,7 @@ jobs:
       - name: shellcheck
         run: |
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
-            koalaman/shellcheck:v0.11.0 scripts/smoke.sh
+            "$SHELLCHECK" scripts/*.sh
 
       # Every script kuma writes: what goes into an image, the installer
       # and hibernate. They run as root on somebody's machine, and until
@@ -237,7 +239,7 @@ jobs:
             cargo test --locked --bin kuma dump_the_generated_scripts
           cd target/gen-scripts
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
-            koalaman/shellcheck:v0.11.0 -- *.sh
+            "$SHELLCHECK" -- *.sh
 
       # A workflow can be valid YAML and still be nonsense to Actions,
       # which only says so by refusing to run any job at all. That is a
@@ -570,8 +572,8 @@ jobs:
   # meant it ran on publish.yml's call, i.e. after a tag was already
   # public: the only job that could catch an install-time regression could
   # only report one too late to stop it. v0.13.0 shipped two new boot-time
-  # units with no coverage here for exactly that reason. It tests the
-  # tree, so it runs when the tree changes.
+  # units with no coverage here for exactly that reason. It runs on the
+  # daily cron and on a heavy dispatch, not on a push.
   install:
     runs-on: ubuntu-24.04
     needs: [when, siblings]
@@ -725,7 +727,7 @@ jobs:
   # anywhere.
   #
   # This job is why a tag can attach an ISO at all. It builds and boots
-  # one on every push to main and on a daily cron, so the failures live
+  # one on the daily cron and on a heavy dispatch, so the failures live
   # here, where they cost a red run instead of a release; release.yml
   # switched attaching on once this had gone green on a hosted runner.
   iso:
@@ -873,6 +875,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The message check below reads 50 commits. The default depth
+          # is one, so until 45.9.0 it only ever read the newest.
+          fetch-depth: 50
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
         with:
@@ -900,7 +906,9 @@ jobs:
           # linuxbrew is the software's own path, runner is GitHub's, and
           # the rest are fixtures. Adding a real name here is a visible
           # act in review, which is the point of listing them.
-          allowed='linuxbrew|/home/runner/|myuser|home/x/|home/me/|home/shared/|mira|kai|testbox'
+          # Matched against the path at the end of the line and nothing
+          # before it, so a file's own name cannot excuse what is in it.
+          allowed=':/(var/)?home/(linuxbrew|runner|myuser|x|me|shared|mira|kai|testbox)/$'
           # No `head` to bound the output: the early exit SIGPIPEs the
           # grep, pipefail reads the death as a failed condition, and a
           # tree full of paths prints the all-clear.
@@ -923,7 +931,10 @@ jobs:
             echo "::notice::IDENTITY_REGEX is not set; name check skipped"
             exit 0
           fi
-          if git log --format='%H %B' -50 | grep -iqE "$NEEDLE"; then
+          # Counted, not `grep -q`: -q exits at the first match, which
+          # kills git with SIGPIPE, and pipefail reads that as no match.
+          hits=$(git log --format='%H %B' -50 | { grep -ciE "$NEEDLE" || true; })
+          if [ "$hits" -gt 0 ]; then
             echo "::error::a commit message in the last 50 names the builder"
             exit 1
           fi

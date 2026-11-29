@@ -673,7 +673,7 @@ mod tests {
                 let installed = desktop_asset(Path::new("/usr/bin"), &name);
                 let copy = format!("COPY {name} {}", installed.display());
                 assert!(text.contains(&copy), "the image does not have: {copy}");
-                for elsewhere in ["/home/user/.local/bin", "/usr/local/bin"] {
+                for elsewhere in ["/home/me/.local/bin", "/usr/local/bin"] {
                     let parent = Path::new(elsewhere);
                     assert_eq!(desktop_asset(parent, &name), parent.join(&name));
                 }

@@ -6,7 +6,8 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # `/` is only the workflows. The shared actions pin their own.
+    directories: [/, "/.github/actions/*"]
     schedule:
       interval: weekly
   # One pull request a week for the compatible updates, not one a crate.

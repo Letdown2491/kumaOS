@@ -55,14 +55,14 @@ jobs:
     env:
       # Whether a release carries the live ISO, decided in one place.
       #
-      # A tag is a `push` event, and the `inputs` context is empty for
-      # those: defaults declared under workflow_dispatch and
-      # workflow_call never materialise on a push. So the tag path, the
-      # only trigger that actually cuts a release, reads the literal
-      # below, and every other trigger reads its input verbatim. The
-      # literal is what to change to stop attaching the ISO; the steps at
-      # the end of this job say what has to be true for it to stay on.
-      ATTACH_ISO: ${{ github.event_name == 'push' && 'true' || inputs.attach_iso }}
+      # Any run on a tag cuts a release, a manual one included, so the
+      # ref decides and not the event. Keyed on the push event, a manual
+      # run on a tag published the release without its ISO, and that
+      # broke the download link for everybody. Every other run reads its
+      # input. The literal is what to change to stop attaching the ISO;
+      # the steps at the end of this job say what has to be true for it
+      # to stay on.
+      ATTACH_ISO: ${{ github.ref_type == 'tag' && 'true' || inputs.attach_iso }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -433,8 +433,8 @@ jobs:
       # half-assembled state out of anyone's way.
       #
       # On since v0.11.0, and the condition for that was a run history
-      # rather than a decision: ci.yml builds and boots this ISO on every
-      # push to main and on a daily cron, which is where its failures
+      # rather than a decision: ci.yml builds and boots this ISO on a
+      # daily cron and a heavy dispatch, which is where its failures
       # belong, and it went green there before a tag was ever allowed to
       # depend on it. Turn it off by flipping the `&& 'true'` in `env`
       # above back to `&& 'false'` if that job starts being flaky, because
