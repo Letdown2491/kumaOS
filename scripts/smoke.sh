@@ -703,24 +703,13 @@ smoke_install() {
     # stage asks for, 16G for the defaults.
     truncate -s 24G "$raw"
 
-    # Two lines on stdin, in the order the interview asks: the disk
-    # passphrase, then the account password. Neither is ever a flag.
+    # Attached before the install, so that it installs onto a block
+    # device. Every other stage here installs to a file, which is sized
+    # and partitioned differently: 44.2.0 to 45.8.0 could not install
+    # onto a disk at all, and every stage passed. The checks below read
+    # it back through the same device.
     #
-    # --update-from because the image being installed is a localhost tag,
-    # which kuma refuses to record as an update source: on the installed
-    # machine `localhost` means itself. The reference here is never
-    # fetched by this test; it exists because the installed machine has to
-    # record somewhere real to update from.
-    echo "   .. installing to a disk image (needs sudo; this is the slow part)"
-    printf '%s\n%s\n' "$pass" "$pass" \
-        | "$KUMA" install --disk "$raw" --image "$tag" \
-            --update-from ghcr.io/example/kuma:niri \
-            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --yes >/dev/null \
-        || bad "install failed"
-    ok "installed"
-
-    # Everything below reads the disk as root through a loop device, and
-    # unwinds in the order it was set up. EXIT rather than RETURN for the
+    # It unwinds in the order it was set up. EXIT rather than RETURN for the
     # same reason the boot stage uses it: a failed assertion exits this
     # subshell and a RETURN trap would never fire, leaving a loop device
     # and an open mapper behind to confuse the next run.
@@ -731,6 +720,24 @@ smoke_install() {
           sudo cryptsetup close '$mapper' 2>/dev/null || true
           sudo losetup -d '$loop' 2>/dev/null || true" EXIT
     mkdir -p "$mnt"
+    # Through a link, the way /dev/disk/by-id names a disk.
+    ln -sfn "$loop" "$dir/disk-link"
+
+    # Two lines on stdin, in the order the interview asks: the disk
+    # passphrase, then the account password. Neither is ever a flag.
+    #
+    # --update-from because the image being installed is a localhost tag,
+    # which kuma refuses to record as an update source: on the installed
+    # machine `localhost` means itself. The reference here is never
+    # fetched by this test; it exists because the installed machine has to
+    # record somewhere real to update from.
+    echo "   .. installing to a block device (needs sudo; this is the slow part)"
+    printf '%s\n%s\n' "$pass" "$pass" \
+        | "$KUMA" install --disk "$dir/disk-link" --image "$tag" \
+            --update-from ghcr.io/example/kuma:niri \
+            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --yes >/dev/null \
+        || bad "install failed"
+    ok "installed"
 
     # The sizes the flags asked for, read back off the table. The
     # defaults would also be a valid table, so what the assertions compare
