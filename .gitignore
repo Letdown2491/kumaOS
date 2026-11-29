@@ -8,6 +8,8 @@ __pycache__/
 # vm, vm-cosmic, vm-smoke, and any future disk directories
 /vm*
 /.claude
+# gertie keeps its notes here. Untracked files mark a build -dirty.
+/.gertie
 
 # Build outputs and the real declarations stay local; the *.example
 # files are the committed ones.
