@@ -237,8 +237,10 @@ RUN --mount=type=cache,target=/var/cache/libdnf5 \
 RUN --mount=type=bind,source=ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz,target=/tmp/ngit.tar.gz,relabel=shared \
     echo "20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332  /tmp/ngit.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/ngit.tar.gz -C /usr/bin \
-    && /usr/bin/ngit --version \
-    && /usr/bin/git-remote-nostr --version
+    && mkdir /tmp/ngit-home \
+    && HOME=/tmp/ngit-home /usr/bin/ngit --version \
+    && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
+    && rm -r /tmp/ngit-home
 RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v0.5.2/hashtree-x86_64-unknown-linux-musl.tar.gz \
     && echo "fbcfd3cf656235e16b3e823d79b935e0c1d7f98123b860e0e159a2d644aac636  /tmp/htree.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/htree.tar.gz -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \

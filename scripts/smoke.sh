@@ -622,6 +622,13 @@ smoke_image() {
         || bad "greenboot missing: this image cannot roll back a bad update"
     ok "boot health present"
 
+    # The build runs ngit once to check it, and ngit leaves a cache.
+    podman run --rm "$tag" test ! -e /var/roothome/.cache/ngit \
+        || bad "the build left ngit's cache in root's home"
+    ok "no ngit cache left behind"
+
+    smoke_builds_itself "$tag"
+
     # The lock is written by the build, and the pin is only real if the
     # next build actually resolves it. `generate` prints what a build
     # would do, so it proves the wiring without a second build.
@@ -672,6 +679,51 @@ smoke_image() {
             || bad "update --check doesn't explain composed-base updates: $checked"
         ok "check explains recompose semantics"
     fi
+}
+
+# The kuma inside an image has to be able to build the next one.
+#
+# Every other stage runs a kuma with its files beside it, because that is
+# how CI lays them out. An installed kuma has no such folder: its desktop
+# entries and icons are under /usr/share. From 44.6.0 to 45.8.0 it did
+# not look there, so `kuma build`, `kuma update` and the Update button
+# all failed on an installed niri machine and nothing here could see it.
+#
+# So this runs the image's own /usr/bin/kuma on its own declaration and
+# stops where the real build would start. kuma stages every file and
+# checks every stamp before it runs `podman build`, so a stand-in podman
+# that is asked to build is the proof, and no image is built. No network,
+# and the base is a name that cannot resolve. Extra arguments go to
+# podman, which is how to try another kuma in an existing image.
+smoke_builds_itself() {
+    local tag=$1 out
+    shift
+    out=$(timeout 120 podman run --rm -i --network none "$@" --entrypoint /usr/bin/bash "$tag" -s 2>&1 <<'GUEST' || true
+set -eu
+mkdir -p /tmp/stand-in /tmp/self
+cat > /tmp/stand-in/podman <<'SH'
+#!/usr/bin/bash
+if [ "$1" = build ]; then
+    echo "reached podman build"
+    exit 9
+fi
+exit 1
+SH
+# kuma leaves a container to reach podman, and which of these it uses
+# depends on the container. Each one runs the command it is given.
+printf '#!/usr/bin/bash\nexec "$@"\n' > /tmp/stand-in/distrobox-host-exec
+printf '#!/usr/bin/bash\nshift\nexec "$@"\n' > /tmp/stand-in/flatpak-spawn
+printf '#!/usr/bin/bash\nexit 1\n' > /tmp/stand-in/skopeo
+chmod +x /tmp/stand-in/*
+# system.firmware goes too: it only fits a base kuma composes.
+sed -e '/^base *=/d' -e '/^firmware *=/{:a;/\]/!{N;ba};d}' -e '/^\[system\]$/a base = "example.invalid/none:1"' \
+    /usr/lib/kuma/kuma.toml > /tmp/self/kuma.toml
+PATH=/tmp/stand-in:$PATH /usr/bin/kuma --config /tmp/self/kuma.toml build --tag localhost/self:test
+GUEST
+    )
+    grep -q '^reached podman build$' <<<"$out" \
+        || bad "the kuma in $tag cannot build an image: $out"
+    ok "the installed kuma can build the next image"
 }
 
 # --- stage: install ----------------------------------------------------

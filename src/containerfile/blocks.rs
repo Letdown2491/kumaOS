@@ -5766,14 +5766,18 @@ fn nostr(e: &mut Emitter<'_>) {
         NGIT_RELEASE_TARBALL,
     );
     // Mounted for this step, not copied: a copied archive stays in the
-    // image's download even after a later step deletes it.
+    // image's download even after a later step deletes it. ngit makes a
+    // cache in its home even for --version, so it gets one to throw
+    // away. Without it, root's cache ships in every image.
     let ngit_mount = e.mount(&ngit_tarball, "/tmp/ngit.tar.gz");
     e.raw(&format!(
         "RUN {ngit_mount} \
         \\\n    echo \"{NGIT_TARBALL_SHA256}  /tmp/ngit.tar.gz\" | sha256sum -c - \
         \\\n    && tar -xzf /tmp/ngit.tar.gz -C /usr/bin \
-        \\\n    && /usr/bin/ngit --version \
-        \\\n    && /usr/bin/git-remote-nostr --version\n"
+        \\\n    && mkdir /tmp/ngit-home \
+        \\\n    && HOME=/tmp/ngit-home /usr/bin/ngit --version \
+        \\\n    && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
+        \\\n    && rm -r /tmp/ngit-home\n"
     ));
 
     // The htree:// transport. The version is in the URL because this

@@ -1269,7 +1269,7 @@ schema_version = 1
 # from Fedora's repositories, which is what every published image is
 # built on. Naming a base here is the escape hatch, and a first
 # declaration should not take it before anybody knows there is a choice.
-# base = "quay.io/fedora/fedora-bootc:44"
+# base = "quay.io/fedora/fedora-bootc:45"
 # A desktop is a curated set kuma maintains: "niri" or "cosmic".
 # desktop = "niri"
 # Pin an IANA timezone across all machines built from this file. Usually

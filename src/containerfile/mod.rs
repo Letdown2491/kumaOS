@@ -1231,8 +1231,9 @@ mod tests {
         )));
         assert!(!out.contains("COPY ngit-"), "a copied archive stays in the download");
         assert!(out.contains("| sha256sum -c - \\\n    && tar -xzf /tmp/ngit.tar.gz -C /usr/bin"));
-        assert!(out.contains("&& /usr/bin/ngit --version"));
-        assert!(out.contains("&& /usr/bin/git-remote-nostr --version"));
+        assert!(out.contains("&& HOME=/tmp/ngit-home /usr/bin/ngit --version"));
+        assert!(out.contains("&& HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version"));
+        assert!(out.contains("&& rm -r /tmp/ngit-home"));
     }
 
     /// The htree pair is downloaded, so the digest is all that says it
