@@ -3591,9 +3591,11 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
     // named: image updates transiently need a few GB in the guest, and
     // the root takes what the disk has left over.
     let raw = output.join("disk.raw");
+    let raw_bytes = 20 * 1024 * 1024 * 1024;
+    let layout = partition::plan(raw_bytes, false, &partition::Sizes::DEFAULT)?;
     std::fs::File::create(&raw)
         .with_context(|| format!("cannot create {}", raw.display()))?
-        .set_len(20 * 1024 * 1024 * 1024)
+        .set_len(raw_bytes)
         .with_context(|| format!("cannot size {}", raw.display()))?;
     let mut root = host::for_root()?;
     let now = std::time::SystemTime::now()
@@ -3625,7 +3627,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
         false,
         None,
         None,
-        &partition::Sizes::DEFAULT,
+        &layout,
         false,
     )?;
     println!("Converting to qcow2 (this takes a minute)...");
@@ -3650,6 +3652,11 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
 /// objections; `kuma vm` calls it directly with the fixed answers a
 /// disk for this machine implies — no encryption, no swapfile, the
 /// default partition sizes, no restore.
+///
+/// The layout is the caller's, the one it checked and showed, and not
+/// planned again here. It once was, from the size `stat` gives, which
+/// is 0 for every block device: 44.2.0 to 45.8.0 could install onto a
+/// disk image and never onto a disk.
 #[allow(clippy::too_many_arguments)]
 fn run_install(
     root: &mut host::ForRoot,
@@ -3662,18 +3669,13 @@ fn run_install(
     encrypt: bool,
     passphrase: Option<&str>,
     swap_mib: Option<u64>,
-    sizes: &partition::Sizes,
+    layout: &[partition::Partition],
     restore: bool,
 ) -> Result<()> {
-    let disk_bytes = std::fs::metadata(disk)
-        .map(|meta| meta.len())
-        .with_context(|| format!("cannot size the target {}", disk.display()))?;
-    let layout = partition::plan(disk_bytes, encrypt, sizes)
-        .with_context(|| format!("cannot install to {}", disk.display()))?;
     root.credential("kuma-user", &install::user_file(account, ssh_key))?;
     root.file("kuma-hostname", &format!("{hostname}\n"))?;
     root.file("Containerfile", &install::install_containerfile(image, account, restore))?;
-    let script = root.file("install", &partition::install_script(&layout, encrypt, swap_mib))?;
+    let script = root.file("install", &partition::install_script(layout, encrypt, swap_mib))?;
     note("Partitioning, formatting and installing (this destroys the target)...");
     let disk_str = path_str(disk)?;
     let ctx = path_str(root.path())?;
@@ -4363,7 +4365,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             (&chosen, Some(mounts))
         }
     };
-    let disk_str = path_str(disk)?;
+    // A name like /dev/disk/by-id/... is a link. What was typed is what
+    // gets shown, because it still names the same disk after a reboot.
+    // What it points at is what gets checked and written: the mount
+    // table and the partition names know only the device.
+    let resolved = std::fs::canonicalize(disk).unwrap_or_else(|_| disk.to_path_buf());
+    let disk_str = path_str(&resolved)?;
     // A regular file target means a disk image, which bootc writes
     // through a loopback device. Worth supporting rather than working
     // around: producing a disk image is a real thing to want, and it is
@@ -4410,6 +4417,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     };
     let mut objections = install::disk_objections(disk_str, &mounts, &lsblk, to_file);
     objections.extend(install::membership_objections(&fstypes));
+    if !to_file {
+        let kind = host_output_any(&["lsblk", "-dno", "TYPE", disk_str]).unwrap_or_default();
+        objections.extend(install::whole_disk_objection(disk_str, &kind));
+        let all = host_output_any(&["lsblk", "-J", "-o", "PATH,FSTYPE,UUID"]).unwrap_or_default();
+        objections.extend(install::shared_btrfs_objections(disk_str, &all));
+    }
     if !objections.is_empty() {
         bail!(
             "refusing to install to {}:\n  {}\n\nUnmount it, or pick another disk.",
@@ -4667,7 +4680,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         // asked: an agent is not a terminal, so the flag is the whole
         // of the answer it can give. Same for the swapfile size.
         install_preview_response(
-            disk_str,
+            path_str(disk)?,
             image,
             local,
             encrypt,
@@ -4830,7 +4843,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
 
     run_install(
         &mut root,
-        disk,
+        &resolved,
         image,
         updates,
         &account,
@@ -4839,7 +4852,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         encrypt,
         passphrase.as_deref(),
         swap_mib,
-        &sizes,
+        &layout,
         restore.is_some(),
     )?;
 
@@ -4849,7 +4862,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         "boot the installed machine (remove the install media first)",
     );
     if json {
-        install_done_response(disk_str, image, &account.name, &hostname, encrypt, reboot)
+        install_done_response(path_str(disk)?, image, &account.name, &hostname, encrypt, reboot)
             .print(true, "");
         return Ok(());
     }

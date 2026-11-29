@@ -486,6 +486,9 @@ pub fn disk_objections(
 /// absent: an old install's encrypted root is the ordinary reinstall
 /// case, and an unopened container endangers only itself.
 ///
+/// btrfs is not here, because its signature is the same on one disk or
+/// several: `shared_btrfs_objections` asks who else has it.
+///
 /// Pure over `lsblk -no FSTYPE <disk>`'s output (one row per node in the
 /// device's tree, disk included), so the caller can tolerate an absent
 /// lsblk the same way it does for the mount checks.
@@ -493,11 +496,71 @@ pub fn membership_objections(fstypes: &str) -> Vec<String> {
     fstypes
         .lines()
         .map(str::trim)
-        .filter(|t| matches!(*t, "LVM2_member" | "linux_raid_member"))
+        .filter(|t| matches!(*t, "LVM2_member" | "linux_raid_member" | "zfs_member" | "bcache"))
         .map(|t| {
             format!("{t} signature: this disk is a member of a volume elsewhere, and wiping it breaks that volume")
         })
         .collect()
+}
+
+/// Why this is not something to partition, going by what lsblk calls it.
+///
+/// A partition, a volume or an array has no partitions of its own under
+/// the names the install script builds, so it would be wiped and the
+/// install would then fail. An empty answer is an lsblk that could not
+/// be asked, and it stops nothing here: sfdisk still asks the kernel.
+pub fn whole_disk_objection(disk: &str, lsblk_type: &str) -> Option<String> {
+    match lsblk_type.trim() {
+        "" | "disk" | "loop" => None,
+        "part" => Some(format!("{disk} is a partition, and installing needs the whole disk")),
+        other => Some(format!("{disk} is not a disk: lsblk calls it {other}")),
+    }
+}
+
+/// Objections to a disk holding part of a btrfs filesystem that other
+/// disks hold the rest of.
+///
+/// The kernel names only one device of a mounted btrfs, so lsblk shows
+/// the mount on that disk and nothing on the others. They look free, and
+/// the filesystem is running on them. They all carry its UUID, mounted
+/// or not, and that is what this compares.
+///
+/// Pure over `lsblk -J -o PATH,FSTYPE,UUID`, for every disk. A clone of
+/// a disk shares its UUID as well, and is refused too: nothing here can
+/// tell the two apart.
+pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Vec<String> {
+    fn btrfs_in(node: &serde_json::Value, out: &mut Vec<(String, String)>) {
+        let text = |key: &str| node.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+        if text("fstype") == "btrfs" && !text("uuid").is_empty() {
+            out.push((text("uuid").to_string(), text("path").to_string()));
+        }
+        for child in node.get("children").and_then(|v| v.as_array()).into_iter().flatten() {
+            btrfs_in(child, out);
+        }
+    }
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(lsblk_json) else {
+        return Vec::new();
+    };
+    let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
+    for dev in root.get("blockdevices").and_then(|v| v.as_array()).into_iter().flatten() {
+        let ours = dev.get("path").and_then(|v| v.as_str()) == Some(disk);
+        btrfs_in(dev, if ours { &mut here } else { &mut elsewhere });
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (uuid, path) in &here {
+        let mut others: Vec<&str> =
+            elsewhere.iter().filter(|(u, _)| u == uuid).map(|(_, p)| p.as_str()).collect();
+        others.sort_unstable();
+        others.dedup();
+        if !others.is_empty() {
+            out.push(format!(
+                "{path} holds part of a btrfs filesystem that is also on {}, and wiping it \
+                 breaks that filesystem",
+                others.join(", ")
+            ));
+        }
+    }
+    out
 }
 
 /// Why this reference cannot be what a machine updates from.
@@ -1075,6 +1138,41 @@ mod tests {
         assert_eq!(String::from_utf8(got.stdout).unwrap().trim(), hostile);
         // And a VM that names no key writes no line at all.
         assert!(!user_file(&account(), None).contains("KUMA_SSH_KEY"));
+    }
+
+    #[test]
+    fn only_a_whole_disk_can_be_partitioned() {
+        for fine in ["disk\n", "loop", ""] {
+            assert_eq!(whole_disk_objection("/dev/sda", fine), None, "{fine:?}");
+        }
+        assert!(whole_disk_objection("/dev/sda2", "part\n").unwrap().contains("whole disk"));
+        for other in ["crypt", "lvm", "raid1", "rom", "mpath"] {
+            assert!(whole_disk_objection("/dev/x", other).unwrap().contains(other));
+        }
+    }
+
+    /// What lsblk said in a VM with a btrfs raid1 on vdb and vdc, mounted
+    /// at /live: the mount was on vdb, and vdc was accepted.
+    #[test]
+    fn every_disk_of_a_btrfs_filesystem_is_refused() {
+        let json = r#"{"blockdevices": [
+            {"path": "/dev/vda", "fstype": null, "uuid": null, "children": [
+                {"path": "/dev/vda3", "fstype": "btrfs", "uuid": "alone"}]},
+            {"path": "/dev/vdb", "fstype": "btrfs", "uuid": "pair"},
+            {"path": "/dev/vdc", "fstype": null, "uuid": null, "children": [
+                {"path": "/dev/vdc1", "fstype": "crypto_LUKS", "uuid": "luks", "children": [
+                    {"path": "/dev/mapper/c", "fstype": "btrfs", "uuid": "pair"}]}]},
+            {"path": "/dev/vdd", "fstype": "ext4", "uuid": "pair"}
+        ]}"#;
+        let b = shared_btrfs_objections("/dev/vdb", json);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].contains("also on /dev/mapper/c"), "{b:?}");
+        let c = shared_btrfs_objections("/dev/vdc", json);
+        assert!(c.len() == 1 && c[0].contains("also on /dev/vdb"), "{c:?}");
+        for free in ["/dev/vda", "/dev/vdd", "/dev/vde"] {
+            assert!(shared_btrfs_objections(free, json).is_empty(), "{free}");
+        }
+        assert!(shared_btrfs_objections("/dev/vdb", "").is_empty());
     }
 
     /// A mounted partition of the target is the one thing between this

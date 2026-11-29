@@ -291,7 +291,7 @@ pub const INSTALL_TAG: &str = "localhost/kuma-install:latest";
 /// ones, and because a missing tool should name its package.
 pub const REQUIRED_TOOLS: &[(&str, &str)] = &[
     ("losetup", "util-linux"),
-    ("wipefs", "util-linux"),
+    ("flock", "util-linux"),
     ("sfdisk", "util-linux"),
     ("blkid", "util-linux"),
     ("findmnt", "util-linux"),
@@ -383,16 +383,22 @@ pub fn format_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -
          esp=${4:?esp device}\n\
          boot=${5:?boot device}\n\
          root=${6:?root device}\n\n\
-         # A partition table with anything left of an old one is how a\n\
-         # stale signature survives to confuse a later probe.\n\
-         wipefs --all --force \"$dev\" >/dev/null\n\n\
+         # sfdisk does the wiping, and nothing writes before it. It asks\n\
+         # the kernel whether the disk is in use and stops if it is,\n\
+         # which catches what no list of mounts shows, like the second\n\
+         # disk of a mounted btrfs. `wipefs --force` used to run first,\n\
+         # skipped that question, and erased such a disk before sfdisk\n\
+         # refused it. Old signatures go from the disk and from inside\n\
+         # the new partitions, where one could bring an old volume back\n\
+         # and hold a partition busy.\n\
+         #\n\
          # One call, not one per partition, and sfdisk rather than the\n\
          # gdisk family: sfdisk is util-linux, which every bootc machine\n\
          # already has, and gdisk is a package a kuma image does not\n\
          # ship, so the installer could not run on the media built to\n\
          # run it. Writing the table in one call also means a failure\n\
          # leaves the old table rather than half of a new one.\n\
-         sfdisk --wipe always --quiet \"$dev\" <<'PARTITIONS'\n\
+         sfdisk --wipe always --wipe-partitions always --quiet \"$dev\" <<'PARTITIONS'\n\
          label: gpt\n",
     );
     for part in plan {
@@ -509,7 +515,7 @@ pub fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) 
     // which this script has already done for itself.
     let format_body: String = format_script(plan, encrypt, swap_mib)
         .lines()
-        .skip_while(|l| !l.starts_with("wipefs"))
+        .skip_while(|l| !l.starts_with("# sfdisk does the wiping"))
         .collect::<Vec<_>>()
         .join("\n");
     // Read before the wipe, and only when there is one to read. A
@@ -671,6 +677,15 @@ updates=${3:?where the installed machine fetches updates from}
 mnt=/run/kuma-target
 fsmnt=/run/kuma-targetfs
 mkdir -p "$mnt" "$fsmnt"
+
+# One install at a time, `kuma vm` included, because those paths are
+# fixed. Before the trap: this one's cleanup would unmount the other's
+# target in the middle of its install.
+exec 9<"$fsmnt"
+if ! flock -n 9; then
+    echo "kuma: another install is running on this machine; nothing was changed" >&2
+    exit 1
+fi
 loop=""
 conf=""
 
@@ -865,6 +880,29 @@ podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// sfdisk is what asks the kernel whether the disk is in use, so
+    /// anything that writes ahead of it writes unasked. `wipefs --force`
+    /// did, to a disk of a mounted btrfs.
+    fn wipes_nothing_before_sfdisk(script: &str) {
+        let commands: Vec<&str> =
+            script.lines().map(str::trim).filter(|l| !l.starts_with('#')).collect();
+        let sfdisk = commands.iter().position(|l| l.starts_with("sfdisk ")).expect("it partitions");
+        assert!(!commands[sfdisk].contains("--force") && !commands[sfdisk].contains("--no-reread"));
+        for line in &commands[..sfdisk] {
+            for writer in ["wipefs", "mkfs", "dd ", "blkdiscard", "cryptsetup luksFormat"] {
+                assert!(!line.starts_with(writer), "{line} runs before sfdisk");
+            }
+        }
+        assert!(!commands.iter().any(|l| l.starts_with("wipefs")), "sfdisk does the wiping");
+    }
+
+    #[test]
+    fn a_second_install_stops_before_it_can_unwind_the_first() {
+        let script = install_script(&plan(64 << 30, false, &Sizes::DEFAULT).unwrap(), false, None);
+        let lock = script.find("flock -n 9").expect("it takes the lock");
+        assert!(lock < script.find("trap cleanup EXIT").unwrap());
+    }
 
     #[test]
     fn a_tool_is_found_in_any_of_the_directories_not_just_the_first() {
@@ -1146,17 +1184,17 @@ mod tests {
     }
 
     /// The script destroys everything it touches, so what it contains is
-    /// worth pinning: the wipe before the table, a partition line per
+    /// worth pinning: nothing writes before sfdisk, a partition line per
     /// entry in the plan, and the settle without which mkfs runs against
     /// a node the kernel has not created yet.
     #[test]
     fn the_writer_matches_the_plan_it_was_given() {
         let p = plan(40 * 1024 * 1024 * 1024, false, &Sizes::DEFAULT).unwrap();
         let script = format_script(&p, false, None);
-        assert!(script.contains("wipefs --all"));
+        wipes_nothing_before_sfdisk(&script);
         // One table written in one call, so a failure leaves the old one
         // rather than half of a new one.
-        assert_eq!(script.matches("sfdisk --wipe always").count(), 1);
+        assert_eq!(script.matches("sfdisk --wipe always --wipe-partitions always").count(), 1);
         assert!(script.contains("label: gpt"));
         assert!(script.contains(r#"size=600MiB, type=uefi, name="EFI-SYSTEM""#));
         assert!(script.contains(r#"size=2048MiB, type=linux, name="boot""#));
@@ -1234,9 +1272,9 @@ mod tests {
             None,
         );
         // The formatting half is carried, not re-described.
-        assert!(script.contains("wipefs --all"));
+        wipes_nothing_before_sfdisk(&script);
         assert!(script.contains("mkfs.btrfs"));
-        assert_eq!(script.matches("sfdisk --wipe always").count(), 1);
+        assert_eq!(script.matches("sfdisk --wipe always --wipe-partitions always").count(), 1);
         // Nothing of the sub-script's own preamble came with it.
         assert_eq!(script.matches("#!/usr/bin/bash").count(), 1);
         assert_eq!(script.matches("set -euo pipefail").count(), 1);
@@ -1326,7 +1364,7 @@ mod tests {
         // Read before the wipe. Afterwards, a passphrase that never
         // arrives is an interrupted install rather than a refused one.
         let read_at = script.find("read -r passphrase").unwrap();
-        assert!(read_at < script.find("wipefs --all").unwrap());
+        assert!(read_at < script.find("sfdisk --wipe").unwrap());
 
         // Never in argv, and never with a trailing newline: `echo` would
         // put one in the key, the install would succeed, and the
