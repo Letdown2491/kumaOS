@@ -1,306 +1,247 @@
 # Contributing
 
-This is about working on kuma itself. For using it, start at
-[getting started](docs/getting-started.md); for why it behaves the way it
-does, [how kuma behaves](docs/concepts.md).
+This page is for people working on kuma itself. If you just want to use
+kumaOS, start with [Using kumaOS](docs/using.md).
 
-**Writing.** Prose a reader meets does not use the em dash: the docs, the
-changelog, and the strings kuma prints. To a growing share of readers the
-mark reads as machine-written before it reads as punctuation, and the
-constructions it stands in for are the house voice's own: parentheses, a
-colon, a comma, or a sentence of its own. Take the marks out per sentence,
-choosing whichever of those the sentence actually wanted; there is no
-mechanical replacement, which is why the rule names the character and not
-the workload. Internal comments and notes are free to keep theirs. A
-hyphen is untouched: compound words and numeric ranges keep the short mark
-they always had.
+These pages can help too:
 
-**Smoke tests.** `scripts/smoke.sh` builds every committed example and, on
-request, installs or boots it. Five stages: `check` validates the
-declaration, `image` builds it and inspects what a successful build doesn't
-already prove, `install` writes an encrypted disk and verifies what landed on
-it, `boot` makes a disk, boots it headless, and asks the machine whether
-the boot was healthy, and `published` installs an image kuma published and
-boots the disk that install wrote. That boot verdict is greenboot's own, so
-the check that would roll an update back is the one that decides whether the
-test passed.
+- [CONTEXT.md](CONTEXT.md) explains the words we use in the code.
+- [How kumaOS works](docs/concepts.md) explains how it's built.
+- [docs/adr/](docs/adr/) explains some past decisions.
+- [docs/dev/research/](docs/dev/research/) has older research. Each file
+  has a date, and may be out of date.
 
-`--published` and the delta lap are the only parts that read a registry
-rather than the tree, so they can go red without anyone having committed
-anything, and they live in their own workflows for that reason. `--published`
-is also the only one that
-boots a disk `kuma install` wrote interactively: every other disk here is
-written by the same installer non-interactively, so the boot stage
-exercises the same btrfs-root layout a real machine gets. Add
-`--upgrade-to <image>` and it installs one
-version, upgrades to another, and asks whether the machine survived;
-`--encrypted` types the passphrase at the guest's serial console. Add
-`--delta` and the boot stage, after its health questions, starts a registry
-on the runner, fabricates a release one empty layer ahead of the image under
-test, and drives `kuma upgrade --yes` on the booted machine against it — the
-proof that the delta lane compiles, stages, and boots a diverged machine
-onto a newer release.
+## Run the tests
 
-`--install` and `--boot` are separate because they answer different
-questions. Boot asks whether a machine works. Install asks whether the disk
-is the one that was described: that the container opens with the passphrase
-that was typed, that the bootloader unlocks the container actually present,
-and that the account file says what the installer was told. Those are the
-failures nobody can recover from, since by the time they show up the disk
-that used to hold something else is gone.
+Some computers don't have a C compiler, including ones running kumaOS.
+This script runs the tests in a container that has one:
 
 ```console
-$ cargo test                    # the tier that needs no machine
-$ cargo fmt                     # rustfmt.toml settles layout; CI checks it
-$ scripts/smoke.sh              # check + image, every example
-$ scripts/smoke.sh --install    # plus a real install (needs sudo, no KVM)
-$ scripts/smoke.sh --boot       # plus a real boot (needs KVM and sudo)
-$ scripts/smoke.sh --boot cosmic
-$ scripts/smoke.sh --published ghcr.io/letdown2491/kuma:niri
+$ scripts/test.sh
+$ scripts/test.sh --test golden
 ```
 
-**Building without a compiler.** The machines most likely to run kuma are
-image-based and ship no compiler, and layering one onto a bootc host to work
-on the tool that builds bootc hosts is the wrong shape.
-`scripts/Containerfile.dev` builds a container that has one. Cargo is not in
-it: that comes from your home directory, so a build inside the container
-shares `target/` and the registry cache with one outside it.
+The container uses the Rust tools and downloads in your home folder. If
+you build in the container, don't run `cargo` outside it in the same
+checkout. The two can break each other's files in `target/`.
+
+Before you push, make sure that these pass:
 
 ```console
-$ scripts/test.sh                   # the suite, in the container
-$ scripts/test.sh --test golden     # any cargo test filter
+$ cargo fmt --check
+$ cargo clippy --locked --all-targets -- -D warnings
+$ cargo test --locked
 ```
 
-CI runs formatting, tests, clippy at `-D warnings`, shellcheck, actionlint,
-the dependency audit, the doc tests, and the image stage on every committed
-example, desktops included. That covers the compose and both desktop arms,
-so the build-time guards in them run on a push.
+**In a pull request, only say that a check passed if you ran it.**
 
-The `boot`, `boot-delta`, `install`, `hibernate`, `dead-disk`, and `iso`
-jobs are the heavy tier: they run on a daily schedule and on a manual
-dispatch, never on a push (the tier switch at the top of `ci.yml` decides;
-a push gate that slow would be ignored within a week). All of them ride the
-niri
-example except `dead-disk`, which builds a declaration of its own so the
-restore has a machine to bring back; `boot-delta` is `boot` plus the delta
-lap, kept as a separate job so a failure names the question it failed. They
-were local-only on the stated
-grounds that they need KVM and sudo, which turned out to be one udev rule:
-a hosted runner has `/dev/kvm` and the runner user is simply not in the
-`kvm` group. The daily run exists because the base kuma builds on moves
-without anyone pushing, so a boot can break on a tree that was green
-yesterday — and the daily run's ledger job reads every verdict the
-schedule can produce, heavy laps and fast tier alike, and counts a
-`skipped` lap as red, because a skipped lap is a failed precondition
-wearing a shrug. COSMIC is built on every push and not booted; that is what
-calling it experimental means here.
+## Write for people
 
-`published.yml` is separate: it installs and boots what is on the registry,
-upgrades an older published version to the current one, and boots an
-encrypted install. `publish.yml` calls it with the image it just pushed, so
-the artifact a stranger gets is verified without anybody remembering to ask.
-Running it by hand is still there for asking about an image that was
-published earlier, which is the only case where the order is yours to get
-right: it reads the moving tag, so running it before a publish tests the
-previous release.
+This applies to the docs, the changelog, and anything kuma shows people:
 
-The image stage is the one part that does not repeat on a tag. Cutting a
-release means tagging a commit that already went green on main, so the tag
-names a tree those images were already built from, and building them again
-only delays the release. Everything else in `ci.yml` still runs on the tag,
-with one exception: the hibernate job runs on the daily heartbeat and on a
-manual dispatch, never on a push. It is the slowest gate in the file, its
-fixture has accumulated documented QEMU artifact classes, and a push gate
-that goes red for a fixture reason is one rerun away from being ignored.
-So before tagging, dispatch `ci.yml` on the exact commit you intend to tag
-and wait for the hibernate job: it is the only automated check that a
-hibernated machine comes back, and a release is the thing claiming that
-promise.
+- Say what to do first, then explain why if it helps.
+- Use short sentences and everyday words. If you need a technical word,
+  explain it the first time you use it.
+- Warn people before a step that could delete something or is hard to
+  undo.
+- Don't use em dashes, slogans or inside jokes. Comments in the code can
+  use em dashes.
+- Don't mention your own computer, name or files. In test data, use
+  `user@host`.
 
-Two limits in that list worth knowing before you trust it. shellcheck reads
-`scripts/smoke.sh` and nothing else, so the shell that images actually run
-(the sync units and helpers, which live in Rust string literals in
-`containerfile/blocks.rs`) is unchecked; run it by hand against the
-generated file if you touch one. And the image stage proves an image builds,
-never that it works, so anything whose behaviour appears at runtime has no
-gate on a push at all.
+Tests check the commands and TOML examples in the guides. If you add a
+command, also add it to `WALKTHROUGH` in `src/config.rs`. If you add a
+setting, add it to the [settings reference](docs/configuration.md).
 
-A third thing the tests watch that you will meet the first time you change
-what an image carries: the generator is pinned by goldens. Five
-declarations' worth of Containerfile text and staged-file manifests live in
-`src/containerfile/goldens/`, and any change to what an image ships shows
-up as a diff against them. The fifth of them, `secrets`, exists so the
-staging of the two values that get special handling (a password hash and
-a CA anchor, both public fixtures there) is pinned by bytes like the
-rest, not left to a unit test a refactor could outlive. That diff is the
-review of your change: read
-it, don't just regenerate past it. When the change is deliberate, run
-`UPDATE_GOLDENS=1 cargo test` and commit the result. The builder label
-carries `git describe`, so it is normalized out of the comparison; a golden
-that moves is moving something that ships.
+## Change what goes in an image
 
-actionlint is there because a workflow can be valid YAML and still be
-rejected by Actions, which says so by running no job at all and leaving no
-log to read.
+The files in `src/containerfile/goldens/` are saved copies of what kuma
+generates. A test fails if the output changes.
 
-Third-party actions are pinned by commit SHA, version in a comment, for the
-same reason the actionlint container is pinned by digest: a tag is a
-mutable name, and these steps hold the workflow token and the signing
-identity. Dependabot raises the bumps; reviewing the diff between two SHAs
-is the review.
-
-A separate job runs `cargo audit` against the committed `Cargo.lock`, on every
-push and again on the daily heartbeat, because a dependency becomes
-vulnerable when the
-advisory lands rather than when someone next touches the tree.
-
-## Pull request scope
-
-A pull request declares the area it touches with a `Scope:` line at the
-start of a line in its body — `Scope: src/nostr/, .github/workflows/release.yml`
-— and the `scope-check` workflow fails if any changed file sits outside
-every declared prefix. The rules of the line: exactly one `Scope:` line
-(two is a gate, not a union — a second line inside a code fence is
-illustration, and the check cannot tell quotation from declaration);
-comma-separated paths; trailing slashes optional. No `Scope:` line earns a
-notice, not a gate, while the convention settles. Direct pushes to main
-face no scope check by design — a push to main is the deliberate act this
-workflow exists to make reviewable in advance, not to police in hindsight.
-
-## Release notes
-
-The changelog is the release's record and needs no companion document: if a
-release is worth announcing, the announcement is written from the changelog
-at announcement time and lives wherever the announcement lives.
-
-**Changing the declaration's shape.** New fields inside a known section
-defend themselves — `deny_unknown_fields` makes an older kuma refuse them on
-sight, so delta upgrades fail loudly with "a schema this kuma cannot read". A
-new TOP-LEVEL section does not: an older compiler's tolerant read ignores it
-silently, and that compiler's next `kuma upgrade` copies the machine's
-declaration over the release's baked one, erasing the new section without a
-word. Bump `CURRENT_SCHEMA` in `config.rs` whenever the declaration gains a
-top-level section — the bump is what turns that silent loss into the delta's
-loud "the delta compiler predates the release" refusal. The delta compiler's
-tests pin both halves (`unknown_top_level_sections_are_ignored`,
-`a_newer_schema_version_refuses`).
-
-**Cutting a release.** Bump `version` in `Cargo.toml`, refresh the lock,
-rename the `Unreleased` section in `CHANGELOG.md` to the new version, commit
-all three, then tag:
+If you meant to change it, update them:
 
 ```console
-$ cargo update -p kuma --offline   # Cargo.lock records kuma's own version
-$ git tag -a v0.4.0 -m "kuma v0.4.0"
-$ git push origin v0.4.0
+$ UPDATE_GOLDENS=1 cargo test
 ```
 
-`Cargo.lock` is not optional here. It carries the workspace member's version
-too, so bumping only `Cargo.toml` leaves the lock disagreeing and every
-`--locked` call fails, which is most of CI.
+**Read every change before you commit it.** It's what will change on
+people's computers. kuma's version is left out, so it won't show up as a
+change.
 
-The tag and `Cargo.toml` have to agree as well. The release workflow checks
-and fails rather than publishing a binary whose own `--version` contradicts
-the release it sits in.
+ShellCheck runs on `scripts/smoke.sh` and all the scripts kuma generates.
+To save the generated scripts so you can check them yourself:
 
-The changelog is checked twice, once where it can still be fixed cheaply. A
-test fails locally when `Cargo.toml`'s version has no section, and the release
-workflow fails on a tag whose section is missing, because it builds the release
-notes out of that section. Leave a fresh empty `Unreleased` behind for the next
-one: entries are meant to land in the same push as the change they describe,
-and a section written at tag time is a section written from memory.
+```console
+$ KUMA_DUMP_SCRIPTS=/tmp/scripts cargo test --bin kuma dump_the_generated_scripts
+```
 
-What goes in it is what changes a machine, not what changed in the tree. Docs,
-tests, and CI stay out. A release with nothing user-facing in it is a release
-whose section says so in one line.
+## Change kuma.toml
 
-Push to `main` first and let it go green. A push that touches anything other
-than documentation runs the release workflow itself rather than a copy of it,
-so main rehearses every step of *assembling* a release: the same test on
-the release target, the same packaging, the same signature. It stops one
-step short, publishing nothing, and keeps the binary as a workflow artifact
-instead. A problem surfaces there while it costs nothing, instead of once a
-tag already exists. What main cannot rehearse is the publishing half — the
-two image publishes and their validation batteries — because a rehearsal
-that publishes would be a publish. That half is what a tag runs first, and
-why a tag costs more than main's green.
+**Every `kuma.toml` that worked in an older version has to keep
+working.** See the [compatibility promises](docs/contract.md). New
+settings have to be optional.
 
-The releases page only ever lists tagged versions. A rolling entry on top of
-them reads as a version that shipped, and none did.
+If you change an example, also copy it to `tests/declarations/`. Put the
+next version in its name.
 
-A release is two files people use and four that prove them: one static
-`x86_64` binary and the live installer ISO, each with a checksum and a
-Sigstore bundle beside it. Neither asset name carries a version, which is
-what keeps the `releases/latest/download/` URLs in the README and the
-walkthrough correct from one release to the next; tests pin the names to
-those URLs so a rename cannot quietly break the front door, and pin that
-nothing reaches a release page unsigned.
+You can add a setting to an existing section, because older versions
+refuse settings they don't know.
 
-The release is assembled as a draft and published in one step at the end.
-`latest/download/<name>` answers from the newest release and does not fall
-back, so a release that exists without its ISO would break the documented
-download for everyone rather than only for itself.
+**Open an issue before you add a new top-level section.** Two rules get
+in each other's way:
 
-**Knowing which binary you have.** `kuma --version` reports the commit it
-was built from and appends `-dirty` when that tree had uncommitted changes.
-Worth checking whenever a change doesn't appear in the image: `kuma build`
-runs whatever `kuma` is on `$PATH`, which is not necessarily the tree you
-just edited. The compose checks the binaries it *stages* the same way, on
-your behalf and before you can ship the wrong one: every sibling beside
-`kuma` (the five kumaui binaries, the nostr pair) must answer `--version`
-matching what the build claims it is — the kumaui five against the pin in
-`.github/actions/kuma-shell/action.yml` (version and commit sha), the nostr
-pair against this kuma's own version. A mismatch refuses the compose naming
-both stamps; `KUMA_ALLOW_KUMAUI_MISMATCH=1` lets a deliberate one through,
-loudly.
+- Older versions of kuma ignore the new section when they run
+  `kuma upgrade`, and can remove it. They only stop if the new file has a
+  higher `schema_version`.
+- kuma only accepts files whose `schema_version` is exactly
+  `CURRENT_SCHEMA`. **If you only increase that number, every existing
+  `kuma.toml` stops working.**
 
-**Testing in a VM.** [Getting started](docs/getting-started.md) covers `kuma
-vm` and `kuma iso` as a user meets them. What matters when developing:
+## Smoke tests
 
-- Log in as your declared `[user]`, or as the always-present test user
-  `kuma`/`kuma` (`ssh -p 2222 kuma@localhost`; your ssh key is injected).
-- Pass `--rebuild` after rebuilding the image. Without it the old disk is
-  silently reused, and kuma warns when that disk is older.
-- `kuma vm --apply` streams the freshly built image into the *running* VM and
-  switches inside it, so `/var` survives and flatpaks, brew, and homes do not
-  re-download. It is also the real update path, so `bootc rollback` inside
-  the VM undoes it.
-- Live media is UEFI-only, so give a test VM UEFI firmware and a 3D-capable
-  device (`-device virtio-vga-gl -display gtk,gl=on`), or the desktop renders
-  nowhere. It runs SELinux permissive, since a container image's real labels
-  are not reachable through a podman mount, and installing from it pulls the
-  image over the network rather than copying the media. Both are explained
-  where they are set, in `src/liveiso.rs`.
+`scripts/smoke.sh` builds and tests real images:
 
-**Installing.** The whole destructive half is one generated script
-(`src/partition.rs`), which unwinds itself on failure. CI runs shellcheck on
-it and on every other script kuma generates. To write them all out:
-`KUMA_DUMP_SCRIPTS=/tmp/scripts cargo test --bin kuma dump_the_generated_scripts`.
-The installer refuses a disk with anything in use on it, asking `lsblk` rather than only
-`/proc/mounts`, because an encrypted root is named by its mapper device in
-the mount table.
+| Command | What it does |
+|---|---|
+| `scripts/smoke.sh` | Checks and builds every example. |
+| `scripts/smoke.sh --install` | Also installs to a disk image and checks it. Needs `sudo`. |
+| `scripts/smoke.sh --boot` | Also starts each example in a virtual machine. Needs `sudo` and KVM. |
+| `scripts/smoke.sh --boot niri` | Does this only for the niri example. |
+| `scripts/smoke.sh --published ghcr.io/letdown2491/kuma:niri` | Installs and starts an image we've published. |
 
-**Publishing an image.** A `v*` tag does it: the tag dispatches
-`.github/workflows/publish-tag.yml`, which publishes the niri image —
-the tier the registry has ever carried — by running
-`.github/workflows/publish.yml` for it. Each run builds from a committed
-example, runs
-`scripts/publish-audit.sh` against the result *before* touching the
-registry, and refuses to push
-unsigned unless asked to. The audit is the interesting part: a published
-image must carry no account, no hostname, no ssh keys, and no build paths in
-the baked binary, and four of those five come from building it from a
-declaration with no `[user]`. The fifth does not, which is why the check
-exists rather than a rule in a document. Run it locally against any image:
-`./scripts/publish-audit.sh localhost/kuma:latest`. A manual dispatch of
-`publish.yml` remains the road for a one-off re-publish of a single tier.
-Dispatch it **from main, never from the tag**: each publish-tag leg runs
-the tag's own frozen workflow code, so fixes that landed on main after
-the cut never apply to a re-run from the tag. The tag's publish-tag
-badge is expected to stay red when a leg needed that intervention — it
-describes the run, not the artifact; the digest-pinned registry image
-and its signature are what to verify.
+Some options add to those tests:
 
-**Inspecting an image.** It's a normal OCI image:
-`podman run --rm -it localhost/kuma:latest bash`.
+- With `--published`, `--upgrade-to <image>` tests an upgrade.
+- With `--published`, `--encrypted` tests an encrypted disk.
+- With `--boot`, `--delta` tests `kuma upgrade` on a system that was
+  built locally.
 
+Tests that use `sudo` can leave files owned by root in `vm-smoke/`. If
+those stop your next container build from working, delete the folder.
+
+## Automated checks
+
+The files in `.github/workflows/` are the full reference:
+
+- **`ci.yml`** runs the quicker tests on every push and pull request.
+  It also builds every example, except on tags. Longer virtual machine
+  tests run each day, or when someone starts them by hand. They cover
+  starting, installing, upgrading, hibernating, restoring and the live
+  installer. A daily report treats a skipped test as a failure.
+- **`rolling.yml`** tests making a release each time something other
+  than a Markdown file or the license changes on `main`. It doesn't
+  publish anything.
+- **`release.yml`** makes the release files.
+- **`publish-tag.yml`** and **`publish.yml`** build, test and publish
+  the niri image for each version tag.
+- **`published.yml`** installs, starts and upgrades published images.
+- **`scope-check.yml`** checks which files a pull request changes.
+
+COSMIC is built on each push, but we don't start it. We set the exact
+commit for other people's GitHub Actions and the exact image for some
+tools, so they can't change without us knowing. When Dependabot suggests
+an update, check what changed before you merge it.
+
+### Pull request scope
+
+You can list the files your pull request should change. Add one line to
+its description that starts with `Scope:`:
+
+```
+Scope: src/nostr/, .github/workflows/release.yml
+```
+
+The check fails if you change anything else, or if there's more than one
+`Scope:` line. If you don't add one, you'll only get a notice.
+
+## Test your changes
+
+`kuma --version` shows the commit it was built from. `-dirty` means there
+were changes that hadn't been committed. Commit your work before you
+build something you plan to install or share.
+
+`kuma build` uses the `kuma` you run, which may not be the one you just
+built. It also copies other programs from the same folder, and stops if
+their versions don't match. **`KUMA_ALLOW_KUMAUI_MISMATCH=1` skips that
+check. Only use it if you meant to mix versions.**
+
+[Building your own image](docs/building.md) explains `kuma vm` and
+`kuma iso`. These can help while you're working on kuma:
+
+- To use SSH with the virtual machine, run
+  `ssh -p 2222 kuma@localhost`. The password is `kuma`.
+- After you build a new image, `kuma vm --rebuild` starts over with a new
+  disk. `kuma vm --apply` updates the virtual machine that's running, and
+  keeps its data.
+- The live installer needs UEFI and 3D graphics. In QEMU, use
+  `-device virtio-vga-gl -display gtk,gl=on`.
+- To look inside an image, run
+  `podman run --rm -it localhost/kuma:latest bash`.
+
+Most of the installer's disk work is in one script, generated by
+`src/partition.rs`. Never test it on a disk you want to keep.
+
+To test a build on your own kumaOS computer, use `kuma dev install`. It
+leaves the system's copy of kuma alone. The test build is removed once
+your system has caught up with it.
+
+## Release a new version
+
+Before you tag a version:
+
+1. Change the version in `Cargo.toml`, then update `Cargo.lock`:
+
+   ```console
+   $ cargo update -p kuma --offline
+   ```
+
+2. In `CHANGELOG.md`, change `Unreleased` to the new version. Add a new
+   `Unreleased` section for the next one. Only include changes that
+   people using kumaOS will notice. Say what changed, and what they need
+   to do differently. If they won't notice anything, say that in one
+   line.
+3. Commit all three files. Once you have approval, push to `main`.
+4. Wait for every check to pass. Then run `ci.yml` by hand **on the exact
+   commit you'll tag**, with the longer tests turned on. Wait for those
+   too. Pushes and tags don't run the hibernation test.
+5. Once you have approval, add the tag and push it. For example:
+
+   ```console
+   $ git tag -a v0.4.0 -m "kuma v0.4.0"
+   $ git push origin v0.4.0
+   ```
+
+The tag has to match the version in `Cargo.toml`, and that version needs
+a section in the changelog. If not, the release stops.
+
+Pushing the tag starts two workflows at the same time, and neither waits
+for the other. `release.yml` makes the release files. `publish-tag.yml`
+builds, tests and publishes the niri image. **The release isn't finished
+until both pass.** People can't upgrade to it until the image is
+published, even if the release page is already up.
+
+The release has five downloads: `kuma`,
+`kuma-nostrd`, `kuma-nostr`, `nip46-relay` and the live installer. Each
+one has a checksum and a signature, so there are 15 files in all. The
+release stays a draft until they're all ready, so download links never
+point to a release that's missing files. The filenames don't include a
+version, so links to the latest release keep working.
+
+### Publish an image by hand
+
+Run `publish.yml` to publish one image again. **Start it from `main`, not
+from a tag.** A tag uses the workflow from when it was made, without any
+later fixes.
+
+Before it publishes, it runs `scripts/publish-audit.sh`. This stops the
+image from being published if it finds accounts, a computer name, SSH
+keys or folder names from the computer that built it. You can check your
+own image too:
+
+```console
+$ ./scripts/publish-audit.sh localhost/kuma:latest
+```
+
+If someone published an image by hand, the old `publish-tag.yml` run
+still shows as failed. Check the published image and its signature, not
+that old result.

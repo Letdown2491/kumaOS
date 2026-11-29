@@ -1,187 +1,152 @@
-# A full Kuma system definition. Every field the schema accepts appears
-# here; the commented ones are optional and show their default.
+# A system with the niri desktop, showing every setting.
+#
+# To use a setting that starts with #, remove the #. If there's a section
+# heading above it, such as [user], remove the # from that too.
+# docs/configuration.md explains every setting.
 schema_version = 1
 
 [system]
-# Unset (the default) kuma composes its own base from Fedora's package
-# repos: Fedora's minimal bootc core (kernel, systemd, bootc, dnf) plus
-# hardware enablement, and none of the general-purpose weight
-# fedora-bootc carries. Set it to any bootc image reference to build
-# FROM that instead: the escape hatch for debugging against
-# fedora-bootc, a mirror, or a test tag.
+# Build on another bootc image. If you leave this out, kuma builds its
+# own base from Fedora packages. Most people should leave it out.
 # base = "quay.io/fedora/fedora-bootc:45"
 
-# The composed base ships firmware for consumer hardware by default, so
-# a machine boots with working GPU/wifi/audio without saying anything
-# about itself. Name packages here to trim it to exactly your hardware
-# (see `kuma schema` for the set); leave it alone for media other people
-# will boot on machines you have never seen.
+# Only include this firmware. Without this setting, you get firmware for
+# most home computers. If you leave out something your computer needs,
+# things like Wi-Fi, sound or graphics might not work.
 # firmware = ["amd-gpu-firmware", "amd-ucode-firmware", "mt7xxx-firmware"]
 
-# A curated set kuma maintains, not a package list you assemble.
-# "niri" (scrollable tiling) or "cosmic" (see cosmic.toml).
-# Omit for a headless machine.
+# The desktop to use. Leave this out for a system without one. "cosmic"
+# also works, but it's deprecated and a later version will remove it.
 desktop = "niri"
 
-# The login shell accounts on this machine get. Separate from
-# [user].shell because that describes a person and this describes the
-# image: media you hand to somebody declares no user, and without this
-# an image that installs fish had no way to say to use it.
+# The shell for the account that `kuma install` creates. Accounts in this
+# file have their own shell setting.
 shell = "fish"
 
-# Bootstrap Homebrew without declaring formulae, for ad-hoc use.
-# A non-empty packages.brew implies this.
+# Set up Homebrew without choosing any tools to install. You don't need
+# this if you list tools in packages.brew.
 # brew = true
 
-# Timezone and hostname are machine state: `timedatectl` and `hostnamectl`
-# set them and they survive image updates. Pin them here only to force
-# every machine built from this file to match. Unset, the hostname is
-# "kuma" and `kuma vm` mirrors the host's timezone.
+# You can set the time zone with `timedatectl` and the computer's name
+# with `hostnamectl`. Those choices stay after updates. Only use these
+# settings if you want every computer built from this file to match.
 # timezone = "America/Denver"
 # hostname = "kuma-laptop"
 
-# Installs the matching glibc langpack and sets LANG.
+# The language, and the formats for things like dates and numbers.
 # locale = "en_US.UTF-8"
 
-# The keyboard layout ("de", "us", "de-latin1"): one value for every
-# layer that speaks it — the session and the greeter (a niri input
-# stanza), the TTYs (/etc/vconsole.conf), and the LUKS passphrase
-# prompt, because naming one regenerates the initramfs. Machine-level
-# at runtime via `kuma keymap apply`. After a change here, `kuma upgrade`
-# rebuilds the whole declaration on the new release.
+# The keyboard layout for the desktop, login screen, text consoles and
+# disk passphrase. To change it without a rebuild, run
+# `sudo kuma keymap apply de`. That doesn't change the layout for the
+# disk passphrase.
 # keymap = "de"
 
-# The primary account, created on first boot and converged on every boot
-# after: shell, declared groups, and kuma-managed ssh keys.
+# Your account. kuma creates it when the computer first starts. After
+# that, it keeps the shell and SSH keys the same as this file, and adds
+# any missing groups.
 #
-# Commented out so this file is safe to build shareable media from.
-# Declaring a user removes Anaconda's create-a-user screen, so an ISO
-# built from a declaration that names one but sets no password_hash
-# installs a machine whose only account is locked. Left undeclared,
-# `kuma iso` lets Anaconda ask and the person gets their own account;
-# `kuma install` on live media always asks for one. `kuma vm` needs
-# nothing here either: it injects kuma/kuma into the disk it builds.
-# Uncomment for a machine you are declaring for yourself.
+# If you're going to share the image or installer, leave this whole
+# section out. Anyone who has it can read this file, including your
+# password hash. If you build an installer from this file with `kuma
+# iso`, a [user] without a password_hash can't sign in with a password.
+#
+# If you already have an account, use the same name here.
 # [user]
 # name = "me"
 # shell = "fish"
 
-# From `kuma passwd`. Applies only at creation, so change the password on
-# the machine afterward and kuma won't fight you.
+# Run `kuma passwd` to make this. It's only used when the account is
+# created. To change your password later, use `passwd`.
 # password_hash = '$6$...'
 
-# groups = ["wheel"]                  # the default
-# ssh_keys = ["ssh-ed25519 AAAA..."]  # served to sshd from /etc/kuma/keys
-# autologin = true                    # straight to the desktop, no greeter
+# groups = ["wheel"]                  # wheel makes this an administrator
+# ssh_keys = ["ssh-ed25519 AAAA..."]  # public keys that can sign in with SSH
+# autologin = true                    # sign in without a password
 
-# Additional accounts, keyed by name — the same fields [user] has, minus
-# the name: the table key is the name. Created and converged at first
-# boot and after it, the same as the primary. At most one account in the
-# whole declaration may autologin.
+# Other accounts. Change "partner" to the account's name. These have the
+# same settings as [user], except for name. Only one account in this file
+# can use autologin.
 # [other_users.partner]
 # shell = "fish"
-# password_hash = '$6$...'            # from `kuma passwd partner`
+# password_hash = '$6$...'            # run `kuma passwd partner`
 # ssh_keys = ["ssh-ed25519 AAAA..."]
-# groups = []                         # [] keeps an account out of wheel
+# groups = []                         # this account isn't an administrator
 # autologin = true
 
 [packages]
-# Baked into the image: changing this list needs a rebuild and a reboot.
+# Fedora packages. Build, switch and restart after you change these.
 rpm = ["fish", "git-core", "distrobox"]
 
-# Flathub apps, converged on boot and daily: additions install, removals
-# uninstall. Convergence only ever takes back what it installed, so an
-# app you install yourself stays yours, from a store or the command line,
-# and `kuma capture` offers to write it down here. Updates are not scoped
-# that way: everything installed is kept current, declared or not.
+# Apps from Flathub. kuma only removes an app you take off this list if
+# kuma installed it. It leaves apps you installed yourself alone, and
+# `kuma capture` can add them here. It keeps all your apps up to date.
 flatpak = [
     "app.zen_browser.zen",
     "io.github.celluloid_player.Celluloid",
 ]
 
-# CLI tools that move faster than a rebuild-and-reboot cycle. Converged
-# like flatpaks; ad-hoc `brew install` stays yours, and `kuma capture`
-# offers to write it down here when you decide to keep it.
+# Command-line tools from Homebrew. kuma leaves tools you installed
+# yourself alone, and `kuma capture` can add them here.
 brew = ["ripgrep", "fd", "jq", "gh", "lazygit", "nano"]
 
-# Your additions only. A desktop already enables what it needs (greeter,
-# firewalld, bluetooth, cups, avahi for .local names and driverless
-# printing, chronyd), so those don't belong here. Unit names are checked
-# at build time, so a typo fails the build instead of being ignored.
+# Services to turn on or off. The ones the desktop needs are already on.
+# If you use a name that doesn't exist, the build fails.
 #
-# For Tailscale, add "tailscale" to rpm above and turn on its service
-# here. Homebrew's tailscale does not set up the service.
+# To use Tailscale, add "tailscale" to rpm above and turn on its service
+# here. Don't install it with Homebrew, because that doesn't set up the
+# service.
 [services]
 # enable = ["tailscaled.service"]
-# disable = ["mdmonitor.service"]   # e.g. a service for hardware you don't have
+# disable = ["mdmonitor.service"]
 
-# Read-only btrfs snapshots of the state a rebuild can't restore. This
-# file reproduces a system; it does not reproduce /var/home. Local only:
-# it survives a bad update or a deleted directory, not a dead disk.
-# A target that isn't a btrfs subvolume is skipped, not an error.
+# Keep copies of your files on this computer. They help if you delete
+# something, but not if the disk fails. This needs /var/home to be a
+# Btrfs subvolume, which `kuma install` sets up for you.
 [snapshots]
 enable = true
-# target = "/var/home"   # snapshots land in <target>/.snapshots
-# interval = "hourly"    # any systemd OnCalendar expression
-# keep_recent = 6        # the newest N, whatever their age
-# keep_daily = 2         # plus the newest from each of N further days
+# target = "/var/home"   # what to copy
+# interval = "hourly"    # how often, as a systemd OnCalendar value
+# keep_recent = 6        # how many of the newest copies to keep
+# keep_daily = 2         # also keep the newest one from this many other days
 
-# Offsite copies of what [snapshots] keeps locally. Snapshots survive a
-# mistake; this survives the disk. It reads from a read-only snapshot, so
-# it needs [snapshots].enable and says so at `kuma check`.
+# Back up your files to another place. You need to turn on snapshots too.
 #
-# `secret` names the credential, it does not hold it: the value lives at
-# /var/lib/kuma/secrets/<secret>.env, 0600 root, put there by hand. That
-# keeps this file complete (a credential exists, it is called this) while
-# keeping the value out of something committed and baked world-readable.
-# `repo` carrying a password is refused for the same reason.
+# Don't put the password in this file. "secret" is the name of a separate
+# file on the computer. For this example, it's
+# /var/lib/kuma/secrets/backup.env. docs/backups.md explains how to make
+# it.
 # [backup]
 # enable = true
-# repo = "s3:https://minio.example:9000/kuma"   # as restic spells it
-# secret = "backup"      # /var/lib/kuma/secrets/backup.env
-# interval = "daily"     # any systemd OnCalendar expression
+# repo = "s3:https://minio.example:9000/kuma"   # a restic repository
+# secret = "backup"
+# interval = "daily"       # how often, as a systemd OnCalendar value
 # keep_daily = 7
 # keep_weekly = 4
 # keep_monthly = 6
-# exclude = ["~/Videos"]   # on top of the curated set, never instead of it
+# exclude = ["~/Videos"]   # skip these as well as kuma's usual ones
 # network_connections = false   # true also backs up your Wi-Fi passwords
 
-# The nostr layer: a bunker daemon holding a signing key, driven by its
-# CLI and pairable from a phone. The layer ships in every image and this
-# declaration arms it — on by default as of 44.13.0, ruled in #50: the
-# desktop's own features need the layer, and a default machine otherwise
-# runs a shell that draws a signer that cannot sign. Arming creates
-# nothing: the daemon never auto-provisions, so with no vault it starts
-# locked and touches no relay, and the key comes into existence only
-# when you provision — the signer's first-run, or `kuma-nostr setup`.
-# That moment is the consent, and it is where you actually are.
-#
-# A toggle never destroys anything — the key lives in your login keyring,
-# user state no image update touches, so disabling this section is
-# reversible: set enable = false and the preset stands down, the vault
-# staying where it was. The relays are the bunker's roads; absent, the
-# project's public relay is the fallback road, which is what makes a
-# fresh install pairable from anywhere with nothing configured. Payloads
-# are NIP-44 end-to-end; the relay sees ciphertext and metadata.
+# The Nostr signer keeps your Nostr key and signs things for your apps.
+# It's off by default, but this example turns it on. It won't connect to
+# a relay until you add a key. You can turn it off again without losing
+# your key. docs/nostr.md explains how to use it.
 [nostr]
 enable = true
-# relays = ["wss://relay.nip46.com"]   # absent means this (the parser default)
-# [nostr.relay]          # the local loopback relay, opt-in;
-# enable = true          # desktop apps pair with nothing leaving the house
-# [nostr]                # local-only spelling: an empty list plus the
-# relays = []            # local relay is a bunker nothing off-machine sees
-# serve = true           # and serve is its tailnet face, wss:// over
-#                        # tailscale — the local relay's requirement
-# inactivity_lock_secs = 86400   # the dead man's switch: the vault locks
-#                        # itself after this long with no unlock and no
-#                        # keep-alive (`kuma-nostr touch`). Absent or 0 is
-#                        # off, the desktop default; the floor is an hour.
+# relays = ["wss://relay.nip46.com"]   # this is the default
+# inactivity_lock_secs = 86400         # lock after this many seconds. Must
+#                                      # be at least 3600, or 0 for never.
+# serve = true                         # share the local relay below.
+#                                      # This also needs Tailscale.
+#
+# Run a relay on this computer, so apps on it can connect without using
+# the internet. To stop using other relays, set relays = [] above.
+# [nostr.relay]
+# enable = true
 
-# Certificate authorities to trust on top of the ones Fedora ships, keyed
-# by the name each one gets on disk. The certificate goes in this file
-# rather than beside it: a declaration that points at a path somewhere
-# else is not one file any more, and a CA certificate is public, which is
-# what makes that safe here and unsafe for anything in [user].
+# Extra certificate authorities to trust. Put the whole certificate here.
+# Only add one if you trust whoever runs it. They could make your
+# computer trust fake versions of secure websites.
 # [system.ca_certificates]
 # "my-root-ca" = """
 # -----BEGIN CERTIFICATE-----
@@ -189,25 +154,19 @@ enable = true
 # -----END CERTIFICATE-----
 # """
 
-# Flatpak permission overrides, declared per app and converged per key.
-# kuma sets the keys named here and copies every other line in the same
-# file through untouched, so Flatseal stays the editor people reach for
-# and this file stays the record. Applied at boot and by `kuma sync`, and
-# deliberately not on the daily timer: an install arriving at a random
-# hour is harmless, a permission changing under a running app is not.
-#
-# The shape is flatpak's own override file, so `flatpak override --show`
-# round-trips into it.
+# Change what a Flatpak app is allowed to do. kuma only changes the
+# settings you list here, so you can use Flatseal for the rest. It
+# applies them when the computer starts and when you run `kuma sync`.
+# These come from the image, so build, switch and restart after you
+# change them.
 # [overrides."org.mozilla.firefox"]
-# scope = "system"                    # or "user"; system is where kuma installs apps
-#                                     # "user" means the [user] account — the
-#                                     # primary, not any [other_users] account
-# filesystems = ["home", "!xdg-config/kitty"]   # "!" takes a permission away
+# scope = "system"     # all accounts, or use "user" for only the [user] account
+# filesystems = ["home", "!xdg-config/kitty"]   # ! removes a permission
 # sockets = ["wayland", "!x11"]
 # devices = ["dri"]
 # shared = ["network"]
 # features = ["devel"]
 # persistent = [".mozilla"]
 # environment = { MOZ_ENABLE_WAYLAND = "1" }
-# session-bus = { "org.freedesktop.Flatpak" = "talk" }   # none, see, talk, or own
+# session-bus = { "org.freedesktop.Flatpak" = "talk" }   # none, see, talk or own
 # system-bus = { "org.freedesktop.UPower" = "see" }

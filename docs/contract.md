@@ -1,162 +1,164 @@
-# The contract
+# Our compatibility promises
 
-kumaOS 44.0 begins a set of promises. This page says what they are, what
-they cover, and what sits deliberately outside them. Every promise names
-the test or check that holds it: a promise whose enforcement is gone is
-a bug in kuma, not a change of policy.
+This page says what will keep working when you update kumaOS, and what
+might change. We made these promises starting with kumaOS 44.0. **If one
+of them is broken, that's a bug.**
 
-The major version names the Fedora base a release builds on: 44.x tracks
-Fedora 44, and 45.x tracks Fedora 45. The minor and patch carry
-kuma's own releases between bases. The major is not a promise boundary.
-A promise ends only in a release that announced the ending beforehand,
-through the deprecations described below.
+The first number in a kumaOS version is the version of Fedora it uses.
+For example, 45.x uses Fedora 45. The other numbers are for kumaOS
+releases that use that version of Fedora.
+
+A new first number doesn't let us break these promises. We can only end
+one in a release that comes after we've announced it, as explained in
+[How we make changes](#how-we-make-changes).
 
 ## The two promises
 
-**Your declaration keeps working.** Every declaration any release of
-kuma has ever accepted parses on every later release. The declaration
-format only ever grows: new keys are optional, old keys keep working,
-and a key never changes what it means. A declaration that converged a
-machine on an early 0.x converges one today.
+### Your kuma.toml keeps working
 
-Portability runs one way. A declaration written for a newer release may
-name keys an older release refuses, and kuma refuses loudly rather than
-ignoring what it does not know, which is the same refusal that catches a
-typo. Upgrade kuma, and the declaration parses.
+If any release of kuma accepted your `kuma.toml`, every later release
+will accept it too. New settings are always optional. Old settings keep
+working, and their meaning doesn't change.
 
-Held by: the declaration corpus in tests/declarations, which pins real
-declarations from v0.4.0 on and parses every one of them.
+This doesn't work the other way around. An older kuma might not know
+about a newer setting. If so, it stops and tells you instead of ignoring
+the setting. Update kuma to fix it.
 
-**A machine that boots kuma keeps booting kuma.** An existing machine
-survives moving forward. CI proves the path every machine takes: the
-release before the one being published, upgraded inside the guest.
-Machines older than that step through intermediate tags the same way
-they always have. kumaOS makes no claim about jumping several releases
-at once.
+**How we check:** `tests/declarations/` has real files from v0.4.0
+onward. Our tests make sure kuma can still read all of them.
 
-Held by: the cross-version job, which installs the previous published
-release and upgrades it in the guest on every publish.
+### Your computer keeps starting after an update
 
-## What is stable
+You can update a working kumaOS computer from one release to the next,
+and it will still start.
 
-**The declaration format.** Backward-compatible forever, as above. The
-`schema_version` key has never moved and does not move.
+We don't promise that you can skip several releases at once. If your
+computer is further behind, update it one release at a time.
 
-**Verbs and flags.** Every verb and flag 44.0 accepts, every later
-release accepts with the same meaning. New verbs, new flags and new
-options arrive without ceremony.
+**How we check:** each time we publish an image, we install the previous
+release in a virtual machine and upgrade it.
 
-**`--json` responses.** Every response document keeps the keys it has
-and gains fields only. A caller that reads a 44.0 response reads a
-later release's response. The verbs that produce a file or a stream
-rather than an answer, listed in [for agents](agents.md), are outside
-this promise, and the list of exceptions is itself the promise.
+## What stays the same
 
-**Published images.** A version tag on kuma's registry is never
-deleted, moved or rewritten once published. The older tags are the
-fixtures upgrades are tested against and the anchor machines stand on.
+- **`kuma.toml`:** your files keep working, as explained above.
+  `schema_version` has never changed, and it won't.
+- **Commands and options:** every command and option in 44.0 keeps
+  working in later releases and means the same thing. We can add new
+  ones.
+- **`--json` output:** we can add fields, but we don't remove any. A
+  program that can read the output from 44.0 can read it from later
+  releases too. This doesn't cover
+  [commands that don't have JSON output](agents.md#commands-without-json-output).
+  That list is part of this promise.
+- **Published images:** once we publish an image with a version tag, we
+  never delete, move or change that tag. People's computers and our
+  upgrade tests use them.
 
-## The rules between releases
+## How we make changes
 
-**Additions are free.** Any release may add verbs, flags, response
-fields, optional declaration keys and doctor checks.
+**We can add things in any release.** This includes commands, options,
+JSON fields, optional settings and `kuma doctor` checks.
 
-**Deprecation is a note, not a removal.** A verb, flag or field headed
-for removal is named in the changelog, saying what to use instead, and
-may warn in its output. It keeps working until the release that removes
-it, which is never the release that first named the removal.
+**We announce it before we remove something.** The changelog says what
+we're removing and what to use instead. kuma might also show a warning.
+It keeps working until the release that removes it, which is always a
+later one.
 
-**Breaking changes are announced, then made.** Removing or renaming a
-verb, flag or response field, or changing what a declaration key means,
-ends a promise. A machine offered an update that made such a change
-refuses what it cannot parse rather than guessing: an unparseable
-declaration stops the machine, which makes the failure a decision
-instead of a surprise.
+**We also announce other changes that could break something.** This
+includes renaming a command, option or JSON field, or changing what a
+setting means. If an update can't read your `kuma.toml`, it stops instead
+of guessing.
 
-**Not an interface.** None of these carry promises:
+## What can change at any time
 
-- `kuma.lock`. Generated state, not an authored file; any release may
-  discard and rewrite it. The digest pin it carries for `system.base`
-  is trust machinery, described in SECURITY.md, not a format promise.
-- Exit codes. Scripts read `--json`.
-- Prose output. Anything not under `--json` can change wording freely.
-- The ISO's on-disk layout and volume label. Media is self-contained
-  and stands alone per release.
-- `kuma generate`'s output. The Containerfile shape is an
-  implementation, and pinning it would make every improvement a
-  compatibility event.
-- `KUMA_TRACE` names. Diagnostics: stable enough to diff between runs,
-  free to gain detail.
-- `~/.config/niri/local.kdl`. User deltas over the session's niri
-  config layer positionally and invisibly, by design; niri has no
-  merged export, so no honest comparison against the shipped defaults
-  is possible, and a stale delta can shadow one. The file is the
-  user's, not kuma's.
-- User dconf values. The image ships its desktop defaults in the
-  system db only and never reads or writes a user's dconf; user values
-  win by dconf's own rule. A value frozen at an old theme shadows a
-  later image default for every client that reads it — the settings
-  portal, so flatpaks included.
+We don't make promises about these:
 
-## What 44.0 does not do
+- **`kuma.lock`:** kuma creates this file. Any release can replace it.
+- **Exit codes:** scripts should read the `--json` output instead.
+- **Messages:** the wording of anything outside `--json` can change.
+- **The installer's files and volume label:** each release's installer
+  works on its own.
+- **`kuma generate`:** what it prints can change.
+- **`KUMA_TRACE` names:** we try not to change them, so you can compare
+  runs. We may add more detail.
+- **`~/.config/niri/local.kdl`:** this is your file. Your settings in it
+  can override newer kumaOS defaults. kuma can't check for that, because
+  niri can't show the combined settings.
+- **Your own dconf settings:** kumaOS only sets the system's defaults. It
+  never reads or changes your settings. If you've changed one, yours is
+  used even if our default changes. This includes settings that Flatpak
+  apps read from the desktop.
 
-These are decisions, which is why they carry reasons.
+## What 44.0 doesn't do
 
-**The proprietary NVIDIA driver.** 44.0 does not ship it. NVIDIA
-machines boot on nouveau, and a declaration naming `akmod-nvidia` fails
-the build with the reason. Shipping it later has a trust cost either
-way: a prebuilt third-party module image would make an unsigned
-pipeline part of the supply chain of a project whose verification story
-is signatures, and building modules in kuma's own builds would couple
-every kernel update to an akmods run that can fail the build. The
-promise is a machine that boots and converges, and nouveau delivers
-that.
+These are choices we made for 44.0. We're not promising that they'll
+never change, and the first two have issues where we're discussing them.
 
-**The three-partition layout.** Installs write exactly three
-partitions: the ESP, /boot, and root taking the remainder, the first
-two sized at install time. Dual-boot, extra partitions, RAID and LVM,
-and installing beside another system are other tools' jobs. This is the
-shape the swapfile hibernate machinery assumes, which is why it is the
-design rather than a missing feature. It names what 44.0 does, not what
-may never exist.
+### NVIDIA's own driver
 
-**One primary, any number of additional accounts.** A kumaOS image
-declares exactly one primary account — `[user]`, permanent by the
-corpus promise — and any number of additional accounts beside it in
-`[other_users.<name>]`, each carrying the primary's schema minus the
-name field, the username being the table key. The primary is whom the
-installer's question answers for and whom a shared image goes without;
-the additional accounts converge on every boot the same way everything
-else declared does. This names what the declaration does, not what may
-never exist.
+NVIDIA cards use the open source nouveau driver. If you add
+`akmod-nvidia` to a standard kumaOS build, the build fails. That package
+isn't in the sources kuma uses.
 
-**Reproducible builds, and an SBOM.** kumaOS makes no claim that two
-builds of one declaration produce identical bytes, and emits no SBOM.
-The resolved versions in `kuma.lock` are adjacent, not the same thing.
-Both are stated here as the stance; SECURITY.md's Not-yet section
-explains why.
+There are two main ways to add NVIDIA's driver, and both have problems.
+We could use driver files built by another project, but we'd have to
+trust files that we can't check with our own signatures. Or we could
+build the driver ourselves, but then any kernel update could make the
+build fail.
+[#138](https://github.com/Letdown2491/kumaOS/issues/138) has the
+discussion.
 
-**Signing user-built images.** kumaOS's published images are signed,
-and machines carrying its policy refuse unsigned ones. An image built
-from your own declaration is yours to sign; kuma does not do it for
-you.
+### Other disk layouts
 
-## How the promises are held
+The installer always creates three partitions: one for EFI, one for
+`/boot`, and one that uses the rest of the disk. You can choose the size
+of the first two. Hibernation relies on this layout.
 
-- The declaration corpus: declarations from v0.4.0 on, all parsing.
-- The response shape tests: one per verb that speaks `--json`, holding
-  the exact key set, so a rename or a removal fails CI rather than a
-  caller.
-- The cross-version job: the previous published release, upgraded in
-  the guest, coming back.
-- Doctor's signature check: grades that a machine actually refuses an
-  unsigned kuma image, reading its policy the way the machine will.
-- The changelog: every reader-visible change lands with the release
-  that makes it, saying what to do differently.
+The installer can't add more partitions, use RAID or LVM, or install
+kumaOS next to another system.
+[#137](https://github.com/Letdown2491/kumaOS/issues/137) has the
+discussion.
 
-## Trust
+### More than one main account
 
-What a kuma machine trusts, talks to and verifies is in SECURITY.md:
-the trust roots, the signing key and its custody, and what happens when
-that key is lost or rotated. That page and this one are two halves of
-one statement; neither overrides the other.
+An image has at most one main account, in `[user]`. You can add as many
+others as you want in `[other_users.<name>]`. They have the same settings
+as the main account, except `name`. The name is in the section heading
+instead.
+
+The main account is the one the installer asks about. Leave it out of
+any image you share. `[user]` will always work, because older files use
+it.
+
+### Identical builds and a full parts list
+
+If you build the same `kuma.toml` twice, the images might not be exactly
+the same. We also don't publish an SBOM, which is a full list of what's
+in an image. `kuma.lock` lists package versions, but it doesn't replace
+either of these. Our [security page](../SECURITY.md#what-we-dont-do-yet)
+covers this too.
+
+### Signing your own images
+
+We sign the images we publish. kumaOS computers refuse any image from our
+address that isn't signed with our key. kuma doesn't sign images you
+build, so you'd need to do that yourself.
+
+## How we check our promises
+
+- Our tests read real `kuma.toml` files from v0.4.0 onward.
+- Other tests check the exact fields in kuma's `--json` output. They fail
+  if one is renamed or removed.
+- Each time we publish an image, we upgrade the previous release to it in
+  a virtual machine. The virtual machine has to start again afterward.
+- `kuma doctor` checks that your computer refuses unsigned images from
+  our address.
+- The changelog lists every change that people will notice, and what they
+  need to do differently.
+
+## Security
+
+Our [security page](../SECURITY.md) says what kumaOS trusts and how to
+check downloads. It also says what happens if we lose or replace our
+signing key. That page and this one go together, and neither one
+overrides the other.

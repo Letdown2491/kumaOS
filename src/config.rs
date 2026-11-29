@@ -4,8 +4,11 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The declaration schema this kuma speaks. Bump it whenever the
-/// declaration gains a TOP-LEVEL SECTION: unknown top-level sections
+/// The declaration schema this kuma speaks. Do not bump it alone:
+/// `validate` takes this exact number and nothing older, so a bare bump
+/// refuses every declaration already written, which docs/contract.md
+/// promises never happens. Teach it to accept the older numbers first.
+/// A bump is needed when the declaration gains a TOP-LEVEL SECTION: unknown top-level sections
 /// are invisible to an older kuma's delta compiler (its tolerant read
 /// ignores them), and that compiler's next upgrade then COPYs the
 /// machine's declaration over the baked one — erasing the release's
@@ -37,7 +40,7 @@ pub const CURRENT_SCHEMA: u32 = 1;
 // The float is followed again; the heartbeat below is its tripwire. The
 // compose env runs rpm-ostree 2026.3, which knows F45's relocated
 // repo configs (/usr/share/dnf5/repos.d); older envs are the failure
-// mode. See notes/45.0.0-*-research.md and -precode-testing.md.
+// mode. See docs/dev/research/45.0.0-*-research.md and -precode-testing.md.
 pub const DEFAULT_BASE: &str = "quay.io/fedora/fedora-bootc:45";
 
 /// A kuma system declaration: the one file that describes a machine.

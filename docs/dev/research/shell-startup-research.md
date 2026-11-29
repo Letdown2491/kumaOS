@@ -1,8 +1,7 @@
 # Shell startup research: login → bar visible (2026-10-04)
 
 Research only; no source changed. Machine: `motherbox`, image `kuma:latest`
-44.5.0 (greenboot line, journal 01:33:40). Companion note:
-`docs/agents/live-session-experiment.md` (same candid style, same machine).
+44.5.0 (greenboot line, journal 01:33:40).
 
 ## 0. Correction to this morning's numbers
 
@@ -236,8 +235,6 @@ cost; the phase split is not yet measured, so ranks 1–2 are first
 - `~/Documents/kumaui/docs/session-deploy.md` ("The blank-second
   problem", re-anchoring candidate, measurement recipe, cold
   user-manager hypothesis).
-- `~/Documents/kuma/docs/agents/live-session-experiment.md` (style
-  template; bootc/`/usr` read-only machine facts).
 - Unit files: `/usr/lib/systemd/user/niri.service`,
   `/usr/lib/systemd/user/kuma-shell.service`,
   `~/.config/systemd/user/kuma-shell.service.d/override.conf`

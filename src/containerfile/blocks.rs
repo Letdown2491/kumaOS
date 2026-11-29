@@ -519,7 +519,7 @@ pub(crate) fn dnf_install(packages: &str) -> String {
 /// /etc, because that is the stack PAM reads when /etc has no file of
 /// its own (Linux-PAM falls back to the vendor directory). Verified
 /// against the Fedora 45 Beta payloads that both directories' greetd
-/// stacks still call pam_gnome_keyring; see notes/fedora-45-rebase.md.
+/// stacks still call pam_gnome_keyring; see docs/dev/research/fedora-45-rebase.md.
 /// A missing file under 2>/dev/null keeps the always-absent directory
 /// from printing noise on every build.
 pub(crate) fn keyring_pam(service: &str) -> String {

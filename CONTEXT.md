@@ -2,8 +2,8 @@
 
 One system built and kept from one file: a declaration describes the
 machine, an image is built from it, and the running machine is kept
-matching it. This glossary fixes the words the project argues with;
-docs/glossary.md serves readers new to the underlying Linux ideas.
+matching it. This file sets the words used in the code and in
+discussions. The guides in docs/ use plainer ones.
 
 ## Language
 
@@ -26,8 +26,7 @@ changed manifest cannot reuse a stale one.
 _Avoid_: cache key, version tag
 
 **Release**:
-A published kumaOS version — the tier a git tag cuts and a machine
-runs. Distinct from the git tag that names it (immutable once cut)
+A published kumaOS version: what a git tag cuts and a machine runs. Distinct from the git tag that names it (immutable once cut)
 and from a moving registry tag (the upgrade lane's contract).
 _Avoid_: build, version (unqualified, when the axis matters)
 
@@ -40,11 +39,12 @@ _Avoid_: update (that is the base axis), rebase (that is a one-time
 move, not a machine's release cadence)
 
 **Delta build**:
-A release image used as an ingredient: the compiler reads the
-release's baked declaration, compiles the machine's per-field
-divergences on top, and refuses what it cannot carry rather than
-guessing. Produces a local image; the ceiling is what the release's
-recipe has that the machine's does not.
+A release image used as an ingredient. The compiler compares the
+machine's declaration with the one its last build used, and compiles
+the changes onto the release. If it cannot carry a change, kuma compiles
+the whole declaration onto the release instead. Either way the result is
+a local image, and it can lack new packages and scripts from the
+release's recipe until the next `kuma update`.
 _Avoid_: incremental build, rebuild
 
 **Operating tools**:
@@ -98,7 +98,7 @@ deploy
 The file a dev install writes
 (`~/.local/share/kuma/dev-install.json`), naming every checkout and
 binary it staged, at what commit. The record of what the machine
-borrows — informational, not enforcement.
+borrows. It informs, and enforces nothing.
 _Avoid_: manifest, lockfile (that is kuma.lock, a different thing)
 
 **Lease**:
@@ -111,7 +111,7 @@ _Avoid_: pin, lock
 **Retirement**:
 The lease ending: the upgrade and update paths remove the staged
 binaries and the receipt once the image has caught up. Doctor grades
-a lapsed or broken lease and executes nothing — retirement belongs to
+a lapsed or broken lease and executes nothing. Retirement belongs to
 the paths that end the lease, not the one that reports it.
 _Avoid_: uninstall, cleanup, garbage collection
 
@@ -119,7 +119,7 @@ _Avoid_: uninstall, cleanup, garbage collection
 The user unit (`kuma-keyring.service`) that gives the session's
 PAM-unlocked keyring its bus name: it finds the login half,
 `--start` adopts it, owns `org.freedesktop.secrets`, then holds the
-watch — the name answering is the unit's heartbeat, its loss the
+watch. The name answering is the unit's heartbeat, and its loss is the
 failure `Restart=` acts on (see docs/adr/0001). The connection beat
 in `secrets::connect` is the adopt's guard, not the unit's: a
 different clock for a different race.

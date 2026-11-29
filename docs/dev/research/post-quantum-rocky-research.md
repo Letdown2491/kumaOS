@@ -115,7 +115,7 @@ The reasoning in one paragraph:
   https://packages.fedoraproject.org/pkgs/crypto-policies/crypto-policies/fedora-45.html).
   **Fedora 45 ships crypto-policies 20260713-2.gitc42da77.fc45.**
   CONFIRMED (same page; matches the pin recorded in
-  notes/45.0.0-upgrade-path-research.md §6).
+  docs/dev/research/45.0.0-upgrade-path-research.md §6).
 - **PQ is default-on, not opt-in, in Fedora's DEFAULT policy.** The
   generator's pinned test output for `DEFAULT-opensshserver.txt`
   (identical for `FEDORA43-opensshserver.txt`) reads:
@@ -183,7 +183,7 @@ The reasoning in one paragraph:
   pins anything a crypto-policies bump could move** — a base policy
   snapshot bump sails through unchanged, as it in fact did at the F45
   rebase (crypto-policies 20251128 → 20260713 rode 45.0.0 with no
-  floor edit; notes/45.0.0-upgrade-path-research.md §6, which also
+  floor edit; docs/dev/research/45.0.0-upgrade-path-research.md §6, which also
   flagged the one real interaction: the doctor/smoke NTS check, since
   NTS rides TLS and crypto-policies governs chrony's TLS backend).
   CONFIRMED (tree read).
@@ -209,7 +209,7 @@ The reasoning in one paragraph:
   handshakes (a FUTURE-style PQ-only policy is the scenario; DEFAULT
   is not). CONFIRMED (tree) / vendor TLS group support UNVERIFIED
   (not our pin to make).
-- **`notes/peer-distros-research.md` has no Rocky entry** (grep: zero
+- **`docs/dev/research/peer-distros-research.md` has no Rocky entry** (grep: zero
   Rocky mentions) — this note is the first. The new fact updates
   nothing there: every §-item in that file stands, and the PQC story
   slots in as a new "Rocky/RHEL tracks what Fedora already shipped"
@@ -251,7 +251,7 @@ assertion.**
      where the whole ecosystem is headed: PQ-only kex as the *end
      state*, with DEFAULT riding meanwhile. If Fedora's DEFAULT ever
      moves that way, it arrives via a crypto-policies snapshot bump
-     and the rebase test plan (notes/45.0.0-upgrade-path-research.md
+     and the rebase test plan (docs/dev/research/45.0.0-upgrade-path-research.md
      §6) already names the ssh/crypto-policies interaction as its
      check.
 - What would change the verdict: a Fedora change proposal flipping

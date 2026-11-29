@@ -1,218 +1,308 @@
-# For agents
+# Scripts and AI agents
 
-This is the interface for driving kuma from a program rather than by hand.
-Every command that reports or changes something speaks `--json`, and every
-response names the legal next commands, so a caller can follow the output
-instead of encoding kuma's rules. The exceptions are the verbs that produce a
-file or a stream rather than an answer, and they are listed below.
+This page is for scripts, AI agents, and other programs that run kuma.
+Use `--json`, which also tells you what you can do next. Don't read
+kuma's normal messages or rely on exit codes, because they can change.
 
-The loop is: probe, execute one of the actions it named, probe again.
+1. Run `kuma --json`. It returns the `state`, the `facts`, and a list of
+   `actions`.
+2. Choose an action and run its `cmd` exactly as it's written.
+3. Run `kuma --json` again.
 
-**A check that could not be made grades `warn`, not `fail`.** Several of what
-`doctor` grades need root, and an agent has no terminal for `sudo` to prompt
-at. A declined password is not a broken machine, so none of those report one.
+Each action has three fields: `rel` (what kind of action it is), `cmd`
+and `why`. The fields in `facts` are always `config`, `image` and
+`machine`. Every response has an `ok` field.
 
-Most of them name what could not be asked. Not all: a check whose privileged
-read fails may instead report the state it inferred without it, and the
-deployment check is one, so an agent that has not run `doctor` through `sudo`
-can be told a newer image is waiting when the answer is really that nobody
-could look. **Run the whole verb through `sudo` when you need a definite
-answer**, and treat a `warn` from an unprivileged run as "unknown" rather than
-as a finding.
+**`kuma install` erases a disk, and you can't undo it.** Read
+[Installing](#installing) before you use it.
 
-**`KUMA_TRACE=1` prints one line per subprocess on stderr**, as elapsed time
-and a canonical command name, leaving `--json` on stdout untouched. It is a
-diagnostic rather than an interface: the names are stable enough to diff
-between runs, and nothing promises they will not gain detail.
+## Check the computer
 
-- **Probe.** `kuma --json` is the root resource: state, facts, and `actions`
-  as `{rel, cmd, why}`. Execute an action's `cmd` verbatim, then re-probe.
-  `doctor --json` and `diff --json` carry findings with their fixes in the
-  same shape, and every document carries `ok` first: false on doctor means
-  a check failed, the counts sit in `summary`, and the whole answer is one
-  document whatever the verdict. The `facts` keys are always `config`,
-  `image` and `machine`, whatever the state says.
-- **A live session says so.** Booted from installer media, the state is
-  `live` and the facts describe media rather than a machine. Nothing is
-  converging there and nothing persists, so most of what `doctor` grades
-  does not apply and it reports one line instead of failing checks that
-  were never going to pass. Its one action is `kuma install`, bare: the
-  disk is not knowable from there, so the affordance is the form that
-  lists what it found and asks.
-- **A converging machine says so.** A first boot spends minutes installing
-  declared apps, and for that whole window the machine genuinely does not
-  match its declaration. The state is `converging`, not `drifted`, and no
-  `sync` action is offered because a sync is what is running. Re-probe
-  rather than acting: the machine is already doing the thing an agent
-  would otherwise tell it to do.
-- **Ask before doing.** `check --json` validates a declaration,
-  `upgrade --check --json` reports whether a kumaOS release has moved and
-  which lane would run (fetch on a registry origin, delta on a local
-  build), `update --check --json` reports whether the base moved (or, for a
-  composed base, every package that has and its advisory severity),
-  `diff --json` reports
-  drift, `snapshot --json` lists what this machine has kept, and
-  `backup --json` reports the offsite repository, whether this machine has
-  the credential the declaration names, and when a copy last completed.
-  `hibernate --json` reports what a swapfile would cost and where it would go.
-  `keymap status --json` reads every keyboard layer's layout back — the
-  session and greeter stanza, the TTYs, the image's baked one — with the
-  disagreements in `drift`, the same words doctor grades. All eight change
-  nothing, and `snapshot --restore --json`,
-  `backup --restore --json` and `hibernate --off --json` stay dry runs naming
-  what they would overwrite or remove until `--yes`.
+These commands don't change anything:
 
-  `backup --json` answers without touching the network, deliberately, so an
-  agent polling machine health never blocks on a repository being reachable.
-  `backup --list` is the one that asks the far end. `--list --json` prints
-  restic's own list, not a kuma document. `--restore` without `--from` also
-  asks, and picks this computer's newest backup. Its document names that
-  backup in `snapshot` and its computer in `host`, and the action it offers
-  carries `--from`, so it restores the backup that was previewed.
-- **`upgrade --check` can be unable to tell.** `status` is `current`,
-  `behind` or `unknown`. `current` is false for the last two, so read
-  `status` before telling anybody there is an update.
-- **What does not speak JSON, and why.** `init`, `generate`, `vm`, `iso`,
-  `edit`, `schema`, `passwd`, `completions` and `run` each produce a file, a
-  stream,
-  or an editor rather than a report, so there is no document for them to emit
-  and no next command for them to name. `edit --print` answers the one
-  question an agent would ask of it: which declaration this machine resolves.
-  `kuma --json` before one of these prints a note on stderr and is otherwise
-  ignored, except that `run` refuses it.
-  `schema` already emits JSON, of a different kind: the declaration's schema
-  rather than a response. `run` is the odd one in the list — it runs YOUR
-  command in a sandbox and passes the child's output and exit code through,
-  so a document would be a wrapper around a stream nobody asked to wrap.
-- **A Fedora release change is a separate field, not a big diff.** `update`
-  and `update --check` carry `fedora_release` with `current`, `changed`,
-  `from` and `to`. Read that rather than inferring a distro upgrade from the
-  size of the package list, and treat `changed: true` as needing a human
-  even where you would otherwise stage automatically. Only `update` can
-  report a move. `update --check` neither composes nor pulls, so it has
-  nothing to compare against and always answers `changed: false` with
-  `from` and `to` null: read `current` from a check and `changed` from an
-  update. `current` is null when the release could not be read, which is
-  not the same as a release that did not change, and is also what a
-  machine with no base image in local storage reports, since a check does
-  not download one to answer.
-- **A sync that cannot help says so.** `sync --json` carries
-  `baked_declaration_behind`. Convergers read the declaration the image
-  baked, so when that is behind the file in hand, converging applies the
-  image's lists rather than the edit, however many times it runs. True there
-  means the next action is `build`, not another `sync`.
-- **Reporting a broken machine.** `doctor --report` is `doctor --json` plus
-  `kuma.version`, a `machine` object (`pretty_name`, `version_id`,
-  `booted_image`, `booted_digest`, `staged`, `rollback`, `live_media`), and
-  the `declaration` the machine was built from. `checks` and `summary` keep
-  the same shape and place, so anything already reading `--json` reads a
-  report unchanged. `user.password_hash` is removed before it prints, and a
-  declaration kuma cannot parse arrives as `declaration.omitted` rather than
-  as raw text. A check whose detail quotes a failed unit's own output carries
-  it masked of anything shaped like a crypt hash, so a pasted report cannot
-  leak one by way of a journal line. That is the payload to attach to a bug
-  report.
-- **Write.** `kuma schema` prints the JSON Schema for `kuma.toml`, generated
-  from the same types that parse it, so it cannot drift from reality.
-- **Mutate.** `build`, `switch`, `update`, `upgrade`, `rollback`, `sync`,
-  `add`, `capture`, `remove`, `clean`, `hibernate`, `install`,
-  `keymap apply` and `dev install` accept `--json`
-  and emit exactly one document on stdout: `{"ok": true, …}` with result
-  fields and next `actions`, or `{"ok": false, "error": …}` with a non-zero
-  exit. A verb that ran as a preview because its `--yes` was missing marks
-  its document `"dry_run": true`, so a caller tells a preview from an
-  effect in the document alone. Progress and subprocess output move to
-  stderr. The read verbs answer with the same failure document when they
-  fail: no `--json` run of kuma ends with an unparseable stdout.
-- **Nothing changes what's running without a reboot.** `switch`, `update`,
-  `upgrade` and `rollback` gate on `--yes`, and even then only stage a
-  deployment.
-- **A dev build rides the machine on a lease, not by replacing the image.**
-  `kuma dev install` stages a checkout's built binaries into `~/.local/bin`
-  — verified first: the tree must be committed, `target/` must be the
-  invoking account's own build (the verification EXECUTES the build output —
-  every staged binary answers `--version` as the check itself — so a
-  stranger's build output is never run), and every staged binary must
-  answer `--version` for that commit — and writes a receipt at
-  `~/.local/share/kuma/dev-install.json` naming only bare filenames, so a
-  name can never walk the retire path outside `~/.local/bin`. The receipt
-  is a lease: it retires
-  itself on the next `kuma upgrade` or `kuma update` once the image reaches
-  the version the dev install was staged around, and `kuma doctor` grades
-  the gap between the receipt's story and the machine.
+| Command | What it tells you |
+|---|---|
+| `kuma --json` | the computer's state and what you can do next |
+| `kuma doctor --json` | problems and how to fix them |
+| `kuma check --json` | whether `kuma.toml` is valid |
+| `kuma diff --json` | what's different from `kuma.toml` |
+| `kuma upgrade --check --json` | whether there's a new kumaOS release, and how it would be installed |
+| `kuma update --check --json` | whether the base image has changed. If kuma builds the base itself, this lists the package updates and how serious any security fixes are. |
+| `kuma snapshot --json` | the snapshots on this computer |
+| `kuma backup --json` | where backups go, whether the password file is there, and when the last backup finished |
+| `kuma hibernate --json` | how much space hibernation needs, and where its swap file would go |
+| `kuma keymap status --json` | the keyboard layout each part of the system uses. Any differences are in `drift`. |
 
-`kuma install` is the one exception, and worth understanding before driving
-it. It writes a disk immediately and cannot be undone: no staged deployment
-to discard, no rollback slot. What an agent needs to know:
+These also don't change anything unless you add `--yes`. They tell you
+what would be replaced or removed:
 
-- **It dry-runs by default, off a terminal.** With `--json`, or with stdin
-  that is not a terminal, and without `--yes`, it reports the disk, the image,
-  whether that image is already local, the partition `layout` it will write,
-  whether the root will be `encrypted`, and what it will ask a person for
-  (`asks`). It also refuses a disk with anything mounted on it.
-- **On a terminal it always asks.** With a terminal on stdin, with or
-  without `--yes`, it asks for anything missing and then for the word
-  `erase` before it writes. `--json` without `--yes` is still a dry run. An
-  agent given a terminal must not type that word without a person's go-ahead.
-- **With `--yes` and no terminal, nothing asks for confirmation.** Give it `--user`, `--hostname` and
-  `--disk` and the password is the one remaining answer, read from stdin
-  rather than a flag, so it never reaches `ps` or a shell history.
-- **Encryption is opt-in from a program.** `--encrypt` makes stdin two lines,
-  the disk passphrase first and the account password second, in the order a
-  person is asked. Without the flag an install driven this way is never
-  encrypted, because the question is only put to a terminal.
-- **Partition sizes are flags and never asked.** Without `--esp` and
-  `--boot` they are 600M and 2G. The dry run's `layout` shows both.
-- **`--keymap` and `--timezone` are optional.** Without them, an install with
-  no terminal leaves both as the image has them. `--keymap` takes only the
-  layouts the installer offers, and a wrong one lists them. Type the
-  passphrase in that layout.
-- **`--restore-host` names whose backup `--restore` puts back.** Pass it
-  whenever more than one computer uses the repository. Without it, a first
-  boot that cannot tell which one restores nothing.
+- `kuma snapshot --restore <path> --json`
+- `kuma backup --restore <path> --json`
+- `kuma hibernate --off --json`
 
-Without `--config`, kuma reads `~/.config/kuma/kuma.toml`, falling back
-to `./kuma.toml`. When both exist it uses the first and says so on
-stderr. Under `sudo` or `pkexec`, when root has no declaration of its own,
-the first means the one in the home of whoever ran it, and kuma names it
-on stderr. Through `pkexec`, only an admin's (`wheel`) is used: the person
-who asked may not be the one who typed the password. Neither is ever created implicitly. With no
-working copy at all, read-only commands fall back to the machine's baked
-declaration, so an ISO-installed machine can `kuma update --yes` without
-ever creating a file; editing is what requires one.
+### `kuma doctor`
 
+If a check fails, `ok` is false. `summary` counts the results. You always
+get one JSON response, even when there's a problem.
 
-## The nostr layer's surface
+Some checks need administrator access. **If kuma can't run a check, it
+gives a `warn`, not a `fail`.** The message usually says what it couldn't
+check, but it might tell you what it guessed instead. For example, it
+could say an update is waiting when it just couldn't check. Without
+administrator access, treat `warn` as "unknown". For a definite answer,
+run `sudo kuma doctor --json`.
 
-The layer ships its own CLI, `kuma-nostr`, and daemon, `kuma-nostrd`,
-speaking the same house shape: `ok`, with `error` and a non-zero exit on
-a refusal, `--json` for the document form, and the socket answers the same documents
-newline-delimited at `$XDG_RUNTIME_DIR/kuma-nostr.sock`.
+To report a bug, use `kuma doctor --report`. It has everything in
+`kuma doctor --json`, and adds:
 
-An agent's honest path is the CLI, and the read verbs are free:
-`kuma-nostr status --json` (the vault's existence, gate, identity, the
-pairing URI, the inactivity switch), `prompts --json` (the pending asks,
-each with `id`, `app`, `method`, `summary` and, for a signature, the exact
-unsigned event as `detail`), and `apps --json` (the pairings: level,
-name, claimed perms, the tombstone). `approve --json <id>` and
-`deny --json <id>` answer an ask; `--remember 1` grants the method
-an hour. That is the whole decision surface an agent gets: the panel and
-the CLI are equals in front of the same engine, and neither can widen an
-app past its level.
+- `kuma.version`
+- `machine`, with `pretty_name`, `version_id`, `booted_image`,
+  `booted_digest`, `staged`, `rollback` and `live_media`
+- `declaration`, which is the `kuma.toml` the system was built from
 
-The mutating pair verbs do what their names say and say so before they do
-it: `bunker --json` mints a one-time pairing URI (`uri` in the document;
-one app, one use, burned by the connect that presents it), `connect
---json '<nostrconnect-uri>'` pairs a client's own invite, `revoke`
-tombstones (the record stays, refused), `unrevoke` clears the tombstone,
-`delete` removes the record outright (a fresh URI pairs again), `label`
-names an app (the person's word, outranking the client's metadata claim),
-and `log` reads the activity: the last 500 asks, answers and pairings,
-persisted across restarts.
-`rotate` invalidates every outstanding URI at once, `lock` and `unlock`
-are the gate, and `destroy` is a dry run until `--yes`.
+Reports leave out every account's password hash. kuma also hides anything
+that looks like a password hash in a failed service's messages. If kuma
+can't read the file, `declaration.omitted` says so, and the file's text
+is left out.
 
-Two things an agent must not do are structural: the socket's peer check
-drops anything not running as the daemon's uid, and no verb reads a
-secret from a flag: keys arrive on stdin or through the keyring, so
-they cannot reach a `ps` line or a shell history.
+**Check the report for anything private before you share it.** It can
+still have things like your username and where your backups go.
+
+### Computer states
+
+- **`live`** means it's running from the installer. Nothing you do there
+  is saved, and most `doctor` checks don't apply. The only action is
+  `kuma install`. It doesn't include a disk, because it asks which one
+  to use.
+- **`converging`** means it's still setting itself up, such as installing
+  apps the first time it starts. This can take several minutes. Don't run
+  `kuma sync`, because it's already running. Wait, then run `kuma --json`
+  again.
+- **`drifted`** means something is different from `kuma.toml`.
+
+### Updates
+
+`kuma upgrade --check --json` has a `status` of `current`, `behind` or
+`unknown`. `current` is false for both `behind` and `unknown`. Read
+`status` before you tell someone there's an update.
+
+It also says how the upgrade would be installed:
+
+- **`fetch`** downloads an image. It's used when the computer gets its
+  image from a registry.
+- **`delta`** builds on top of the new release. It's used when the image
+  was built on that computer.
+
+`kuma update` and `kuma update --check` have a `fedora_release` field,
+with `current`, `changed`, `from` and `to`. **If `changed` is true, ask a
+person before you install it, even if you normally install updates
+automatically.** Don't use the number of packages to guess whether the
+Fedora version will change.
+
+Only `kuma update` can find a new Fedora version. With `--check`, kuma
+doesn't download or build anything, so `changed` is always false, and
+`from` and `to` are null. `current` is null if kuma can't tell which
+version you have. This can happen if the base image isn't on the
+computer. It doesn't mean the version is the same.
+
+### Backups
+
+`kuma backup --json` doesn't use the network, so you can run it often.
+
+`kuma backup --list` contacts the backup storage. With `--json`, it shows
+restic's own list, which isn't in kuma's usual format.
+
+`kuma backup --restore` also contacts the backup storage if you don't add
+`--from`. It picks this computer's newest backup. In the response,
+`snapshot` is that backup and `host` is the computer it came from. The
+next action includes `--from`, so it restores the same backup you just
+checked.
+
+## Make changes
+
+These commands can make changes, and support `--json`:
+
+`build`, `switch`, `update`, `upgrade`, `rollback`, `sync`, `add`,
+`capture`, `remove`, `clean`, `hibernate`, `install`, `keymap apply` and
+`dev install`
+
+With `--json`, each one gives you one JSON response:
+
+- **If it works,** `ok` is true. The response has the results and the
+  next `actions`.
+- **If it fails,** `ok` is false and `error` says what went wrong. The
+  exit code isn't zero. The commands in
+  [Check the computer](#check-the-computer) also do this if they can't
+  run.
+
+Progress messages go to stderr.
+
+If a command needs `--yes` and you leave it out, it only shows what would
+happen. The response has `"dry_run": true`. **Not every command needs
+`--yes`, so check its `--help` first.**
+
+`switch`, `update`, `upgrade` and `rollback` need `--yes`. Even then, the
+system you're using doesn't change until you restart.
+
+`kuma sync --json` has a `baked_declaration_behind` field. **If it's
+true, build next instead of running `sync` again.** `sync` is using the
+older settings in the image, so it won't use your changes.
+
+`kuma schema` gives you the JSON Schema for `kuma.toml`. It comes from
+the code that reads the file, so the two always match.
+
+## Installing
+
+`kuma install` starts writing to the disk straight away, so there's
+nothing to roll back to. It won't use a disk if something on it is
+mounted.
+
+**If there's no terminal, or you use `--json`, it's only a preview unless
+you add `--yes`.** The preview shows:
+
+- the disk and image it would use, and whether the image is already on
+  this computer
+- the partitions, in `layout`
+- whether the disk would be encrypted, in `encrypted`
+- what it would ask a person, in `asks`
+
+**If there's a terminal,** it asks for anything that's missing. It then
+asks you to type `erase` before it starts, even with `--yes`. With
+`--json` but no `--yes`, it's still only a preview. **Agents must not
+type `erase` unless a person tells them to.**
+
+**If there's no terminal and you use `--yes`, it doesn't ask you to
+confirm.** Use `--user`, `--hostname` and `--disk`, and send the
+account's password on standard input. This keeps it out of your command
+history and the list of running programs.
+
+Some options change what it does:
+
+- **`--encrypt`** encrypts the disk. Send two lines on standard input:
+  the disk passphrase, then the account's password. Without a terminal,
+  the disk is only encrypted if you use this option.
+- **`--esp` and `--boot`** set the sizes of those partitions. kuma never
+  asks about these. The defaults are 600M and 2G, and the preview shows
+  the sizes in `layout`.
+- **`--keymap` and `--timezone`** are optional. Without a terminal or
+  these options, kuma uses the image's settings. `--keymap` only accepts
+  layouts the installer offers. If you use a different one, kuma lists
+  your choices. The disk passphrase has to be typed using this layout.
+- **`--restore-host`** chooses which computer's backup `--restore` uses.
+  Always include it if more than one computer uses the same backup
+  storage. If kuma can't tell which computer to use when it first starts,
+  it doesn't restore anything.
+
+## Which kuma.toml it uses
+
+Use `--config` to choose a file. Without it, kuma uses
+`~/.config/kuma/kuma.toml`. If that doesn't exist, it uses `./kuma.toml`.
+If both exist, it uses the first one and says so on stderr. Running
+another command won't create either file for you.
+
+With `sudo` or `pkexec`, if root doesn't have its own file, kuma uses the
+file of the person who ran the command, and names it on stderr. **With
+`pkexec`, it only does this for administrators** (members of the `wheel`
+group), because someone else may have entered the password.
+
+If there's no file, commands that only need to read one use the settings
+in the image. This means `kuma update --yes` works on a new computer
+without one. You need your own file to change settings. `kuma init`
+creates one.
+
+## Commands without JSON output
+
+These commands create a file, print something else, or open an editor:
+
+`init`, `generate`, `vm`, `iso`, `edit`, `schema`, `passwd`,
+`completions` and `run`
+
+If you put `--json` before one of these, as in `kuma --json init`, kuma
+ignores it. Most also print a note on stderr, but there are two
+exceptions:
+
+- **`schema`** already prints JSON. It prints the schema for `kuma.toml`,
+  not a normal response.
+- **`run`** refuses `--json`. It runs another program, and gives you that
+  program's output and exit code.
+
+`kuma edit --print` tells you which `kuma.toml` kuma is using.
+
+## See what kuma is running
+
+Set `KUMA_TRACE=1` to see the programs kuma runs. For each one, kuma
+prints how long it took and a short name on stderr. The JSON on stdout
+stays the same. This is only for finding problems. We try to keep the
+names the same so you can compare runs, but we may add more detail.
+
+## Test a development build
+
+`kuma dev install` copies programs you've built into `~/.local/bin`. The
+system image stays the same. Before copying them, kuma checks that:
+
+- there are no uncommitted changes
+- your account built the files in `target/`
+- each program's `--version` matches what's expected for that commit
+
+**The version check runs each program.** That's why kuma won't use files
+built by another account.
+
+It keeps a record in `~/.local/share/kuma/dev-install.json`. This only
+lists filenames, not folders, so cleaning up can't remove anything
+outside `~/.local/bin`.
+
+Once your image has reached the version the test build was made for, the
+next `kuma upgrade` or `kuma update` removes the test build. `kuma doctor`
+tells you if the record doesn't match what's on the computer.
+
+## Nostr
+
+`kuma-nostr` controls the Nostr signer, `kuma-nostrd`. Its responses have
+`ok`, and `error` if something goes wrong. Use `--json` to get JSON. If
+it refuses a request, its exit code isn't zero. You can also use the
+signer's socket at `$XDG_RUNTIME_DIR/kuma-nostr.sock`. It sends one JSON
+response per line.
+
+These commands only read information:
+
+| Command | What you get |
+|---|---|
+| `kuma-nostr status --json` | whether there's a key and if it's unlocked, its public identity, the pairing link, and the automatic lock setting |
+| `kuma-nostr prompts --json` | waiting requests, with `id`, `app`, `method` and `summary`. If an app wants something signed, `detail` has the exact unsigned event. |
+| `kuma-nostr apps --json` | paired apps, with their access levels, names, requested permissions, and whether they've been revoked |
+| `kuma-nostr log --json` | the last 500 requests, answers and pairings, which are kept after a restart |
+
+**Keep pairing links private.** Someone else could use an unused link to
+pair their own app.
+
+Use these to answer requests. **Agents should only approve something if a
+person tells them to:**
+
+- `kuma-nostr approve --json <id>` allows a request. Adding
+  `--remember 1` also allows that app to use the same method for an hour.
+- `kuma-nostr deny --json <id>` refuses it.
+
+The desktop's signer panel follows the same rules. Approving a request
+there or with a command can't raise an app's access level.
+
+These commands make changes:
+
+| Command | What it does |
+|---|---|
+| `bunker --json` | makes a one-time pairing link. It's in `uri`. |
+| `connect --json '<nostrconnect-uri>'` | pairs an app using its own link |
+| `revoke` | blocks an app but keeps its record |
+| `unrevoke` | removes that block |
+| `delete` | removes an app's record. It can pair again with a new link. |
+| `level` | changes an app's access level |
+| `label` | gives an app a name. This is used instead of the name it chose. |
+| `rotate` | stops all unused pairing links from working |
+| `lock` and `unlock` | lock or unlock the signer |
+| `destroy` | deletes the key. Without `--yes`, it only shows what would happen. |
+
+The signer's socket only accepts connections from the same account.
+There's no option for putting a secret key on the command line. Keys come
+from standard input or the keyring, so they don't end up in your command
+history or the list of running programs.
+
+The [Nostr guide](nostr.md) explains how everything works.

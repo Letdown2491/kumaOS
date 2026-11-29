@@ -130,7 +130,7 @@ disks again, restores that pick the right backup, and a smaller image.
 - **Under `sudo`, kuma finds your declaration** when root has none, and
   says so. It is now used before `./kuma.toml`. `--config` still wins.
 - **The desktop's Update button uses your declaration too**, if you are
-  an admin. It used to build the image's copy and leave out your
+  an admin. Before, it tried to build the image's copy, without your
   changes. Clicking it now applies the ones you have saved, as `kuma
   update --yes` does. Nobody else's declaration is used, even if an
   admin types the password.

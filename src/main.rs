@@ -91,7 +91,7 @@ const BIB_ROOTFS: &str = "ext4";
 /// (osbuild/image-builder) carries the BIB container and the
 /// `anaconda-iso` type forward; migrating to it, and re-verifying the
 /// def-file path this pin feeds (see the extraction below), is recorded
-/// in notes/fedora-45-rebase.md.
+/// in docs/dev/research/fedora-45-rebase.md.
 const BIB_IMAGE: &str =
     "quay.io/centos-bootc/bootc-image-builder@sha256:2b52843ea2bfda73b0a08d97e76b734393b1d3a804681b9fabb26723bd3a2f0b";
 

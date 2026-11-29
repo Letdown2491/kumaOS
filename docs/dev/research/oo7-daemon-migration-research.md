@@ -2,7 +2,7 @@
 
 Status: research written 2026-11-08, two days after 45.1.0 and five after
 45.0.0 (the F45 rebase, #43) shipped on the stay lane. Successor to
-notes/45.0.0-oo7-research.md (the beta-era pass, 2026-10-29), which ruled
+docs/dev/research/45.0.0-oo7-research.md (the beta-era pass, 2026-10-29), which ruled
 "stay on gnome-keyring for 45.0.0, adopt in a later release" and named the
 preconditions the adopt lane waits on. This file re-checks those
 preconditions against post-GA ground truth and sizes the actual migration

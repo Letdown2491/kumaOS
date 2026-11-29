@@ -1,0 +1,16 @@
+# A small system with no desktop and no account.
+#
+# For every setting, see niri.toml or docs/configuration.md.
+schema_version = 1
+
+[system]
+# Build on this image. If you leave this out, kuma builds its own base.
+# Our tests use this example because it's quick to build.
+base = "quay.io/fedora/fedora-bootc:44"
+# There's no desktop unless you add one, such as desktop = "niri".
+
+[packages]
+rpm = ["fish"]
+
+[services]
+enable = []
