@@ -1171,11 +1171,11 @@ mod tests {
     fn the_image_extracts_the_ngit_pair_and_gates_it() {
         let out = generate(&config("schema_version = 1"));
         assert!(out.contains(&format!(
-            "COPY ngit-v{NGIT_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz /tmp/ngit.tar.gz"
+            "RUN --mount=type=bind,source=ngit-v{NGIT_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz,\
+             target=/tmp/ngit.tar.gz"
         )));
-        assert!(out.contains(
-            "sha256sum -c /tmp/ngit.tar.gz.sha256 \\\n    && tar -xzf /tmp/ngit.tar.gz -C /usr/bin"
-        ));
+        assert!(!out.contains("COPY ngit-"), "a copied archive stays in the download");
+        assert!(out.contains("| sha256sum -c - \\\n    && tar -xzf /tmp/ngit.tar.gz -C /usr/bin"));
         assert!(out.contains("&& /usr/bin/ngit --version"));
         assert!(out.contains("&& /usr/bin/git-remote-nostr --version"));
     }
@@ -3661,6 +3661,38 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
                     "this spawns {excluded}, which the image excludes: {line}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn no_desktop_pulls_in_packagekit_or_the_file_indexer() {
+        for desktop in ["niri", "cosmic"] {
+            let out = generate(&config(&format!(
+                "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
+            )));
+            for excluded in DESKTOP_EXCLUDES {
+                assert!(out.contains(&format!("--exclude={excluded}")), "{desktop}: {excluded}");
+            }
+        }
+        // localsearch is out, and was all that kept upower in.
+        assert!(NIRI_PACKAGES.contains(&"upower"));
+        assert!(COSMIC_PACKAGES.contains(&"upower"));
+    }
+
+    /// The base skips its own initramfs, so an image that made none
+    /// would not boot.
+    #[test]
+    fn every_image_makes_the_initramfs_its_base_skips() {
+        let base = crate::compose::manifest(&config("schema_version = 1"));
+        assert!(base.contains("\nno-initramfs: true\n"));
+        for desktop in ["none", "niri", "cosmic"] {
+            let out = generate(&config(&format!(
+                "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
+            )));
+            assert!(
+                out.contains("--add plymouth \"/usr/lib/modules/$kver/initramfs.img\""),
+                "{desktop} makes no initramfs"
+            );
         }
     }
 

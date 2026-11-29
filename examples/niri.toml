@@ -88,7 +88,7 @@ shell = "fish"
 
 [packages]
 # Baked into the image: changing this list needs a rebuild and a reboot.
-rpm = ["fish", "git-core", "git-core-doc", "distrobox", "tailscale"]
+rpm = ["fish", "git-core", "distrobox", "tailscale"]
 
 # Flathub apps, converged on boot and daily: additions install, removals
 # uninstall. Convergence only ever takes back what it installed, so an
@@ -98,7 +98,6 @@ rpm = ["fish", "git-core", "git-core-doc", "distrobox", "tailscale"]
 flatpak = [
     "app.zen_browser.zen",
     "io.github.celluloid_player.Celluloid",
-    "dev.deedles.Trayscale",
 ]
 
 # CLI tools that move faster than a rebuild-and-reboot cycle. Converged

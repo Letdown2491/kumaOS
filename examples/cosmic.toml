@@ -32,7 +32,7 @@ shell = "fish"
 # autologin = true           # straight to the desktop at boot
 
 [packages]
-rpm = ["fish", "git-core", "git-core-doc", "distrobox"]
+rpm = ["fish", "git-core", "distrobox"]
 
 # Converged on boot and daily, and convergence only takes back what it
 # installed: an app you install through a store stays yours until you
@@ -41,7 +41,6 @@ rpm = ["fish", "git-core", "git-core-doc", "distrobox"]
 flatpak = [
     "app.zen_browser.zen",
     "io.github.celluloid_player.Celluloid",
-    "dev.deedles.Trayscale",
 ]
 
 # brew = ["ripgrep", "fd", "jq"]

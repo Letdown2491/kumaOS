@@ -115,6 +115,10 @@ metadata:
 edition: "2024"
 recommends: false
 
+# Every image kuma builds on this base makes its own initramfs, with the
+# boot splash. One made here would be replaced, but still downloaded.
+no-initramfs: true
+
 # Fedora's minimal core: everything that makes this a valid, bootable,
 # updatable bootc image, maintained by Fedora.
 include:

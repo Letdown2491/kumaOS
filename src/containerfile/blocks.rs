@@ -107,6 +107,9 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
     // failure is the feature's own contract, not the image's problem.
     "ddcutil",
     "power-profiles-daemon",
+    // power-profiles-daemon reads the battery from upower, but doesn't
+    // require it: see DESKTOP_EXCLUDES.
+    "upower",
     // device-level settings: the config file covers system definition,
     // but wifi picking, pairing, mixers, and mounts are machine state
     "pavucontrol",
@@ -211,6 +214,22 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
 /// bar, a lock screen and a launcher that nothing starts.
 pub(crate) const NIRI_EXCLUDES: &[&str] = &["alacritty", "waybar", "swaylock", "fuzzel"];
 
+/// Optional packages kept out of every desktop.
+///
+/// - PackageKit: the printer settings tool and file-roller use it to
+///   install RPMs. `/usr` is read-only on a booted machine, so that
+///   can't work: packages come from the declaration.
+/// - localsearch: a file indexer neither desktop starts. It was also
+///   all that kept upower in, so both lists name upower.
+pub(crate) const DESKTOP_EXCLUDES: &[&str] = &["PackageKit", "localsearch"];
+
+/// A desktop's package set, without the packages it must not pull in.
+fn desktop_install(excludes: &[&str], packages: &[&str]) -> String {
+    let excludes: Vec<String> =
+        excludes.iter().chain(DESKTOP_EXCLUDES).map(|p| format!("--exclude={p}")).collect();
+    dnf_install(&format!("{} {}", excludes.join(" "), packages.join(" ")))
+}
+
 /// The curated COSMIC desktop. Unlike niri's hand-assembled set, COSMIC
 /// curates itself: cosmic-session hard-requires the whole coherent
 /// desktop (compositor, panel, applets, settings, files, terminal,
@@ -245,6 +264,7 @@ pub(crate) const COSMIC_PACKAGES: &[&str] = &[
     "NetworkManager-wifi",
     "wpa_supplicant",
     "power-profiles-daemon",
+    "upower", // see DESKTOP_EXCLUDES
     "bluez",
     "firewalld",
     "zram-generator-defaults",
@@ -4006,11 +4026,7 @@ fn desktop_niri(e: &mut Emitter<'_>) {
     // from NIRI_PACKAGES is not enough to remove them.
     // Measured: an image built without these excludes still had a bar
     // and a lock screen it never starts.
-    e.raw(&dnf_install(&format!(
-        "{} {}",
-        NIRI_EXCLUDES.iter().map(|p| format!("--exclude={p}")).collect::<Vec<_>>().join(" "),
-        NIRI_PACKAGES.join(" ")
-    )));
+    e.raw(&desktop_install(NIRI_EXCLUDES, NIRI_PACKAGES));
     e.raw(&mesa_freeworld());
     e.raw(&ffmpeg_libs());
     // A theme named in four places and present in none is a desktop
@@ -4258,7 +4274,7 @@ fn desktop_cosmic(e: &mut Emitter<'_>) {
     let wallpaper = e.stage("kuma-wallpaper.jpg", WALLPAPER);
 
     e.raw("\n");
-    e.raw(&dnf_install(&COSMIC_PACKAGES.join(" ")));
+    e.raw(&desktop_install(&[], COSMIC_PACKAGES));
     e.raw(&mesa_freeworld());
     e.raw(&ffmpeg_libs());
     // Fedora ships cosmic-greeter.service (preset-enabled, aliased as
@@ -5749,13 +5765,13 @@ fn nostr(e: &mut Emitter<'_>) {
         &format!("ngit-v{NGIT_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz"),
         NGIT_RELEASE_TARBALL,
     );
-    let ngit_archive_name = "ngit.tar.gz";
-    e.copy(&ngit_tarball, &format!("/tmp/{ngit_archive_name}"));
+    // Mounted for this step, not copied: a copied archive stays in the
+    // image's download even after a later step deletes it.
+    let ngit_mount = e.mount(&ngit_tarball, "/tmp/ngit.tar.gz");
     e.raw(&format!(
-        "RUN echo \"{NGIT_TARBALL_SHA256}  /tmp/{ngit_archive_name}\" > /tmp/{ngit_archive_name}.sha256 \
-        \\\n    && sha256sum -c /tmp/{ngit_archive_name}.sha256 \
-        \\\n    && tar -xzf /tmp/{ngit_archive_name} -C /usr/bin \
-        \\\n    && rm /tmp/{ngit_archive_name} /tmp/{ngit_archive_name}.sha256 \
+        "RUN {ngit_mount} \
+        \\\n    echo \"{NGIT_TARBALL_SHA256}  /tmp/ngit.tar.gz\" | sha256sum -c - \
+        \\\n    && tar -xzf /tmp/ngit.tar.gz -C /usr/bin \
         \\\n    && /usr/bin/ngit --version \
         \\\n    && /usr/bin/git-remote-nostr --version\n"
     ));

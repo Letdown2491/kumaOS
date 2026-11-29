@@ -208,6 +208,14 @@ impl<'c> Emitter<'c> {
         self.copied.insert(file.name.clone());
     }
 
+    /// The `--mount` that shows a staged file to one `RUN` without
+    /// putting it in a layer. `relabel=shared` lets that step read it
+    /// on an SELinux host.
+    pub(crate) fn mount(&mut self, file: &Staged, dest: &str) -> String {
+        self.copied.insert(file.name.clone());
+        format!("--mount=type=bind,source={},target={dest},relabel=shared", file.name)
+    }
+
     /// `COPY --chmod=755 name dest` — executables, which arrive by the
     /// build's copy rather than a RUN chmod so the mode is in the layer
     /// metadata where an audit can see it. In a from_release build the

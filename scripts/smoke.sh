@@ -3556,7 +3556,7 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
         # The fabricated release's both-ways divergence, asserted in the
         # re-baked declaration too: the machine's kept package survived
         # the compile, the release's extra did not.
-        printf '%s\n' "$rebaked" | grep -q git-core-doc ||
+        printf '%s\n' "$rebaked" | grep -q distrobox ||
             bad "the re-baked declaration lost the package the machine's declaration keeps"
         printf '%s\n' "$rebaked" | grep -q '"sl"' &&
             bad "the re-baked declaration names the release's extra; the declaration wins"
@@ -3660,7 +3660,7 @@ run_delta_arm() {
         ok "the release is the road's own image, up on $rel:$release_tag"
     else
         # The throwaway container runs long enough for one exec to
-        # diverge it: the package set moves both ways (git-core-doc out,
+        # diverge it: the package set moves both ways (distrobox out,
         # sl in — sl because it is tiny and cannot collide with anything
         # the example or the lap names), and the baked declaration is
         # edited to describe exactly that filesystem, which is what
@@ -3671,9 +3671,9 @@ run_delta_arm() {
         cid=$(podman run -d "$machine_tag" sleep 600) ||
             bad "cannot instantiate the image to fabricate the release"
         podman exec "$cid" /bin/bash -ec '
-            dnf -y remove git-core-doc
+            dnf -y remove distrobox
             dnf -y install sl
-            sed -i -e "s/, \"git-core-doc\"//" -e "s/^rpm = \[\"/rpm = [\"sl\", \"/" /usr/lib/kuma/kuma.toml
+            sed -i -e "s/, \"distrobox\"//" -e "s/^rpm = \[\"/rpm = [\"sl\", \"/" /usr/lib/kuma/kuma.toml
         ' ||
             { podman rm -f "$cid" >/dev/null 2>&1; bad "cannot diverge the release's content"; }
         podman commit --change 'LABEL io.kuma.smoke=delta-release' "$cid" "$rel:$release_tag" >/dev/null ||
