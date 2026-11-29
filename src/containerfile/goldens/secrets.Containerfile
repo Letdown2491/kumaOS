@@ -59,8 +59,8 @@ RUN systemctl enable kuma-nostr-preset.service
 RUN /usr/bin/kuma-nostrd --version
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 curl tar
-COPY ngit-v3.0.5-x86_64-unknown-linux-musl.tar.gz /tmp/ngit.tar.gz
-RUN echo "d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba  /tmp/ngit.tar.gz" > /tmp/ngit.tar.gz.sha256 \
+COPY ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz /tmp/ngit.tar.gz
+RUN echo "20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332  /tmp/ngit.tar.gz" > /tmp/ngit.tar.gz.sha256 \
     && sha256sum -c /tmp/ngit.tar.gz.sha256 \
     && tar -xzf /tmp/ngit.tar.gz -C /usr/bin \
     && rm /tmp/ngit.tar.gz /tmp/ngit.tar.gz.sha256 \

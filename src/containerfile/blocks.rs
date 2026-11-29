@@ -3433,9 +3433,9 @@ pub(crate) const NOTO_COLOR_EMOJI: &[u8] =
 /// beside it on a hidden internal command, which is why both names
 /// must install together, and why the archive is the vendored unit).
 ///
-/// Upstream v3.0.5, tagged 2026-10-28, release archive
-/// `ngit-v3.0.5-x86_64-unknown-linux-musl.tar.gz`, sha256
-/// `d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba`
+/// Upstream v3.2.0, released 2026-11-19, release archive
+/// `ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz`, sha256
+/// `20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332`
 /// (the digest upstream's release page publishes itself). The archive
 /// is vendored VERBATIM — never re-tarred — so the pin and upstream's
 /// digest are one number; the build extracts it and the doctor reads
@@ -3450,16 +3450,16 @@ pub(crate) const NOTO_COLOR_EMOJI: &[u8] =
 /// build loudly there — the same cost-at-build shape the nostrd
 /// version guard carries — rather than baking binaries that cannot run.
 pub(crate) const NGIT_RELEASE_TARBALL: &[u8] =
-    include_bytes!("../../assets/ngit/ngit-v3.0.5-x86_64-unknown-linux-musl.tar.gz");
+    include_bytes!("../../assets/ngit/ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz");
 
 /// The vendored archive's upstream version, and the sha256 the build
 /// verifies it against before extraction. One const pair so the pin
 /// test, the Containerfile's extraction RUN, and the doctor's identity
 /// check all read the same two numbers — a re-vendor moves them in one
 /// commit or the tree refuses to agree with itself.
-pub(crate) const NGIT_PIN_VERSION: &str = "3.0.5";
+pub(crate) const NGIT_PIN_VERSION: &str = "3.2.0";
 pub(crate) const NGIT_TARBALL_SHA256: &str =
-    "d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba";
+    "20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332";
 
 /// The second git transport: `git-remote-htree`, which git runs for an
 /// `htree://` URL, and `htree`, the hashtree CLI. The helper does not

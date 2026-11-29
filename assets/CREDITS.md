@@ -70,10 +70,10 @@ Google's **Noto Color Emoji** face, the CBDT/CBLC bitmap build from the
 tooling, from the [ngit-cli](https://github.com/DanConwayDev/ngit-cli)
 repository.
 
-- Source: <https://github.com/DanConwayDev/ngit-cli/tree/v3.0.5>
-- Vendored at upstream tag `v3.0.5` (2026-10-28) as the verbatim release
-  archive `ngit-v3.0.5-x86_64-unknown-linux-musl.tar.gz`, sha256
-  `d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba` — the
+- Source: <https://github.com/DanConwayDev/ngit-cli/tree/v3.2.0>
+- Vendored at upstream tag `v3.2.0` (2026-11-19) as the verbatim release
+  archive `ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz`, sha256
+  `20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332` — the
   digest upstream's release page publishes. Unmodified; the archive is the
   vendored unit because its two binaries install together
   (`git-remote-nostr` is a launcher that re-executes `ngit` beside it).
@@ -86,15 +86,19 @@ repository.
   carries no Rust toolchain — binaries arrive complete, so the pinned
   upstream archive is the road that keeps provenance exact. Inert by
   default: nothing runs until git meets a `nostr://` URL.
-- Re-vendoring a NEW version (the one unguarded moment, per the 45.4.0
-  audit's supply-chain lane): the digest pin proves self-consistency, not
-  provenance — a fresh fetch over HTTPS and a pin taken from the same
-  page trust that page alone. Before moving the pin, verify the upstream
-  git tag itself (`git fetch && git verify-tag v<version>` in a clone of
-  ngit-cli, or at minimum download the archive a second time from a
-  different network and diff), and eyeball the `--version` output the
-  extraction RUN prints — the build gate checks exit status, the doctor
-  checks the printed string, and both assume the words carry the version.
+- Checked for v3.2.0: the archive was downloaded from GitHub and from
+  relay.ngit.dev, where ngit.dev's installer gets it, and the two are
+  identical. That installer has the same sha256. The tag is not signed,
+  so there was no signature to verify, and both downloads used the same
+  network. The archive holds only the two binaries, and neither was run
+  for these checks.
+- Before moving the pin again: it shows that the archive has not changed,
+  not who built it. Verify the tag if it is signed (`git verify-tag
+  v<version>` in a clone of ngit-cli). If it is not, download the archive
+  from both places above and compare them, with the installer's sha256 as
+  well. Then read the `--version` output the image build prints. The
+  build checks only that the command succeeds, and doctor checks the
+  version it prints.
 
 ## htree (hashtree git transport)
 
