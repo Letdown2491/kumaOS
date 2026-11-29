@@ -231,15 +231,3 @@ and where the key lives.
 - [Glossary](docs/glossary.md): every term, one line each.
 - [Contributing](CONTRIBUTING.md): smoke tests, the development
   container, what CI checks, and how a release is cut.
-
-## Not yet
-
-- **No layout beyond the three partitions.** `kuma install` writes the
-  same three partitions on every disk, in sizes you can name: `--esp`
-  and `--boot` at install time. A fourth partition, and anything else
-  including installing beside another system, still has to be done by
-  something else.
-- **No proprietary NVIDIA driver.** Images carry `nvidia-gpu-firmware`
-  and nouveau, which is what an NVIDIA machine boots on. kumaOS enables
-  RPM Fusion free, not nonfree, and builds no kernel modules, so
-  declaring `akmod-nvidia` fails the build rather than working.

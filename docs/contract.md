@@ -100,8 +100,7 @@ instead of a surprise.
 
 ## What 44.0 does not do
 
-README's Not-yet list states absences. These are decisions, which is
-why they carry reasons.
+These are decisions, which is why they carry reasons.
 
 **The proprietary NVIDIA driver.** 44.0 does not ship it. NVIDIA
 machines boot on nouveau, and a declaration naming `akmod-nvidia` fails
