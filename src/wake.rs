@@ -143,7 +143,11 @@ impl RawSocket for tungstenite::stream::MaybeTlsStream<std::net::TcpStream> {
 
 /// Send one WebSocket message the way the blocking loops used to: on
 /// `WouldBlock` — a peer whose kernel send buffer is full — wait for
-/// write-readiness and retry, up to `max_wait`. Without the wait, a
+/// write-readiness and flush again, up to `max_wait`. The message is
+/// handed over once: tungstenite keeps all of it before it writes any,
+/// so `WouldBlock` means it is queued, and sending it again would queue
+/// another copy. A timeout leaves it queued, so the caller has to give
+/// up the connection and not the message. Without the wait, a
 /// nonblocking send errors a connection that a blocking send would
 /// have paced through; with an unbounded wait, a stalled peer parks
 /// the loop forever. Ten seconds of a full send buffer is a dead peer
@@ -158,8 +162,9 @@ pub fn send_paced<S: std::io::Read + std::io::Write + RawSocket>(
     max_wait: std::time::Duration,
 ) -> tungstenite::Result<()> {
     let start = std::time::Instant::now();
+    let mut sent = socket.send(message);
     loop {
-        match socket.send(message.clone()) {
+        match sent {
             Ok(()) => return Ok(()),
             Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
                 if start.elapsed() >= max_wait {
@@ -180,10 +185,70 @@ pub fn send_paced<S: std::io::Read + std::io::Write + RawSocket>(
                     max_wait.saturating_sub(start.elapsed()).as_millis().clamp(1, i32::MAX as u128)
                         as i32;
                 poll_wait(&mut pfd, remaining)?;
-                // Loop: retry the send either way — readiness is a
-                // hint, the send is the verdict.
+                // Either way: readiness is a hint, the flush is the
+                // verdict.
+                sent = socket.flush();
             }
             Err(e) => return Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tungstenite::protocol::Role;
+    use tungstenite::{Message, WebSocket};
+
+    /// Two ends of one connection, past the handshake, the first
+    /// nonblocking as every sender of ours is.
+    fn connected() -> (WebSocket<std::net::TcpStream>, WebSocket<std::net::TcpStream>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (far, _) = listener.accept().unwrap();
+        near.set_nonblocking(true).unwrap();
+        far.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        (
+            WebSocket::from_raw_socket(near, Role::Client, None),
+            WebSocket::from_raw_socket(far, Role::Server, None),
+        )
+    }
+
+    #[test]
+    fn a_send_that_waits_for_the_peer_arrives_once() {
+        let (mut near, mut far) = connected();
+        // Far more than the kernel will buffer, to a peer that reads
+        // nothing at first: the send has to wait, and more than once.
+        let big = "x".repeat(12 * 1024 * 1024);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let mut got = Vec::new();
+            while let Ok(message) = far.read() {
+                got.push(message.len());
+                if message.len() == 4 {
+                    break;
+                }
+            }
+            got
+        });
+        send_paced(&mut near, Message::text(big.clone()), Duration::from_secs(10)).unwrap();
+        send_paced(&mut near, Message::text("last"), Duration::from_secs(10)).unwrap();
+        assert_eq!(reader.join().unwrap(), vec![big.len(), 4]);
+    }
+
+    #[test]
+    fn a_send_to_a_peer_that_never_reads_gives_up() {
+        let (mut near, _far) = connected();
+        let start = std::time::Instant::now();
+        let sent = send_paced(
+            &mut near,
+            Message::text("x".repeat(12 * 1024 * 1024)),
+            Duration::from_millis(400),
+        );
+        assert!(
+            matches!(sent, Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 }

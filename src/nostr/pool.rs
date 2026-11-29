@@ -66,6 +66,11 @@ const TCP_CONNECT_MAX: Duration = Duration::from_secs(10);
 const HANDSHAKE_RETRY: Duration = Duration::from_millis(250);
 const MAX_REDIRECTS: u8 = 3;
 
+/// How many frames a road reads before it looks at its queue, its pings
+/// and its stop flag again. A relay that never stops sending would
+/// otherwise keep it reading, and every answer waiting.
+const READ_BATCH: usize = 64;
+
 /// The inbound frame cap, matching the relay's own MAX_FRAME_BYTES: a
 /// bunker's honest traffic is kind-24133 wrappers, and tungstenite's
 /// default (64 MiB) is an invitation a hostile relay should not be
@@ -623,8 +628,8 @@ fn one_relay(w: RelayWiring) {
         if w.stop.load(Ordering::SeqCst) {
             return;
         }
-        let connected = std::time::Instant::now();
-        match connect_and_serve(&w) {
+        let mut connected = None;
+        match connect_and_serve(&w, &mut connected) {
             Ok(()) => return,
             Err(e) => {
                 // A stopped road has nothing to report: whoever stopped
@@ -638,23 +643,30 @@ fn one_relay(w: RelayWiring) {
                 // The reason goes to stderr, where the unit's journal
                 // holds it; the status channel is what surfaces read.
                 eprintln!("kuma-nostrd: {}: {e:#}", w.url);
-                // A connection that held longer than the ceiling's own
-                // reach was a healthy road, not the retry of a dying
-                // one: its next reconnect goes from the floor again.
-                // Without the reset, one flap to the max costs every
-                // later recovery a full minute, forever.
-                rest(&w.wake, &w.stop, backoff);
-                if connected.elapsed() > BACKOFF_MAX {
-                    backoff = BACKOFF_START;
-                } else {
-                    backoff = (backoff * 2).min(BACKOFF_MAX);
-                }
+                let pause = reconnect_pause(backoff, connected.map(|at| at.elapsed()));
+                rest(&w.wake, &w.stop, pause);
+                backoff = (pause * 2).min(BACKOFF_MAX);
             }
         }
     }
 }
 
-fn connect_and_serve(w: &RelayWiring) -> Result<()> {
+/// How long to wait before the next try. A connection that held longer
+/// than the ceiling's own reach was a healthy road, not the retry of a
+/// dying one, so it starts from the floor again: without that, one flap
+/// to the max costs every later recovery a full minute. `held` is the
+/// time since the handshake finished. Neither a slow failure to connect
+/// nor the wait itself is time a relay was up.
+fn reconnect_pause(backoff: Duration, held: Option<Duration>) -> Duration {
+    match held {
+        Some(held) if held > BACKOFF_MAX => BACKOFF_START,
+        _ => backoff,
+    }
+}
+
+/// Serve one connection until it dies or the road is stopped.
+/// `connected` is set once the handshake has finished.
+fn connect_and_serve(w: &RelayWiring, connected: &mut Option<std::time::Instant>) -> Result<()> {
     let url = &w.url;
     // The poll-based loop needs a nonblocking socket, which `connect`
     // already made it: the thread
@@ -665,6 +677,7 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
     // blocking write's ten-second budget spelled for a nonblocking
     // socket.
     let mut socket = connect(w).with_context(|| format!("connecting to {url}"))?;
+    *connected = Some(std::time::Instant::now());
     if w.stopped() {
         return Ok(());
     }
@@ -702,6 +715,8 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
         libc::pollfd { fd: sock_fd, events: libc::POLLIN, revents: 0 },
         libc::pollfd { fd: w.wake.fd(), events: libc::POLLIN, revents: 0 },
     ];
+    // The last batch ended with frames still to read.
+    let mut more = false;
 
     loop {
         if w.stop.load(Ordering::SeqCst) {
@@ -755,32 +770,30 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
         }
 
         // Sleep until the wire, the pipe, or the next ping deadline.
-        // Any inbound frame between pings resets the fuse; this is
-        // also why the read below drains until WouldBlock — a TLS
-        // stream may hold already-decrypted frames its kernel socket
-        // no longer reports readable, and leaving one behind would
-        // stall it until the next ping deadline.
-        let budget =
+        // Any inbound frame between pings resets the fuse. Reading goes
+        // in batches, and a batch that ran out before `WouldBlock`
+        // must not sleep: a TLS stream may hold already-decrypted
+        // frames its kernel socket no longer reports readable, and
+        // they would wait for the next ping deadline.
+        let budget = if more {
+            0
+        } else {
             w.timing.ping_every.saturating_sub(last_ping.elapsed()).as_millis().clamp(1, 60_000)
-                as i32;
+                as i32
+        };
         poll_wait(&mut fds, budget)?;
         if poll_readable(&fds[1]) {
             // The bell: enqueue or stop. The top of the loop drains
             // both and re-checks stop.
             continue;
         }
-        if !poll_readable(&fds[0]) {
+        if !more && !poll_readable(&fds[0]) {
             // Spurious wake or the ping budget elapsed; the fuse
             // check at the top handles the deadline.
             continue;
         }
-        loop {
-            // A relay that never stops sending never lets this loop
-            // reach the check at the top.
-            if w.stopped() {
-                let _ = socket.close(None);
-                return Ok(());
-            }
+        more = true;
+        for _ in 0..READ_BATCH {
             match socket.read() {
                 Ok(Message::Text(text)) => {
                     unanswered = 0;
@@ -834,6 +847,7 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
                     if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
                 {
                     // The wire is drained: back to poll.
+                    more = false;
                     break;
                 }
                 Err(tungstenite::Error::Protocol(
@@ -1128,6 +1142,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_connection_that_held_resets_the_backoff() {
+        let (max, secs) = (BACKOFF_MAX, Duration::from_secs);
+        // A relay that never answers climbs to the ceiling and stays.
+        let mut backoff = BACKOFF_START;
+        let mut pauses = Vec::new();
+        for _ in 0..9 {
+            let pause = reconnect_pause(backoff, None);
+            pauses.push(pause.as_secs());
+            backoff = (pause * 2).min(max);
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        // Connecting and dropping at once is no better.
+        assert_eq!(reconnect_pause(max, Some(secs(1))), max);
+        assert_eq!(reconnect_pause(max, Some(max + secs(1))), BACKOFF_START);
+    }
+
+    #[test]
     fn a_rest_ends_at_a_stop_and_not_at_an_enqueue() {
         let (source, sink) = wakeup_pair().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1272,5 +1303,57 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(taken.load(Ordering::SeqCst), 4, "one try and three redirects, then backoff");
         shuts_down_promptly(pool, "a redirect loop");
+    }
+
+    #[test]
+    fn an_answer_goes_out_while_the_relay_never_stops_sending() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let count = sent.clone();
+        let (heard, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let reading = stream.try_clone().unwrap();
+            let Ok(mut socket) = tungstenite::accept(stream) else { return };
+            // Reads on its own thread, so nothing but the road decides
+            // when the answer leaves.
+            std::thread::spawn(move || {
+                let mut socket = tungstenite::WebSocket::from_raw_socket(
+                    reading,
+                    tungstenite::protocol::Role::Server,
+                    None,
+                );
+                while let Ok(message) = socket.read() {
+                    if message.to_text().is_ok_and(|t| t.starts_with("[\"EVENT\"")) {
+                        let _ = heard.send(());
+                    }
+                }
+            });
+            // Batches, so frames always arrive faster than they are
+            // taken off the wire.
+            let batch = Message::text("[\"NOTICE\",\"noise\"]");
+            loop {
+                for _ in 0..64 {
+                    if socket.write(batch.clone()).is_err() {
+                        return;
+                    }
+                }
+                if socket.flush().is_err() {
+                    return;
+                }
+                count.fetch_add(64, Ordering::SeqCst);
+            }
+        });
+        let pool = road_to(url, Duration::from_secs(30));
+        wait_for("the flood", 100, || sent.load(Ordering::SeqCst) > 10_000);
+        let event =
+            EventBuilder::new(Kind::TextNote, "answer").finalize(&Keys::generate()).unwrap();
+        pool.publish(&event).unwrap();
+        assert!(
+            answers.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the flood held the answer back"
+        );
+        shuts_down_promptly(pool, "a flooding relay");
     }
 }
