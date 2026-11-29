@@ -13,7 +13,7 @@
 //! difference since the last one, which is what a timer is for.
 
 use crate::config::Config;
-use crate::host::{host_output, run_host};
+use crate::host::{host_output, run_host, run_host_heard};
 use crate::response;
 use crate::state::{print_actions, shell_quote, Action};
 use anyhow::{bail, Result};
@@ -365,9 +365,9 @@ fn seed(config: &Config, json: bool) -> Result<()> {
     };
 
     say(&format!("Creating a repository at {repo}"));
-    if let Err(e) = run_host(&restic_argv(&secret, &repo, &["init"])) {
-        let said = format!("{e:#}").to_lowercase();
-        if said.contains("already exists") || said.contains("already initialized") {
+    let mut said = String::new();
+    if let Err(e) = run_host_heard(&restic_argv(&secret, &repo, &["init"]), &mut said) {
+        if already_a_repository(&said) {
             if json {
                 response::Response::new()
                     .field("repo", repo.as_str())
@@ -415,6 +415,14 @@ fn seed(config: &Config, json: bool) -> Result<()> {
         say("Done. `kuma doctor` grades how fresh it stays from here.");
     }
     Ok(())
+}
+
+/// Whether `restic init` refused because there is a repository already.
+/// All of its stderr is the input, because its last lines need not be
+/// the reason. The whole phrase is matched: a bucket name somebody else
+/// holds "already exists" too, and there is no repository in it.
+fn already_a_repository(said: &str) -> bool {
+    said.contains("config file already exists") || said.contains("config already initialized")
 }
 
 /// What this machine knows without asking the network, which is the
@@ -653,6 +661,19 @@ mod tests {
 
     fn config(toml: &str) -> Config {
         toml::from_str(toml).expect("valid declaration")
+    }
+
+    #[test]
+    fn only_an_existing_repository_reads_as_one() {
+        // restic 0.20.0's own words, then lines after them.
+        assert!(already_a_repository(
+            "Fatal: Fatal: create repository at ./repo failed: config file already exists\n\
+             one more line\nand another\n"
+        ));
+        assert!(already_a_repository("repository master key and config already initialized"));
+        assert!(!already_a_repository("Fatal: the requested bucket name already exists"));
+        assert!(!already_a_repository("sudo: a password is required"));
+        assert!(!already_a_repository(""));
     }
 
     /// The secret is passed as a path and read inside the shell, never

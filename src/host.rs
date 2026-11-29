@@ -72,7 +72,14 @@ pub(crate) fn trace<S: AsRef<str>>(args: &[S], started: std::time::Instant) {
 /// Run a command on the host, escaping the container if kuma itself is
 /// running inside one (e.g. a distrobox dev environment).
 pub fn run_host<S: AsRef<str>>(args: &[S]) -> Result<()> {
-    run_piped(args, None)
+    run_piped(args, None, None)
+}
+
+/// Run a command on the host and keep what it says on stderr in `said`,
+/// whether or not it fails. It is still shown as it comes, because the
+/// command this is for can retry for minutes.
+pub fn run_host_heard<S: AsRef<str>>(args: &[S], said: &mut String) -> Result<()> {
+    run_piped(args, None, Some(said))
 }
 
 /// Run a command on the host, handing it `input` on standard input.
@@ -86,18 +93,26 @@ pub fn run_host<S: AsRef<str>>(args: &[S]) -> Result<()> {
 /// terminal rather than from stdin unless it is asked to do otherwise,
 /// so a piped stdin does not swallow the one the person has to answer.
 pub fn run_host_stdin<S: AsRef<str>>(args: &[S], input: &str) -> Result<()> {
-    run_piped(args, Some(input))
+    run_piped(args, Some(input), None)
 }
 
-/// The body both share, because they differ in one thing and the rest of
-/// it (finding the host, moving stdout out of the way of JSON, naming
-/// the command that failed) was worth writing once.
-fn run_piped<S: AsRef<str>>(args: &[S], input: Option<&str>) -> Result<()> {
+/// The body they share, because they differ only in their pipes and the
+/// rest of it (finding the host, moving stdout out of the way of JSON,
+/// naming the command that failed) was worth writing once. Nothing
+/// pipes both: the input is written before stderr is read.
+fn run_piped<S: AsRef<str>>(
+    args: &[S],
+    input: Option<&str>,
+    heard: Option<&mut String>,
+) -> Result<()> {
     use std::io::Write;
     let started = std::time::Instant::now();
     let mut cmd = host_command(args)?;
     if input.is_some() {
         cmd.stdin(std::process::Stdio::piped());
+    }
+    if heard.is_some() {
+        cmd.stderr(std::process::Stdio::piped());
     }
     if JSON_OUTPUT.load(Ordering::Relaxed) {
         // The child's stream (podman build output, bootc progress) stays
@@ -122,14 +137,52 @@ fn run_piped<S: AsRef<str>>(args: &[S], input: Option<&str>) -> Result<()> {
         (Some(_), None) => Ok(()),
         (None, _) => Ok(()),
     };
+    let said = child.stderr.take().map(|err| relay(err, std::io::stderr())).unwrap_or_default();
     let status = child.wait().with_context(|| format!("failed to run {}", args[0].as_ref()))?;
     trace(args, started);
+    if let Some(heard) = heard {
+        heard.clone_from(&said);
+    }
     if !status.success() {
-        let shown: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
-        bail!("{} exited with {status}", shown.join(" "));
+        bail!("{} exited with {status}{}", shown(args), reason(said.as_bytes()));
     }
     wrote.context("cannot write to the child process")?;
     Ok(())
+}
+
+/// Pass everything from one to the other as it arrives, and return it.
+/// A write that fails does not stop the reading: a child whose stderr
+/// is left unread blocks once the pipe is full.
+fn relay(mut from: impl std::io::Read, mut to: impl std::io::Write) -> String {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let _ = to.write_all(&chunk[..n]).and_then(|()| to.flush());
+                kept.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// A command as an error names it. A long `sh -c` script is left out:
+/// printed in full, it buries the reason that follows it.
+fn shown<S: AsRef<str>>(args: &[S]) -> String {
+    const LONGEST: usize = 80;
+    let words: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
+    let mut out = words.clone();
+    for i in 2..words.len() {
+        let script = matches!(words[i - 2], "sh" | "bash") && words[i - 1] == "-c";
+        if script && words[i].len() > LONGEST {
+            out[i] = "<script>";
+        }
+    }
+    out.join(" ")
 }
 
 /// Run a host command and capture its trimmed stdout; Err on failure.
@@ -146,8 +199,7 @@ pub fn host_output<S: AsRef<str>>(args: &[S]) -> Result<String> {
         .with_context(|| format!("failed to run {}", args[0].as_ref()))?;
     trace(args, started);
     if !out.status.success() {
-        let shown: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
-        bail!("{} exited with {}{}", shown.join(" "), out.status, reason(&out.stderr));
+        bail!("{} exited with {}{}", shown(args), out.status, reason(&out.stderr));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -391,6 +443,28 @@ mod tests {
     /// the stdout a strict capture would throw away. The erroring half
     /// keeps its contract — an Err, stdout gone — because elsewhere
     /// the exit status IS the answer.
+    #[test]
+    fn what_a_command_says_is_passed_on_and_kept() {
+        let said = "x".repeat(10_000) + "\nFatal: the reason\n";
+        let mut passed = Vec::new();
+        assert_eq!(relay(said.as_bytes(), &mut passed), said);
+        assert_eq!(passed, said.as_bytes());
+        // Nowhere to pass it on to is not a reason to stop reading.
+        assert_eq!(relay(said.as_bytes(), &mut [0u8; 8][..]), said);
+    }
+
+    #[test]
+    fn an_error_names_the_command_without_its_script() {
+        let script = "while read -r line; do export \"$line\"; done < \"$1\"; ".repeat(5);
+        assert_eq!(
+            shown(&["sudo", "sh", "-c", &script, "_", "/etc/key", "init"]),
+            "sudo sh -c <script> _ /etc/key init"
+        );
+        assert_eq!(shown(&["sh", "-c", "exit 2"]), "sh -c exit 2", "a short one says more");
+        let long = "a".repeat(200);
+        assert_eq!(shown(&["podman", "rm", &long]), format!("podman rm {long}"));
+    }
+
     #[test]
     fn stdout_survives_a_failed_command_only_in_the_any_half() {
         // The probe below must run as itself. Inside a build container
