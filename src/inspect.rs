@@ -2037,6 +2037,79 @@ fn convergence_targets(
     targets
 }
 
+/// What each converger leaves behind, for doctor and the daily gate.
+pub(crate) struct Sync {
+    name: &'static str,
+    boot: &'static str,
+    daily: &'static str,
+    /// Touched by every sync that finished, the boot one included.
+    pub(crate) synced: &'static str,
+    /// Touched only by a full sync that finished.
+    pub(crate) synced_full: &'static str,
+    /// The gate's reasons for skipping, one line each.
+    pub(crate) skipped: &'static str,
+}
+
+pub(crate) const SYNCS: [Sync; 2] = [
+    Sync {
+        name: "flatpak sync",
+        boot: "kuma-flatpak-sync.service",
+        daily: "kuma-flatpak-sync-daily.service",
+        synced: "/var/lib/kuma/flatpak-synced",
+        synced_full: "/var/lib/kuma/flatpak-synced-full",
+        skipped: "/var/lib/kuma/flatpak-skipped",
+    },
+    Sync {
+        name: "brew sync",
+        boot: "kuma-brew-sync.service",
+        daily: "kuma-brew-sync-daily.service",
+        synced: "/home/linuxbrew/.linuxbrew/.kuma-synced",
+        synced_full: "/home/linuxbrew/.linuxbrew/.kuma-synced-full",
+        skipped: "/var/lib/kuma/brew-skipped",
+    },
+];
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// When a sync last finished: its own record, whichever unit ran it. An
+/// exit time cannot say, because a skipped run exits clean as well.
+/// `boot_exit` is for a machine whose sync has not left a record yet.
+fn last_synced(record: &Path, boot_exit: Option<i64>) -> Option<i64> {
+    modified(record)
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_secs() as i64)
+        .or(boot_exit)
+}
+
+/// The daily runs a sync has skipped and not made up for, in words. A
+/// full sync since the last skip answers them, and the gate only clears
+/// the stamp the next time it runs.
+fn skipped_runs(name: &str, stamp: &Path, synced_full: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(stamp).ok()?;
+    if let (Some(synced), Some(skipped)) = (modified(synced_full), modified(stamp)) {
+        if synced > skipped && synced <= std::time::SystemTime::now() {
+            return None;
+        }
+    }
+    // Each line is "<UTC timestamp> <reason>"; the reasons are what a
+    // reader acts on, the count is how often.
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut reasons: Vec<&str> =
+        lines.iter().filter_map(|l| l.split_once(' ')).map(|(_, r)| r).collect();
+    reasons.sort_unstable();
+    reasons.dedup();
+    Some(format!(
+        "the daily {name} was skipped {} time(s) since it last finished: {}",
+        lines.len(),
+        reasons.join("; ")
+    ))
+}
+
 fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     check_declared_accounts(report);
     let targets = convergence_targets(
@@ -2049,7 +2122,9 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         Path::new(BAKED_BREWS).exists(),
         Path::new(crate::state::BAKED_NOSTR_PRESET).exists(),
     );
-    let names: Vec<&str> = targets.iter().map(|(unit, _, _)| *unit).collect();
+    let mut names: Vec<&str> = targets.iter().map(|(unit, _, _)| *unit).collect();
+    let syncs: Vec<&Sync> = SYNCS.iter().filter(|s| names.contains(&s.boot)).collect();
+    names.extend(syncs.iter().map(|s| s.daily));
     let facts = unit_facts(&names);
     for (unit, name, on_a_timer) in &targets {
         let Some(fact) = facts.get(*unit) else {
@@ -2075,11 +2150,15 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             // true field and a false sentence.
             report(Grade::Ok, name, format!("{unit} is running now"), None);
         } else if fact.result == "success" {
-            match convergence_staleness(*on_a_timer, fact.last_exit, now_epoch()) {
+            let last = match syncs.iter().find(|s| s.boot == *unit) {
+                Some(sync) => last_synced(Path::new(sync.synced), fact.last_exit),
+                None => fact.last_exit,
+            };
+            match convergence_staleness(*on_a_timer, last, now_epoch()) {
                 Some(days) => {
                     let fix = Action::new("sync", "kuma sync", "converge this machine now");
                     let detail =
-                        format!("{unit} last converged {days} days ago; it runs at boot and daily");
+                        format!("{name} last finished {days} days ago; it runs at boot and daily");
                     report(Grade::Fail, name, detail, Some(fix));
                 }
                 None => report(Grade::Ok, name, format!("{unit} last run succeeded"), None),
@@ -2117,32 +2196,34 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         }
     }
 
-    // Convergence the daily timer deferred is a decision the machine
-    // made, and the gate's stamp is where the machine said so. Doctor is
-    // where that answer is surfaced, because the alternative is a machine
-    // whose browser silently stops updating while the timer stays green.
-    // Informational only — skipping a run on a dying battery is the gate
-    // working, never a fault — and silence is the common case: a machine
-    // that never skips is the default, not an achievement to grade.
-    if let Ok(text) = std::fs::read_to_string("/var/lib/kuma/convergence-skipped") {
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        if !lines.is_empty() {
-            // Each stamp line is "<UTC timestamp> <reason>"; the reasons
-            // are what a reader acts on, the count is how often.
-            let mut reasons: Vec<&str> =
-                lines.iter().filter_map(|l| l.split_once(' ')).map(|(_, r)| r).collect();
-            reasons.sort_unstable();
-            reasons.dedup();
-            report(
-                Grade::Ok,
-                "convergence",
-                format!(
-                    "the daily run was skipped {} time(s) since it last ran: {}",
-                    lines.len(),
-                    reasons.join("; ")
-                ),
-                None,
-            );
+    for sync in syncs {
+        // The daily unit also updates what the boot unit does not, so a
+        // healthy boot run says nothing about it. A warning, because the
+        // timer tries again tomorrow and the age above is the failure.
+        if let Some(fact) = facts.get(sync.daily) {
+            if fact.active == "failed" {
+                let why = last_run_reason(&fact.invocation)
+                    .map(|reason| format!(" ({reason})"))
+                    .unwrap_or_default();
+                report(
+                    Grade::Warn,
+                    sync.name,
+                    format!("{} last run: {}{why}", sync.daily, fact.result),
+                    Some(Action::new(
+                        "run",
+                        format!("sudo systemctl start {}", sync.daily),
+                        "run the daily sync again now",
+                    )),
+                );
+            }
+        }
+        // A skip is a decision the machine made, so it is information
+        // and never a fault, and a machine that skips nothing says
+        // nothing.
+        if let Some(said) =
+            skipped_runs(sync.name, Path::new(sync.skipped), Path::new(sync.synced_full))
+        {
+            report(Grade::Ok, "convergence", said, None);
         }
     }
 }
@@ -5383,6 +5464,35 @@ mod tests {
         // An unset RTC puts the last run in the future; that is zero days
         // old, not an enormous unsigned number.
         assert_eq!(convergence_staleness(true, Some(now + DAY), Some(now)), None);
+    }
+
+    #[test]
+    fn a_sync_is_as_old_as_its_last_finish_and_not_its_last_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (record, full, stamp) =
+            (dir.path().join("synced"), dir.path().join("full"), dir.path().join("skipped"));
+        let touch = |file: &Path, when: &str| {
+            let done = std::process::Command::new("touch").args(["-d", when]).arg(file).status();
+            assert!(done.unwrap().success());
+        };
+        // No record yet: the boot unit's exit is all there is.
+        assert_eq!(last_synced(&record, Some(7)), Some(7));
+        touch(&record, "@1700000000");
+        assert_eq!(last_synced(&record, Some(1_800_000_000)), Some(1_700_000_000));
+
+        let said = || skipped_runs("brew sync", &stamp, &full);
+        assert_eq!(said(), None, "no stamp");
+        std::fs::write(&stamp, "T1 on a metered connection\nT2 on a metered connection\n").unwrap();
+        touch(&stamp, "2 days ago");
+        let text = said().expect("nothing has made up for them");
+        assert!(text.contains("brew sync was skipped 2 time(s)"), "{text}");
+        assert_eq!(text.matches("metered").count(), 1, "{text}");
+        touch(&full, "3 days ago");
+        assert!(said().is_some(), "that one finished before the skips");
+        touch(&full, "tomorrow");
+        assert!(said().is_some(), "the gate does not believe it either");
+        touch(&full, "1 day ago");
+        assert_eq!(said(), None);
     }
 
     /// Whether a unit is judged on how long ago it last ran is a column

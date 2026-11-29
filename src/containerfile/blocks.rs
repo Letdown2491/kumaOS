@@ -1099,9 +1099,12 @@ Type=oneshot
 # mid-run — flatpak proceeding because brew's pre erased the marker
 # brew's ExecStart was about to honor, and the reverse. The marker is
 # passed explicitly on both sides (gate $3, sync $2) so the pair can
-# never drift.
+# never drift. The skip stamp is each unit's own too: with one between
+# them, the first to be forced reset the other's 72 hours, and brew
+# never ran on a machine that stayed metered. The last argument is the
+# record a full sync leaves when it finishes.
 RuntimeDirectory=kuma-converge-gate-flatpak
-ExecStartPre=/usr/libexec/kuma-converge-gate /sys/class/power_supply /var/lib/kuma/convergence-skipped /run/kuma-converge-gate-flatpak/skip
+ExecStartPre=/usr/libexec/kuma-converge-gate /sys/class/power_supply /var/lib/kuma/flatpak-skipped /run/kuma-converge-gate-flatpak/skip /var/lib/kuma/flatpak-synced-full
 ExecStart=/usr/libexec/kuma-flatpak-sync full /run/kuma-converge-gate-flatpak/skip
 Restart=on-failure
 RestartSec=2min
@@ -1779,7 +1782,11 @@ if [ "${1:-}" = full ]; then
     flatpak update --system --assumeyes --noninteractive \
         || flatpak update --system --assumeyes --noninteractive --no-static-deltas
     flatpak uninstall --system --unused --assumeyes --noninteractive
+    touch /var/lib/kuma/flatpak-synced-full
 fi
+# Last, so only a run that did everything leaves it: doctor reads its
+# time, and the gate reads the full one's.
+touch /var/lib/kuma/flatpak-synced
 "#;
 
 /// The daily timer's gate. Decides whether NOW is a time the machine
@@ -1803,23 +1810,35 @@ fi
 /// Deferral has a ceiling, by the same logic. A deferral is a decision
 /// about now — low battery, a metered line — and none of those reasons
 /// ages into an excuse, so a deferral older than 72 hours runs anyway
-/// and the clock restarts from it: the stamp's oldest line is how long
-/// deferral has been true, since a proceed clears the stamp and every
-/// deferral adds its own. Without the cap, a laptop that lives in a
+/// until a full sync finishes: the stamp's oldest line is how long
+/// deferral has been true, since every deferral adds its own and only a
+/// finished full sync answers them. Deciding to run answers nothing,
+/// because the run can fail, and the unit's retry comes back through
+/// here. Without the cap, a laptop that lives in a
 /// bag or on a hotspot converges never, and the failure is silent —
 /// the browser stops updating while the timer stays green. The 72 is
 /// kuma's own, like the 20: three daily skips is the shape of
 /// "parked", not a knob anyone asked to turn.
 ///
-/// Both roots are arguments so the decision table is runnable in tests:
-/// `[sysfs] [stamp] [marker]`, defaulting to the real paths.
+/// `<sysfs> <stamp> <marker> <full-sync record>`, all required: the last
+/// three are each unit's own, and a default would be a path to share.
 pub(crate) const CONVERGE_GATE_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
-sysfs=${1:-/sys/class/power_supply}
-stamp=${2:-/var/lib/kuma/convergence-skipped}
-marker=${3:-/run/kuma-converge-gate/skip}
+sysfs=$1
+stamp=$2
+marker=$3
+synced=$4
 mkdir -p "$(dirname "$marker")"
 rm -f "$marker"
+
+# A full sync that finished after the last deferral answered them all. A
+# record from the future is a clock that was wrong when it was written,
+# and believing it would clear every deferral until that date.
+now_epoch=$(date -u +%s)
+if [ "$synced" -nt "$stamp" ] \
+    && [ "$(stat -L -c %Y "$synced" 2>/dev/null || echo "$now_epoch")" -le "$now_epoch" ]; then
+    rm -f "$stamp"
+fi
 
 reasons=""
 for supply in "$sysfs"/*/; do
@@ -1854,10 +1873,10 @@ if [ -n "$reasons" ]; then
     # excuse: a machine parked on battery for a week would otherwise
     # never converge again, and a browser that silently stops updating
     # is the failure doctor exists to name. The stamp's oldest line is
-    # how long deferral has been true, because a proceed clears the
-    # stamp and every deferral adds its own. Past 72 hours currency is
-    # worth more than the battery the deferral saves, and the run
-    # happens — once, and the clock restarts from it. 72 is kuma's own,
+    # how long deferral has been true, because every deferral adds its
+    # own and a finished full sync clears them. Past 72 hours currency
+    # is worth more than the battery the deferral saves, and the run
+    # happens, with its retries, until one finishes. 72 is kuma's own,
     # like the battery threshold: three daily skips is the shape of
     # "parked", not a knob anyone asked to turn.
     force=false
@@ -1866,26 +1885,21 @@ if [ -n "$reasons" ]; then
         # a run on a bad guess, never force one on a missing answer.
         oldest=$(head -n 1 "$stamp" | cut -d' ' -f1)
         oldest_epoch=$(date -u -d "$oldest" +%s 2>/dev/null || true)
-        now_epoch=$(date -u +%s)
-        if [ -n "$oldest_epoch" ] && [ -n "$now_epoch" ] \
+        if [ -n "$oldest_epoch" ] \
             && [ $((now_epoch - oldest_epoch)) -ge 259200 ]; then
             force=true
         fi
     fi
-    mkdir -p "$(dirname "$stamp")"
     if [ "$force" = true ]; then
-        # Rewrite, not append: the forced run is a run, so the
-        # deferrals it answers are spent. What stays is the one line
-        # doctor reads out — the machine converged, and why it had to
-        # be forced to.
-        echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') converged despite ${reasons} — deferred past 72h" > "$stamp"
+        # The stamp stays: the sync has not happened yet, and a retry
+        # after a failed one has to be forced as well.
+        echo "running despite ${reasons}: deferred past 72h"
         exit 0
     fi
+    mkdir -p "$(dirname "$stamp")"
     echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ${reasons}" >> "$stamp"
     : > "$marker"
-    exit 0
 fi
-rm -f "$stamp"
 "#;
 
 /// Doctor prints a `remote-add` for the same address, so a move here
@@ -3633,7 +3647,10 @@ fi
 if [ "${1:-}" = full ]; then
     "$brew" autoremove
     "$brew" upgrade
+    touch /home/linuxbrew/.linuxbrew/.kuma-synced-full
 fi
+# The flatpak sync's records, kept where the brew user can write.
+touch /home/linuxbrew/.linuxbrew/.kuma-synced
 "#;
 
 /// brew refuses to run as root; uid 1000 owns the prefix (brew's
@@ -3705,7 +3722,7 @@ Environment=HOME=/home/linuxbrew
 # mid-run. The gate runs as root (the + prefix) and passes the brew
 # marker explicitly; the sync, as the brew uid, reads it back.
 RuntimeDirectory=kuma-converge-gate-brew
-ExecStartPre=+/usr/libexec/kuma-converge-gate /sys/class/power_supply /var/lib/kuma/convergence-skipped /run/kuma-converge-gate-brew/skip
+ExecStartPre=+/usr/libexec/kuma-converge-gate /sys/class/power_supply /var/lib/kuma/brew-skipped /run/kuma-converge-gate-brew/skip /home/linuxbrew/.linuxbrew/.kuma-synced-full
 ExecStart=/usr/libexec/kuma-brew-sync full /run/kuma-converge-gate-brew/skip
 Restart=on-failure
 RestartSec=2min

@@ -74,7 +74,9 @@ an unmetered network first — and a wait is a deferral, not a pardon: a
 deferral older than 72 hours runs anyway, battery or metered or not.
 Every reason to wait is a reason about right now — a low battery, a
 metered line — and none of them ages into an excuse, so the laptop that
-lives in a bag converges on the timer's third day instead of never. The
+lives in a bag converges after about three days instead of never. If
+that run fails, its retries run too. Flatpak and brew each count their
+own 72 hours, and a count ends when that sync finishes in full. The
 72 hours is kuma's own, like the 20% battery threshold: there is no knob
 to turn, because a cap with an off switch is not a cap. Snapshots are
 outside this entirely — they are local and cheap, and a struggling

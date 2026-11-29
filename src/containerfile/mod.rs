@@ -4009,6 +4009,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
                     dir.path()
                         .join(format!("marker-{}", sysfs.file_name().unwrap().to_str().unwrap())),
                 )
+                .arg(dir.path().join("synced"))
                 .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
                 .env("STUB_ANSWER", &answer)
                 .output()
@@ -4045,15 +4046,19 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(stamped.contains("on a metered connection"), "{stamped}");
         // A guessed yes is a yes; unknown (0) and a failed read are not.
         std::fs::write(&answer, "u 3").unwrap();
-        assert!(run(&battery("Full", "80")).1.contains("metered"));
+        let (_, stamped) = run(&battery("Full", "80"));
+        assert_eq!(stamped.lines().count(), 2, "a second skip: {stamped}");
+        assert!(dir.path().join("marker-Full-80").exists());
         std::fs::write(&answer, "u 0").unwrap();
-        assert_eq!(run(&battery("Full", "80")), (0, String::new()));
+        assert_eq!(run(&battery("Full", "80")), (0, stamped), "running adds no skip");
+        assert!(!dir.path().join("marker-Full-80").exists(), "and leaves no marker");
         let stamp = dir.path().join("stamp-nobusctl");
         let nobusctl_path = "/usr/bin:/bin"; // coreutils, no stub: busctl is absent
         let out = Command::new(&gate)
             .arg(battery("Full", "80"))
             .arg(&stamp)
             .arg(dir.path().join("marker-nobusctl"))
+            .arg(dir.path().join("synced"))
             .env("PATH", nobusctl_path)
             .output()
             .unwrap();
@@ -4086,23 +4091,15 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         std::fs::write(&stamp, format!("{} on battery (12%)\n", iso("1 hour ago"))).unwrap();
         let (_, stamped) = run(&parked);
         assert_eq!(stamped.lines().count(), 2, "a young deferral appends: {stamped}");
-        assert!(!stamped.contains("converged despite"), "{stamped}");
         assert!(dir.path().join("marker-Discharging-12").exists(), "still deferred");
 
-        // The same state, three days later: the run is forced. The
-        // stamp is rewritten, not appended — the forced run is a run,
-        // so the deferrals it answers are spent and the clock restarts
-        // from it — and no marker is left, or the sync would skip the
-        // very run the gate decided to spend.
+        // The same state, three days later: the run is forced, and no
+        // marker is left, or the sync would skip it. The stamp stays as
+        // it was, so a retry of a sync that failed is forced too.
         std::fs::write(&stamp, format!("{} on battery (12%)\n", iso("3 days ago"))).unwrap();
-        let (code, stamped) = run(&parked);
-        assert_eq!(code, 0);
-        assert!(stamped.contains("converged despite on battery (12%)"), "{stamped}");
-        assert_eq!(
-            stamped.lines().count(),
-            1,
-            "the forced run resets the deferral clock: {stamped}"
-        );
+        let before = std::fs::read_to_string(&stamp).unwrap();
+        assert_eq!(run(&parked), (0, before.clone()));
+        assert_eq!(run(&parked), (0, before), "the retry is forced as well");
         assert!(
             !dir.path().join("marker-Discharging-12").exists(),
             "no marker, or the sync skips the run the gate forced"
@@ -4114,19 +4111,125 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let (_, stamped) = run(&parked);
         assert_eq!(stamped.lines().count(), 2, "an unparseable stamp defers: {stamped}");
 
-        // A proceed clears the skips it is about to answer.
+        // Running does not answer the skips, because the sync can still
+        // fail. A full sync that finished since the last one does, unless
+        // its time is in the future, which is a clock that was wrong.
         let stale = dir.path().join("stale-stamp");
         std::fs::write(&stale, "2026-09-01T00:00:00Z on battery (5%)").unwrap();
         std::fs::write(&answer, "u 0").unwrap();
-        let _ = Command::new(&gate)
-            .arg(battery("Full", "80"))
-            .arg(&stale)
-            .arg(dir.path().join("marker-stale"))
-            .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
-            .env("STUB_ANSWER", &answer)
-            .output()
-            .unwrap();
-        assert!(!stale.exists(), "convergence happening makes old skips stale");
+        let synced = dir.path().join("stale-synced");
+        let touch = |file: &std::path::Path, when: &str| {
+            assert!(Command::new("touch").args(["-d", when]).arg(file).status().unwrap().success());
+        };
+        let kept = || {
+            let out = Command::new(&gate)
+                .arg(battery("Full", "80"))
+                .arg(&stale)
+                .arg(dir.path().join("marker-stale"))
+                .arg(&synced)
+                .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
+                .env("STUB_ANSWER", &answer)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            stale.exists()
+        };
+        touch(&stale, "2 days ago");
+        assert!(kept(), "nothing has finished");
+        touch(&synced, "3 days ago");
+        assert!(kept(), "the last full sync came before the skip");
+        touch(&synced, "tomorrow");
+        assert!(kept(), "a time that has not come yet answers nothing");
+        touch(&synced, "1 day ago");
+        assert!(!kept(), "a full sync finished after the last skip");
+    }
+
+    /// Fifteen days on a metered connection, with each daily unit's own
+    /// gate line run an hour apart under a clock the test owns. A sync
+    /// that fails is retried two minutes later, as the units do. Returns
+    /// the days each one finished a sync.
+    fn metered_fortnight(failing_day: Option<i64>) -> std::collections::BTreeMap<String, Vec<i64>> {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            path
+        };
+        let gate = write("gate", CONVERGE_GATE_SCRIPT);
+        write("busctl", "#!/bin/sh\necho u 1\n");
+        write(
+            "date",
+            "#!/bin/sh\ncase \" $* \" in\n*\" -d \"*) exec /usr/bin/date \"$@\" ;;\n\
+             *) exec /usr/bin/date -d \"@$FAKE_NOW\" \"$@\" ;;\nesac\n",
+        );
+        let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap());
+        let dated = |file: &std::path::Path, now: i64| {
+            let status =
+                Command::new("touch").arg("-d").arg(format!("@{now}")).arg(file).status().unwrap();
+            assert!(status.success());
+        };
+
+        let mut finished = std::collections::BTreeMap::new();
+        for day in 0..15 {
+            for (offset, unit) in [(0, FLATPAK_SYNC_DAILY_SERVICE), (3600, BREW_SYNC_DAILY_SERVICE)]
+            {
+                let line = unit.lines().find(|l| l.starts_with("ExecStartPre=")).unwrap();
+                // The unit's own arguments, rehomed under the tempdir:
+                // whatever the two share there, they share here.
+                let args: Vec<_> = line
+                    .split(' ')
+                    .skip(1)
+                    .map(|arg| dir.path().join("root").join(arg.trim_start_matches('/')))
+                    .collect();
+                for arg in &args {
+                    std::fs::create_dir_all(arg.parent().unwrap()).unwrap();
+                }
+                let mut now = 1_700_000_000 + day * 86_400 + offset;
+                for attempt in 0..2 {
+                    let status = Command::new(&gate)
+                        .args(&args)
+                        .env("PATH", &path)
+                        .env("FAKE_NOW", now.to_string())
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                    if args[1].exists() {
+                        dated(&args[1], now);
+                    }
+                    if args[2].exists() {
+                        break;
+                    }
+                    if failing_day != Some(day) || attempt == 1 {
+                        if let Some(record) = args.get(3) {
+                            std::fs::write(record, "").unwrap();
+                            dated(record, now + 60);
+                        }
+                        let name = if offset == 0 { "flatpak" } else { "brew" };
+                        finished.entry(name.to_string()).or_insert_with(Vec::new).push(day);
+                        break;
+                    }
+                    now += 120;
+                }
+            }
+        }
+        finished
+    }
+
+    #[test]
+    fn neither_daily_sync_starves_the_other_on_a_metered_connection() {
+        let finished = metered_fortnight(None);
+        for name in ["flatpak", "brew"] {
+            assert_eq!(finished.get(name), Some(&vec![3, 7, 11]), "{name}: {finished:?}");
+        }
+    }
+
+    #[test]
+    fn a_forced_sync_that_fails_is_retried_and_not_skipped() {
+        let finished = metered_fortnight(Some(3));
+        assert_eq!(finished.get("flatpak"), Some(&vec![3, 7, 11]), "{finished:?}");
     }
 
     /// The gate is the timer's and never the verb's: structurally, not
@@ -4157,6 +4260,22 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // green having installed nothing.
         assert!(FLATPAK_SYNC_SCRIPT.contains("/run/kuma-converge-gate/skip"));
         assert!(BREW_SYNC_SCRIPT.contains("/run/kuma-converge-gate/skip"));
+
+        // The records are written by one program and read by others.
+        // Each side has to name the same file, and only a full sync may
+        // leave the one the gate believes.
+        for (script, daily, sync) in [
+            (FLATPAK_SYNC_SCRIPT, FLATPAK_SYNC_DAILY_SERVICE, &crate::inspect::SYNCS[0]),
+            (BREW_SYNC_SCRIPT, BREW_SYNC_DAILY_SERVICE, &crate::inspect::SYNCS[1]),
+        ] {
+            let gate = daily.lines().find(|l| l.starts_with("ExecStartPre=")).unwrap();
+            let args: Vec<_> = gate.split(' ').collect();
+            assert_eq!((args[2], args[4]), (sync.skipped, sync.synced_full));
+            let (_, full) = script.split_once("if [ \"${1:-}\" = full ]").unwrap();
+            let (full, after) = full.split_once("\nfi\n").unwrap();
+            assert!(full.trim_end().ends_with(&format!("touch {}", sync.synced_full)));
+            assert!(after.trim_end().ends_with(&format!("touch {}", sync.synced)));
+        }
     }
 
     #[test]
