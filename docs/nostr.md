@@ -1,281 +1,318 @@
-# The nostr layer
+# Nostr
 
-kumaOS can run a **bunker**: a small daemon that holds a nostr signing key
-and signs events for the apps you pair with it. Your phone's nostr app
-connects to the bunker and asks it to sign. Local programs can ask too,
-through a private socket. The point is that your key never has to live on
-your phone or inside every app that wants to use it.
+[Nostr](https://nostr.com/) is a network of social and other apps. Your
+account is a secret key. Anyone who has it can post as you, and you can't
+change it.
 
-The layer is **on by default** in kumaOS's own image: the baked
-declaration arms it, because the desktop's own features need it — the
-shell's signer draws dead without it. On by default does not mean
-created for you. The daemon never auto-provisions: with no vault it
-starts locked and touches no relay, and the key comes into existence
-only when you provision — the signer's first-run, or `kuma-nostr setup`
-below. That moment is the consent, and it is where you actually are.
+kumaOS has a signer that keeps your key on your computer. Apps ask it to
+sign things for you, so they never get the key itself. These apps can be
+on your computer, your phone or another device.
 
-The switch is the `[nostr]` section of your declaration, and the baked
-one carries it armed:
+**Never share your secret key.** It usually starts with `nsec1`. Your
+public key starts with `npub1`, and it's safe to share.
+
+## Turn it on
+
+Our niri image already has the signer turned on. In your own
+`kuma.toml`, it's off unless you add this:
 
 ```toml
 [nostr]
 enable = true
 ```
 
-Turning it off later is safe. The key lives in your login keyring and the
-pairings in the daemon's own state, both outside the system image, so an
-update or a re-enable finds everything where it was left.
+Then [build, switch and restart](using.md#build-your-system). The signer
+needs a desktop.
 
-The binaries and units ride in **every** image, enabled or not — the
-declaration's switch decides a systemd preset, not what gets shipped.
-The image also bakes the nostr git transport: `git clone nostr://…`
-(ngit and its `git-remote-nostr` launcher, pinned to the upstream
-release the image was built from) works out of the box on any machine
-carrying the layer, no manual install. The transport is inert until git
-meets a `nostr://` URL, and the doctor grades the pinned pair's
-presence and identity, so an image that predates it says so with the
-fix attached.
-That is what keeps "off" honest: a disabled layer is a preset pointing
-at units that exist, not an image that was built without them, and
-turning the switch on is a declaration change rather than a different
-recipe. The preset is not just a build-side fact either: a boot-time
-converger re-applies it on the booted machine (and `kuma sync` applies
-it on demand), so a disable delivered by an update takes the enable
-link with it at the next boot instead of pointing down at a unit that
-stays armed.
+Turning it on doesn't make a key. Until you [set up a key](#set-up-your-key),
+it stays locked and doesn't connect to the internet. Turning it off later
+doesn't delete your key or paired apps.
 
-`git clone htree://…` works too. The image has `git-remote-htree`, which
-is all git needs to clone and push, and the `htree` command. They come
-from a pinned [hashtree](https://github.com/mmalmi/hashtree) release,
-checked against its digest when the image is built, and the doctor
-checks them as well. No service is enabled. When you run `htree`, it
-looks for a newer version at most once a day and tells you if there is
-one. The image's copy changes only with the image, so to stop the check,
-turn off `auto_check` in the updater settings of `~/.hashtree/config.toml`.
-A copy in `~/.local/bin` is used instead of the image's.
+## Set up your key
 
-## Setup and pairing
-
-Setup happens once, on the machine:
+Press `Super + Ctrl + N` to open the signer, or run this in a terminal:
 
 ```console
-$ kuma-nostr setup        # asks whether to make a new key or import one
+$ kuma-nostr setup
 ```
 
-Then pair an app. From the desktop panel (`Mod+Ctrl+N`, the Pair tab) or
-from a terminal:
+You can make a new key or import one you already have. If you're already
+on Nostr and want to keep using that account, import its key.
+
+To import a key from a terminal, run:
 
 ```console
-$ kuma-nostr bunker --qr  # mints a pairing URI, as text and QR
-$ kuma-nostr connect '<uri>'  # or: pair a client's own nostrconnect:// invite
-$ kuma-nostr prompts      # what is waiting on you
+$ kuma-nostr import
+```
+
+kuma asks for the key and doesn't show it as you enter it. You can use a
+key that starts with `nsec1` or `ncryptsec1`, a hex key or a recovery
+phrase.
+
+**Next, [back up your key](#back-up-your-key).**
+
+## Pair an app
+
+Pairing lets an app ask your signer to sign things. You can start from
+either one.
+
+**To start from your computer,** open the signer's Pair tab, or run:
+
+```console
+$ kuma-nostr bunker --qr
+```
+
+Scan the QR code with the app, or copy the link that starts with
+`bunker://` into it. Each link works for one app, once. Make a new one
+for each app.
+
+**To start from the app,** copy its link that starts with
+`nostrconnect://`. Paste it into the Pair tab, or run this. Keep the
+quotes around the link:
+
+```console
+$ kuma-nostr connect '<uri>'
+```
+
+**Treat these links like passwords.** Only paste in a link from an app
+you trust. Pasting it approves the pairing.
+
+## Choose what each app can do
+
+New apps start at Ask. You can change an app's level in the signer:
+
+| Level | What happens |
+|---|---|
+| **Ask** | It asks you about each request. |
+| **Basic** | The app can post notes, repost, react and publish articles without asking. It still asks before anything sensitive, such as reading private messages, deleting things, or changing your profile or who you follow. |
+| **Trust** | **The app can do everything without asking.** Only use this for an app you trust completely. |
+
+`kuma doctor` lists apps set to Trust.
+
+To change a level in a terminal, find the app's public key, then set it:
+
+```console
+$ kuma-nostr apps
+$ kuma-nostr level <app> ask
+```
+
+## Answer requests
+
+When an app asks for something, you'll see a notification. Read the
+request before you approve it. If you don't answer within five minutes,
+it's refused. You can let kuma remember your answer for up to an hour.
+
+You can answer from a terminal too:
+
+```console
+$ kuma-nostr prompts
 $ kuma-nostr approve <id>
-$ kuma-nostr log          # what was asked, and how it went
+$ kuma-nostr deny <id>
 ```
 
-A pairing URI works for exactly one app, once. The first connect burns its
-secret, so mint a new URI for each app. If an app gives you a
-`nostrconnect://` invite instead, paste it into `connect`: pasting is the
-approval, and the handshake happens on the client's own relays. If that
-fails, the error says why: a missing secret, no relay, or a plaintext
-relay to a machine that is not yours.
+To see the last 500 log entries, run:
 
-The panel does all of this with buttons, and also feeds the bunker's
-keep-alive while you are using it and watches for new asks while it is
-open.
+```console
+$ kuma-nostr log
+```
 
-## What an app can do
+The log shows the kind of request and what happened. It doesn't include
+what your posts or messages say.
 
-Pairing gives an app the right to *ask*. It never hands over key material.
-What the app may sign is decided by the policy engine, and a newly paired
-app starts at the most careful level:
+## Back up your key
 
-- **Ask**: every real request pops a prompt naming the app and the act
-  ("Sign a note", "Update relay list"), with the event's content shown for
-  you to read. Sensitive requests get an extra cue. Nothing is signed
-  until you answer. An unanswered ask times out after five minutes and the
-  app gets the refusal.
-- **Basic**: the everyday social stuff signs without asking. Notes,
-  reposts, reactions, long-form. Anything sensitive still asks: profile
-  and follows, relay and mute lists, deletions (kind 5's and a blossom
-  `delete` authorization's alike, the same act wearing another kind),
-  every decrypt, private messages (NIP-04), and anything the safe list
-  does not name.
-- **Trust**: signs everything unattended. `kuma doctor` flags any app at
-  Trust by name, because a standing grant is the loudest thing in the
-  layer.
+**If you lose your key, nobody can get that account back.** Make an
+encrypted copy:
 
-If you approve an ask, you can let the same answer stand for an hour at
-most. That ceiling is built into the verb; nothing in the layer can create
-a longer-lasting grant. And if an app retries a request while you are
-still reading the first copy, the retries join it: one card, a count, one
-answer for everyone waiting.
+```console
+$ kuma-nostr export --output nostr-key.ncryptsec
+```
 
-Every decision lands in an activity log that survives restarts and keeps
-the last 500 entries. The record holds the method, the event kind, and the
-verdict, never the event's content. Read it from the panel's Activity tab
-or `kuma-nostr log`.
+Choose a passphrase of at least 16 characters, with letters and numbers.
+You'll need **both the file and its passphrase** to get your key back.
+Keep the file somewhere other than this computer, and save the passphrase
+in a password manager.
 
-## The key, and where it lives
+To import the key on another computer, or after you delete it from this
+one, run this and enter the passphrase:
 
-The key is stored in your login keyring (the same place your browser's
-certificates and wifi passwords go), wrapped with a passphrase (NIP-49,
-stored as `ncryptsec`). Honest footnote: the passphrase is stored next to
-the key, so today the wrapping adds nothing the keyring doesn't already
-provide. It exists so that switching to a vault with an independent
-passphrase later is a change of what fills the same file, not a migration.
+```console
+$ kuma-nostr import < nostr-key.ncryptsec
+```
 
-Your session unlocks the keyring when you log in, so the daemon comes up
-answering on its own. `kuma-nostr lock` drops the key from memory until
-`unlock` re-reads it. What the lock protects against is the narrow case: a
-guest at the keyboard, a script you didn't watch. It does not protect
-against someone already running as your user inside your unlocked
-session, and nothing running there could.
+**This needs kumaOS 45.9.0 or newer.** Older versions can't import this
+file, but the file itself is fine. Only one key can be set up at a time.
+Make sure that you have a backup and its passphrase before you delete
+the current key.
 
-### When the keyring itself comes up locked
+## Remove an app
 
-Rare, but it has a shape: the greeter's PAM unlocks the keyring at
-login, and the session's keyring service then adopts that unlocked
-daemon and owns the bus name. If the adopt loses that race — a locked
-daemon won the name first, or the adopt's watch restarted after an
-abort and its fresh adopt is locked by birth — the name your session
-talks to is a locked one, and `kuma-nostr unlock` cannot help, because
-it re-reads the vault through the keyring rather than opening the
-keyring. The doctor names this explicitly when it sees it ("the
-session's keyring itself came up locked"). The fix is a two-step
-bootstrap only you can run, because the password is yours:
+| To | Use |
+|---|---|
+| block an app | `kuma-nostr revoke <app>` |
+| let a blocked app pair again, with a new link | `kuma-nostr unrevoke <app>` |
+| forget an app, so it can pair again with a new link | `kuma-nostr delete <app>` |
+
+**If you don't trust an app anymore, use `revoke`.** Use its public key
+from `kuma-nostr apps` in place of `<app>`.
+
+If someone else might have seen a pairing link you haven't used, this
+cancels all unused links and makes a new one:
+
+```console
+$ kuma-nostr rotate
+```
+
+## Lock the signer
+
+The signer unlocks when you sign in to your computer. To lock it, run:
+
+```console
+$ kuma-nostr lock
+```
+
+To unlock it again:
+
+```console
+$ kuma-nostr unlock
+```
+
+You can also make it [lock itself after a set time](configuration.md#nostr).
+Locking doesn't delete your key or paired apps.
+
+## Delete your key
+
+**This deletes the key from this computer and unpairs every app.**
+[Back it up](#back-up-your-key) first. Without `--yes`, this only shows
+what would happen:
+
+```console
+$ kuma-nostr destroy
+```
+
+To delete it:
+
+```console
+$ kuma-nostr destroy --yes
+```
+
+## Fix problems
+
+### If it won't unlock
+
+Run `kuma doctor`. If it says that **the session's keyring itself came up
+locked**, save your work, sign out, and sign in with your password.
+
+If that doesn't work, you can restart the keyring yourself. This can
+interrupt other apps that use saved passwords, so close them first:
 
 ```console
 $ systemctl --user stop 'dbus-:1.2-org.freedesktop.secrets@*.service'
-$ printf '%s' 'your login password' | gnome-keyring-daemon --unlock --components=secrets
+$ read -rsp 'Login password: ' KEYRING_PASSWORD; echo
+$ printf '%s' "$KEYRING_PASSWORD" | gnome-keyring-daemon --unlock --components=secrets
+$ unset KEYRING_PASSWORD
+$ kuma-nostr unlock
 ```
 
-The first step removes the locked instance from the bus (`--unlock`
-refuses to act while any secret service is running); the second starts a
-fresh daemon and unlocks the login keyring as part of the bootstrap —
-the PAM path in miniature. Then `kuma-nostr unlock` works, because the
-keyring it reads through is open. Note the `printf '%s'` shape: no
-trailing newline, because the daemon reads the password verbatim. If
-this happens on more boots than the one that named the bug, say
-something — the adopt's watch exists so a dead or locked name-holder
-is replaced within seconds, not a session-long condition.
+The second line only works in bash. **If you use another shell, such as
+fish, run `bash` first.** It keeps your password out of your command
+history. When you're done, run `exit` to go back to your usual shell.
 
-You can also arm an inactivity lock: give the daemon a window (an hour at
-minimum) with `--inactivity-lock-secs`, and it locks itself when nothing
-has used or fed it for that long. This is off by default. Starting the
-daemon again starts a fresh window.
+### If it can't read your paired apps
 
-One more thing worth knowing: the bunker's key is whichever road you
-took at setup. By default the layer generates a key that exists nowhere
-else (machine-local, tied to nothing about you) and to a relay
-operator that makes the bunker pseudonymous. If you imported an
-identity you already hold, the bunker signs as that identity, and its
-npub is yours.
+The signer keeps your paired and blocked apps in
+`~/.local/state/kuma-nostr/apps.json`. If it can't read that file, it
+leaves it alone. Until you fix this, no apps can use the signer or pair
+with it. `kuma-nostr status` and `kuma doctor` both tell you.
 
-## Removing an app
-
-Three verbs, two outcomes:
-
-- `revoke` tombstones the pairing. The app is refused whatever it sends,
-  the record stays so it can't sneak back with a cached secret, and
-  `unrevoke` lets it pair again with a freshly minted URI (the original
-  burned on first use). Until it does, its requests are still refused,
-  after a restart as well. It keeps the level it had.
-- `delete` removes the record outright. A fresh URI can pair the same app
-  again.
-- An app's own `logout` is a delete the app asked for.
-
-A known app that reconnects is recognized by its identity, so a client
-restarting doesn't need a new URI. `rotate` invalidates every outstanding
-pairing URI at once, for the moment you think one leaked.
-
-### When the pairing list cannot be read
-
-The apps you paired and revoked are in
-`~/.local/state/kuma-nostr/apps.json`. If the daemon cannot read that
-file when it starts, it leaves the file alone. No app is paired and none
-can pair, because a new pairing could be an app you revoked.
-`kuma-nostr status` and `kuma doctor` both say so.
-
-If you can, repair the file or restore a copy, then restart the daemon
-with `systemctl --user restart kuma-nostrd.service`.
-
-To start over instead:
-
-1. Run `kuma-nostr rotate`. Starting over forgets which apps you
-   revoked, and this stops them from using an old pairing link.
-2. Move the file away:
-   `mv ~/.local/state/kuma-nostr/apps.json ~/apps.json.damaged`
-3. Restart the daemon, then pair your apps again.
-
-## What a relay sees
-
-Relays only ever carry signing requests and answers (kinds 24133 and
-24135), and every payload is end-to-end encrypted (NIP-44). A relay
-operator can see which app asked which bunker, how often, and how big.
-They never see your feed, your profile, or what was signed.
-
-Relays you declare are the bunker's roads: `wss://` for the outside
-world, `ws://` for loopback only, and a declaration asking for plaintext
-to the public internet is refused at build time. Absent a list, the
-project's public relay at `wss://relay.nip46.com` is the **fallback
-road** every image ships with — that is what makes a fresh install
-pairable from anywhere with nothing configured — and its operator lives
-under the same metadata rule as any other relay. `relays = []` is the
-**local-only spelling**: a bunker whose roads are the machine's own,
-nothing off-site able to reach it.
-
-The local loopback relay is opt-in (`[nostr.relay]`), for desktop apps
-that should pair with nothing leaving the house, and `serve` is its
-tailnet face: the exposure switch, `wss://` over tailscale, its own
-declaration choice and never an inference. The relay's unit carries the
-same sandbox as the daemon's, with a lower memory ceiling
-(`MemoryMax` 256M).
-
-## What the sandbox bounds
-
-The daemon runs as a regular user service under your graphical session,
-inside the full systemd sandbox: no new privileges, read-only system and
-home, one writable directory for its own state, a reduced syscall filter,
-no capabilities, and a memory ceiling (`MemoryMax` 512M) — a session
-daemon that runs for weeks fails its own bugs loudly instead of quietly
-eating the desktop. It answers on a socket at
-`$XDG_RUNTIME_DIR/kuma-nostr.sock`, mode 0600, and any peer whose uid
-isn't yours is dropped before its first byte. Reaching the socket buys a
-program the right to ask. The policy engine still decides.
-
-## Losing the key
-
-The vault's key is the whole identity. `destroy` deletes it, and so does
-losing the disk. What that costs depends on which road you took at
-setup. A generated key is disposable by design: run `kuma-nostr setup`
-again, pair your apps again, and the new npub is as good as the old
-one. An imported identity is not replaceable at all: posts, followers,
-and history are gone with the key.
-
-Either way, the bunker's key is unrelated to the image signing key, to
-disk encryption, and to your account password. Its loss costs the
-identity and nothing else on the machine.
-
-So before destroying the vault, or right after importing an identity
-you care about, make the backup:
+If you can, repair the file or restore an older copy. An older copy may
+not have apps you've blocked since then, so check the list afterward.
+Then restart the signer:
 
 ```console
-$ kuma-nostr export --output ~/backups/nostr-identity.ncryptsec
+$ systemctl --user restart kuma-nostrd.service
 ```
 
-The daemon wraps the key fresh under a passphrase you choose: 16 or
-more characters, letters and digits, because a file that has left the
-machine is defended by its passphrase alone. The file is created 0600
-and never overwritten, so a second export refuses to clobber the first.
-Put it somewhere off the machine: a password manager, a USB stick, or
-anywhere in your home that the `[backup]` restic repository already
-carries offsite, encrypted. `kuma-nostr import` reads the file back, on
-this machine or the next.
+If you can't, start a new list. **This forgets which apps you've paired
+and blocked.**
 
-Destroy itself stays unrecoverable by design, and its warning means
-what it says. The export is how you walk through the point of no return
-on purpose. `kuma-nostr import` brings the file back — on this machine
-or the next — but it reads the ncryptsec from standard input with the
-passphrase on the next line, not from a filename: pipe it in
-(`kuma-nostr import < backup.ncryptsec` still asks for the passphrase).
+1. Cancel any unused pairing links, so a blocked app can't use one:
+
+   ```console
+   $ kuma-nostr rotate
+   ```
+
+2. Move the old file out of the way:
+
+   ```console
+   $ mv ~/.local/state/kuma-nostr/apps.json ~/apps.json.damaged
+   ```
+
+3. Restart the signer, then pair the apps you still trust:
+
+   ```console
+   $ systemctl --user restart kuma-nostrd.service
+   ```
+
+## Use Nostr and hashtree with Git
+
+Every kumaOS image has [ngit](https://ngit.dev/) and
+[hashtree](https://github.com/mmalmi/hashtree), even if the signer is
+off. Git can clone from links that start with `nostr://` or `htree://`:
+
+```console
+$ git clone nostr://<address>
+$ git clone htree://<address>
+```
+
+The system includes a set version of both, and they change when it does.
+If you have your own copy in `~/.local/bin`, it's used instead. When you
+run `htree`, it checks for a new version up to once a day. To turn that
+off, set `auto_check` to `false` in the updater settings in
+`~/.hashtree/config.toml`.
+
+## Technical details
+
+### Where your key is stored
+
+Your key is in your login keyring, with your other saved passwords. It's
+also encrypted with a passphrase using NIP-49, but that passphrase is in
+the keyring too. **So the keyring is what protects your key.** Locking
+the signer removes the key from its memory. It doesn't protect you from a
+program that's running as you while the keyring is unlocked.
+
+### What relays can see
+
+Apps on other devices reach your signer through a server called a relay.
+By default, that's `wss://relay.nip46.com`, which this project runs.
+
+Requests and replies are encrypted with NIP-44, so a relay can't see what
+you're signing. It can see the public keys of the app and the signer, how
+often they connect, and how much they send. If you imported your key, the
+signer uses that account's public key. People may already know that it's
+yours.
+
+You can choose other relays with [`relays`](configuration.md#nostr). To
+use only the relay on your computer:
+
+```toml
+[nostr]
+enable = true
+relays = []
+
+[nostr.relay]
+enable = true
+```
+
+Apps on other devices can't connect through this relay unless you share
+it through Tailscale. To share it, add `tailscale` to `packages.rpm` and
+`tailscaled.service` to `services.enable`. Then add `serve = true` under
+`[nostr]`. This only changes your own relays. An app that pairs using a
+`nostrconnect://` link can still use the relays in that link.
+
+### How the signer is protected
+
+The signer runs as you, not as root. It can't use more than 512 MB of
+memory, change the system, or save files outside its own folder. Programs
+on your computer connect to it at `$XDG_RUNTIME_DIR/kuma-nostr.sock`. It
+refuses connections from other accounts.

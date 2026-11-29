@@ -1,206 +1,159 @@
-# What a desktop contains
+# The desktop
 
-Choosing a desktop installs a set of packages you did not name. This page
-lists both sets and explains the choices that are not obvious.
+The kumaOS desktop uses [niri](https://github.com/niri-wm/niri) to
+arrange your windows. [kumaUI](https://github.com/Letdown2491/kumaUI)
+adds the top bar, app menu, notifications, settings, login screen and
+lock screen.
 
-For the exact list any declaration produces, run `kuma generate` and read
-the `dnf install` line. That is the authority; this page explains it.
+In niri, your windows are in a row that can be wider than your screen.
+When you open a window, the others don't shrink. You scroll along the row
+to get to them. You can also have several rows, called workspaces, one
+above the other.
 
-## Three layers, two owners
+## Keyboard shortcuts
 
-An image is built in layers, and they are not all curated by the same
-hand:
+`Super` is usually the key with the Windows logo. The shortcut list on
+your screen may call it `Mod`.
 
-1. **Fedora's minimal bootc core.** Kernel, systemd, bootc, dnf. Fedora
-   maintains it; kuma includes it unmodified.
-2. **kuma's base.** Networking, firmware, and the handful of things any
-   real machine needs: `shadow-utils`, `sudo`, `chrony`, `openssh-server`,
-   `authselect`, `passwd`, `cryptsetup`, `fwupd`. See
-   [where the base system comes from](concepts.md#where-the-base-system-comes-from).
-3. **The desktop set.** Everything below.
-
-## The line between a desktop and your declaration
-
-A curated desktop holds session infrastructure; applications belong in
-`packages.flatpak`. The reason is reversibility. Delete a line from your
-declaration and the next convergence uninstalls it. A package in a
-desktop set has no opt-out. The full argument is in [why a desktop
-installs things you did not name](concepts.md#why-a-desktop-installs-things-you-did-not-name).
-
-## niri
-
-Hand-assembled, because niri is a window manager rather than a desktop.
-It requires nothing beyond itself, so every part of a working session is
-named explicitly. Most of that session is now one program: kuma-shell,
-built from the kumaui tree and shipped in the image, draws the bar,
-notifications, wallpaper, lock screen, control centre and Nostr Signer.
-Before that, kuma assembled seven separate tools that agreed on colour
-and nothing else.
-
-| | |
+| Press | To |
 |---|---|
-| Session | `niri`, `xwayland-satellite`, `greetd`, `kuma-greeter` (tuigreet kept as the comment-swapped fallback) |
-| Shell | `kuma-shell` (bar, notifications, wallpaper, idle, lock, control centre, Nostr Signer) |
-| Terminal and files | `kuma-files` (Koguma, the file manager), `file-roller`, `poppler-utils` (the pdf claim's rasterizer), `gvfs` (+ fuse, mtp, smb), `udiskie`, `7zip`, `unar`; the terminal is `kuma-term`, baked with the image, not packaged |
-| Portals | `xdg-desktop-portal-gtk`, `xdg-desktop-portal-gnome` |
-| Audio | `pipewire`, `pipewire-pulseaudio`, `wireplumber`, `pavucontrol` |
-| Graphics | `mesa-dri-drivers`, `mesa-vulkan-drivers`, `vulkan-loader` |
-| Hardware | `NetworkManager-wifi`, `NetworkManager-tui`, `wpa_supplicant`, `bluez`, `blueman`, `brightnessctl`, `power-profiles-daemon` |
-| Printing and discovery | `cups`, `system-config-printer`, `avahi`, `nss-mdns` |
-| Screen and clipboard | `grim`, `slurp`, `swappy`, `wf-recorder`, `wl-clipboard` |
-| Session glue | `polkit`, `mate-polkit`, `dconf`, `gnome-keyring`, `xsettingsd`, `xdg-user-dirs`, `firewalld`, `flatpak`, `desktop-file-utils`, `fprintd` |
-| Fonts and icons | sans, mono, emoji, CJK, Font Awesome (free and brands), `adwaita-icon-theme`, `adw-gtk3-theme` |
+| `Super + D` | open the app menu |
+| `Super + T` | open a terminal |
+| `Super + S` | open settings |
+| `Super + Q` | close a window |
+| `Super + Left` or `Right` | go to the window on the left or right |
+| `Super + Ctrl + Left` or `Right` | move the window left or right |
+| `Super + Page Up` or `Page Down` | go to the workspace above or below |
+| `Super + 1` to `9` | go to that workspace |
+| `Super + O` | see all your windows and workspaces |
+| `Super + F` | make the window as wide as the screen |
+| `Super + Shift + F` | make the window full screen |
+| `Super + Print Screen` | take a screenshot of part of the screen, then draw on it |
+| `Super + Alt + R` | record the screen |
+| `Super + Alt + L` | lock the screen |
+| `Super + Shift + E` | sign out |
+| `Super + Shift + /` | see the list of shortcuts |
 
-The control centre owns the everyday cases: bluetooth, audio, brightness.
-The power button in its header offers lock, log out, suspend, reboot and
-shut down. The separate settings tools stay for what it does not reach:
-`nm-connection-editor` for wifi, a VPN or a static route; `pavucontrol`
-for per-application audio routing; `system-config-printer` for printers.
-All of that is machine state, not system definition: the declaration
-describes what a machine is, and picking a network is not that.
+## Settings
 
-**The shell is supervised, because everything that locks runs through
-it.** Idle lock, `Super+Alt+L`, and locking before suspend are all the
-shell's job. So it runs as a systemd user service that restarts if it
-stops, not as a one-shot spawn that could vanish quietly. `kuma doctor`
-checks that it is running and that its idle watcher is alive.
+Press `Super + S` for settings. You can change Wi-Fi, Bluetooth, sound
+and brightness from the top bar.
 
-The idle defaults are: lock at 15 minutes, screens off a minute later,
-lock before sleep. Change them in the settings panel or in
-`~/.config/kuma-shell/config.toml` under `[idle]` (a `0` disables a
-clause). `kuma doctor` reads the same file, so it reports your actual
-timeouts, and treats a deliberately disabled lock as a choice rather
-than a failure. The one failure it cannot repair is a compositor without
-the idle protocol or a dead Wayland connection; the journal says so, and
-the doctor reports exactly what the journal says.
+There are also separate apps for:
 
-One guard worth knowing: if the shell is not running when the machine
-goes to sleep, the session ends instead of suspending. A session with no
-shell has no lock screen, and sleeping into one means an unlocked
-machine in a bag.
+- **VPNs and advanced networking:** run `nm-connection-editor` in a
+  terminal
+- **Sound for each app:** Volume Control (`pavucontrol`)
+- **Printers:** Print Settings (`system-config-printer`)
 
-**The desktop's look comes from the image.** The shell's defaults are
-compiled in, and your choices live in `~/.config/kuma-shell/config.toml`.
-The shell reads that file; the image never writes it. What kuma bakes is
-the default, and what you change is yours.
+Your desktop settings are in `~/.config/kuma-shell/config.toml`. Changes
+you make to your displays are in `~/.config/niri/local.kdl`. You can put
+your own niri settings there too. System updates don't change either
+file.
 
-**The terminal is baked, and the GTK apps follow the image's palette.**
-kuma-term ships inside the image beside the shell and Koguma. The
-terminal, pavucontrol and the rest match the shell's palette: the image
-also ships `adw-gtk3-theme` for GTK3 applications; stock Adwaita
-ignores the colour names a palette can set.
+### Screen locking
 
-GTK4 applications do not follow, which on a kuma machine mostly means
-flatpaks. libadwaita ignores a user stylesheet that redefines its
-palette, so they keep their own dark theme.
+By default, the screen locks after 15 minutes and turns off a minute
+later. It also locks before the computer goes to sleep. You can change
+this in settings. `kuma doctor` checks that locking works.
 
-The bar carries state and little else. `Mod+Shift+/` lists every bind
-the session has. Two binds a previous shell owned, `Mod+Ctrl+V` for
-clipboard history and `Mod+Ctrl+W` for the wallpaper picker, have no
-panel yet.
+If the desktop stops working, kumaOS restarts it. If it isn't running
+when the computer is about to sleep, **kumaOS signs you out instead, and
+anything you haven't saved is lost**. Otherwise, the computer could wake
+up unlocked.
 
-`Mod+D` opens the launcher. Your applications are in it, and so are
-kuma's own verbs, the same desktop entries on every desktop kuma builds.
-See [kuma in your launcher](concepts.md#kuma-in-your-launcher).
+### Colors
 
-## COSMIC
+Apps that use GTK 3 follow the desktop's colors. Newer GTK 4 apps,
+including many from Flathub, use their own.
 
-**COSMIC is deprecated.** It still works, but a later release will remove
-it ([#139](https://github.com/Letdown2491/kumaOS/issues/139)). Use
-`desktop = "niri"` instead.
+## What's included
 
-COSMIC is experimental. It is built on every push like every other
-example, so it compiles and its build-time checks run, and it does boot.
-What it does not get is niri's verification: the checks that install
-kuma to a disk, boot it, and question the running machine run against
-niri on every change, and against COSMIC when someone remembers.
+| For | What you get |
+|---|---|
+| Files | Koguma (`kuma-files`) |
+| Terminal | Higuma (`kuma-term`) |
+| Checking what's using your computer | Kamuy (`kuma-monitor`) |
+| Zip files and other archives | File Roller |
+| Screenshots and recordings | grim, slurp, swappy and wf-recorder |
+| Bluetooth | Blueman |
+| Phones, USB drives and shared folders | GVfs and udiskie |
 
-The set is much shorter, because COSMIC curates itself. `cosmic-session`
-hard-requires the coherent desktop: compositor, panel, applets,
-settings, files, terminal, notifications, OSD, screenshot, portal,
-fonts. So kuma names the session plus the hardware enablement a desktop
-lives on, and little else.
+It also has support for sound, graphics, printers, fingerprint readers
+and fonts for many languages. Zen Browser and the Celluloid video player
+come from Flathub, and they're in our niri example. You can remove them
+from your `kuma.toml`.
 
-The additions worth knowing: `cosmic-edit`, because the default dock
-pins it and the session does not require it, so without it the pin is
-dead. `pipewire`, because the session requires the client library but
-nothing pulls the daemon. And `udisks2`, because `cosmic-files` mounts
-removable media through it directly.
+To see every package in your system, look for the `dnf install` lines in:
 
-`cosmic-store` is deliberately absent. A store is an application, so
-which one a machine gets is the declaration's call.
-
-## Why these are here
-
-Most of a desktop set is unsurprising. These are not, and each one is a
-failure someone had to diagnose:
-
-- **`gnome-keyring-pam`** unlocks the login keyring at login. It is a
-  separate subpackage that nothing depends on, and the greeter's PAM
-  lines skip a missing module in total silence. Without it, login
-  succeeds, nothing is logged, and every keyring-using app prompts on
-  launch forever.
-- **`fprintd` and `fprintd-pam`** satisfy the vendor PAM stacks'
-  fingerprint module. Fedora's stacks call `pam_fprintd` un-prefixed,
-  and a missing module is not skipped — every `sudo` and every
-  lock-screen conversation logged `unable to dlopen pam_fprintd.so`
-  (45.7.2 and before). The module is a subpackage, the same split
-  `gnome-keyring` makes: the daemon alone satisfies nothing, and the
-  first 45.7.3 candidate shipped `fprintd` without `fprintd-pam` and
-  kept the noise. Both together are the Fedora default posture, and
-  machines whose readers have an enabled driver gain fingerprint
-  unlock for free.
-- **`nss-mdns`** is what makes `.local` names and driverless printer
-  discovery actually resolve. `avahi` alone announces without resolving.
-- **`zram-generator-defaults`** carries the config that activates zram.
-  The base ships the generator without it, so the desktop would have
-  zero swap and the OOM killer would take windows under memory pressure.
-  Note the limit: zram is swap *in memory*, so it cannot hold a copy of
-  memory. Hibernating needs a file on a disk, which is what `kuma
-  hibernate` makes.
-- **`glibc-langpack-en`** provides real locale data. The base ships
-  `glibc-minimal-langpack`, so `en_US.UTF-8` fails to resolve and
-  anything formatting a date or number falls back to C.
-- **`mesa-vulkan-drivers`** and **`vulkan-loader`**: OpenGL drivers
-  alone strand every Vulkan application on software rendering.
-- **`fontawesome-fonts-all`** pulls both Font Awesome faces. The shell
-  bundles its own icon font, but flatpaks and GTK applications still
-  reach for these glyphs and render empty boxes without them. It is
-  named instead of the two faces directly because their package names
-  carry a major version that changes under you; this one does not.
-- **`google-noto-sans-cjk-vf-fonts`**, because the default sans is
-  latin-only and CJK pages render as empty boxes.
-- **the color emoji face is vendored, not packaged.** Fedora's noto-emoji
-  packaging switched to the COLRv1 format in April 2025, which the GPUI
-  renderers (shell, greeter, Koguma, kuma-term) cannot rasterize, so every
-  emoji drew as an empty box. The image bakes the bitmap (CBDT) build,
-  pinned in `assets/noto-emoji/`, beside the packaged faces, which remain
-  for every renderer that is not GPUI. See `assets/CREDITS.md`.
-- **`avahi`** is named rather than assumed. It used to arrive with
-  fedora-bootc by luck, and kuma's composed base does not carry it.
-- **the portal routing is pinned by interface, not left to ordering.**
-  niri's own `niri-portals.conf` resolves the portal backends with a
-  `default=gnome;gtk` fallback, and that implicit route worked — until
-  it mattered. The derived `/etc/xdg-desktop-portal/niri-portals.conf`
-  names the backends outright: FileChooser to gtk (the gnome backend
-  advertises the interface but delegates it to a package the image does
-  not ship), ScreenCast and RemoteDesktop to gnome (which implements
-  both, through niri's Mutter interface support). Each pin is guarded by
-  a build-failing grep of the `.portal` file it names, because the pin
-  is only as good as the backend's advertisement — if an update drops
-  or renames an interface, the build says so instead of routing the
-  camera and the screen to a backend that cannot serve them.
+```console
+$ kuma generate
+```
 
 ## What you can change
 
-**You can add.** `packages.rpm` layers anything from Fedora's repos on
-top of the desktop set.
+You can add Fedora packages with [`packages.rpm`](configuration.md#packages).
+**You can't remove packages that come with the desktop.** We try to only
+include what it needs to work, and most apps come from Flathub, so you
+can remove those.
 
-**You cannot subtract.** There is no `rpm_exclude` and no per-desktop
-opt-out, so a package in a desktop set is in your image. If you want a
-desktop without blueman, the only route today is a fork.
+PackageKit isn't included because it can't install packages on kumaOS.
+The localsearch file indexer isn't included because nothing uses it.
 
-That is a real limit rather than an oversight, and it is why the
-boundary is drawn where it is: everything kuma cannot let you remove is
-something a session needs in order to work, and everything else is left
-to your declaration, where deleting a line is enough.
+## Why these are here
+
+It isn't obvious why the desktop needs some of these packages:
+
+- **`gnome-keyring-pam`** opens your saved passwords when you sign in.
+  Without it, apps would keep asking you to unlock them.
+- **`fprintd` and `fprintd-pam`** are for fingerprint readers. Fedora's
+  sign-in settings also expect them, and log errors if they're missing.
+- **`avahi` and `nss-mdns`** find printers and other devices on your
+  network, including names that end in `.local`. You need both.
+- **`zram-generator-defaults`** compresses memory when it's almost full,
+  so apps are less likely to be closed. It can't be used for hibernation.
+- **`glibc-langpack-en`** adds English formats for dates and numbers.
+- **`mesa-vulkan-drivers` and `vulkan-loader`** let apps that use Vulkan
+  use your graphics card.
+- **`fontawesome-fonts-all`** has icons that some apps need. Without it,
+  they show empty boxes.
+- **`google-noto-sans-cjk-vf-fonts`** has Chinese, Japanese and Korean
+  characters. Without it, they show as empty boxes.
+- **`ddcutil`** can control settings on external monitors, such as
+  brightness.
+- **`upower`** reports battery levels.
+- **`playerctl`** controls music and videos.
+- **`libnotify`** lets scripts show notifications.
+- **`poppler-utils`** lets Koguma show PDFs.
+- **`spice-vdagent`** lets some virtual machines share the clipboard with
+  the computer they run on.
+- **`libatomic`** is a library that some programs need to start.
+- **`fastfetch`** shows information about your computer in a terminal.
+
+kumaOS also includes its own emoji font, because kumaUI can't show the
+one in Fedora. [CREDITS.md](../assets/CREDITS.md) has more about it.
+
+Apps ask the desktop for things like choosing a file or sharing the
+screen. kumaOS picks which program handles each one, because niri's
+default settings could choose one that doesn't work. If one of those
+programs stops supporting what we need, the build fails.
+
+## COSMIC
+
+**COSMIC is deprecated, and a later version will remove it**
+([#139](https://github.com/Letdown2491/kumaOS/issues/139)). We recommend
+niri for new computers.
+
+`desktop = "cosmic"` still works for now, but we don't publish an image
+for it. We check that it builds, but it gets much less testing than niri.
+On an installed computer, change its keyboard layout in COSMIC's
+settings.
+
+If you already use COSMIC, you don't need to change anything yet. We'll
+write and test steps for moving to niri before we remove it.
+
+## No desktop
+
+Leave `desktop` out of your `kuma.toml`. You'll get a smaller system that
+you use from a text screen. It has no login screen or graphical apps, and
+it can't use the Nostr signer.

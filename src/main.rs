@@ -6828,17 +6828,23 @@ mod tests {
     fn every_documented_command_parses_against_this_cli() {
         use clap::Parser;
         let mut checked = 0;
-        for doc in ["docs/install.md", "docs/getting-started.md", "README.md"] {
+        for doc in crate::config::GUIDES.iter().chain(&["README.md"]) {
             for cmd in crate::config::documented_commands(doc) {
-                let mut words = cmd.split_whitespace();
+                // Up to a pipe or a redirect, which are the shell's.
+                let mut words =
+                    cmd.split_whitespace().take_while(|w| !["|", ">", "<"].contains(w)).peekable();
+                words.next_if_eq(&"sudo");
                 // The docs also give curl, dd, chmod and cargo, which are
                 // not kuma's to validate.
                 if words.next() != Some("kuma") {
                     continue;
                 }
                 let argv: Vec<&str> = std::iter::once("kuma").chain(words).collect();
-                if let Err(e) = super::Cli::try_parse_from(&argv) {
-                    panic!("{doc} tells somebody to run `{cmd}`, which this kuma rejects:\n{e}");
+                match super::Cli::try_parse_from(&argv) {
+                    Err(e) if e.kind() != clap::error::ErrorKind::DisplayVersion => {
+                        panic!("{doc} tells somebody to run `{cmd}`, which this kuma rejects:\n{e}")
+                    }
+                    _ => {}
                 }
                 checked += 1;
             }

@@ -636,6 +636,21 @@ fn bunker_verb_render(value: &serde_json::Value, qr: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// The same check main.rs makes of `kuma`'s commands, for these.
+    #[test]
+    fn every_documented_nostr_command_parses() {
+        let page = include_str!("../docs/nostr.md");
+        let mut checked = 0;
+        for cmd in page.lines().filter_map(|line| line.trim().strip_prefix("$ kuma-nostr")) {
+            let args = cmd.split_whitespace().take_while(|w| !["|", ">", "<"].contains(w));
+            if let Err(e) = Cli::try_parse_from(std::iter::once("kuma-nostr").chain(args)) {
+                panic!("docs/nostr.md has `kuma-nostr{cmd}`, which is refused:\n{e}");
+            }
+            checked += 1;
+        }
+        assert!(checked > 10, "expected more commands in docs/nostr.md, found {checked}");
+    }
+
     /// Read by the daemon's own parser, because it skips a field it
     /// doesn't expect: a passphrase in the wrong place just vanished.
     #[test]

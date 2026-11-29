@@ -134,7 +134,7 @@ ready.
 
 **You're done.** You can start using your computer. When you want to add
 apps or change the system, go to
-[Getting started](getting-started.md#5-describe-the-machine).
+[Using kumaOS](using.md).
 
 ## Moving from another Linux system
 
@@ -153,7 +153,7 @@ You'll need to install kumaOS from scratch, which erases the disk:
    Don't replace its hidden settings folders with the old ones. Copy only
    the settings you need.
 5. Install your apps again, or
-   [add them to your file](getting-started.md#5-describe-the-machine).
+   [add them to your file](using.md#make-your-own-kumatoml).
 
 ### From Bluefin, Bazzite, Silverblue or similar
 

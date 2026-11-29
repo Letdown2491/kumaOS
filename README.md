@@ -62,8 +62,9 @@ $ kuma build
 $ kuma switch --yes
 ```
 
-[Getting started](docs/getting-started.md) goes through this step by
-step, and the [example file](examples/niri.toml) has more settings.
+[Using kumaOS](docs/using.md) goes through this step by step, and the
+[settings reference](docs/configuration.md) lists everything you can put
+in the file.
 
 ## The desktop
 
@@ -79,39 +80,35 @@ remove it. Leave out `desktop` if you don't want one.
 
 ## Build it on another Linux system
 
-You don't need kumaOS to build it. The `kuma` command also runs on other
-64-bit Intel and AMD Linux systems. You'll need
-[podman](https://podman.io/) to build:
+You don't need kumaOS to build it. `kuma` also runs on other 64-bit Intel
+and AMD Linux systems, and uses [Podman](https://podman.io/) to build.
+Start by
+[downloading kuma](https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl),
+then follow [Building your own image](docs/building.md). That guide
+covers the other programs you need, including
+[kumaUI](https://github.com/Letdown2491/kumaUI) for the niri desktop.
 
-```console
-$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
-```
-
-Every build also needs the `kuma-nostrd`, `kuma-nostr` and `nip46-relay`
-programs from the same release.
-[Getting started](docs/getting-started.md#5-describe-the-machine) shows
-how to install all four. The niri desktop also needs
-[kumaUI](https://github.com/Letdown2491/kumaUI), which isn't in the
-release downloads. Build the version your copy of kuma asks for. Its
-programs, launchers and icons must be in the same folder as `kuma`.
-
-Don't put another copy of `kuma` on a kumaOS computer. It already has one.
+If you already use kumaOS, don't install another copy of `kuma`.
 
 ## Documentation
 
 **Using kumaOS**
 
 - [Install kumaOS](docs/install.md)
-- [Getting started](docs/getting-started.md): change your system, update
-  it, and recover from problems
+- [Using kumaOS](docs/using.md): install apps, change your system and
+  update it
 - [The desktop](docs/desktops.md)
+- [Backups and recovery](docs/backups.md)
+- [Fixing problems](docs/troubleshooting.md)
 - [Nostr](docs/nostr.md): keep a Nostr key on your computer and use it to
   sign in to apps
 
 **More detail**
 
+- [Settings reference](docs/configuration.md): everything you can put in
+  `kuma.toml`
+- [Building your own image](docs/building.md)
 - [How kumaOS works](docs/concepts.md)
-- [Glossary](docs/glossary.md)
 - [Security](SECURITY.md): report a problem or check a download
 - [Compatibility promises](docs/contract.md)
 - [Using kuma from scripts and AI tools](docs/agents.md)

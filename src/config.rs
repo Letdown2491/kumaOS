@@ -1165,6 +1165,17 @@ pub(crate) fn validate_name(value: &str, field: &str, extra: &[char]) -> Result<
     Ok(())
 }
 
+/// The pages that tell somebody what to type.
+#[cfg(test)]
+pub(crate) const GUIDES: &[&str] = &[
+    "docs/install.md",
+    "docs/using.md",
+    "docs/backups.md",
+    "docs/troubleshooting.md",
+    "docs/building.md",
+    "docs/nostr.md",
+];
+
 /// Commands as a doc page gives them: `$ ` prefixed, with the trailing
 /// comment (which is prose, not argument) removed, in the order a reader
 /// meets them and without repeats.
@@ -1757,7 +1768,7 @@ pub(crate) mod tests {
         );
 
         let url = format!("releases/latest/download/{asset}");
-        for doc in ["README.md", "docs/install.md", "docs/getting-started.md"] {
+        for doc in ["README.md", "docs/install.md"] {
             let text =
                 std::fs::read_to_string(format!("{}/{doc}", env!("CARGO_MANIFEST_DIR"))).unwrap();
             assert!(text.contains(&url), "{doc} should download {asset} from the latest release");
@@ -1785,9 +1796,9 @@ pub(crate) mod tests {
         Unexecuted(&'static str),
     }
 
-    /// Every command in the walkthrough, and what proves it.
+    /// Every command in the guides (`GUIDES`), and what proves it.
     ///
-    /// The walkthrough is the front door: it is what a stranger types,
+    /// They are the front door: it is what a stranger types,
     /// in order, having never seen kuma. A command in it that nothing
     /// executes is a claim, and a command that drifts from what kuma
     /// actually accepts is a 404 with extra steps.
@@ -1798,122 +1809,108 @@ pub(crate) mod tests {
     /// `Runs` entry whose evidence disappears fails the moment CI stops
     /// running it.
     const WALKTHROUGH: &[(&str, Proof)] = &[
-        (
-            "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso",
-            Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),
-        ),
-        (
-            "sudo dd if=kuma-x86_64.iso of=/dev/sdX bs=4M status=progress",
-            Proof::Unexecuted("writes a physical disk; CI boots the ISO file directly instead"),
-        ),
-        ("kuma install", Proof::Unexecuted("smoke.sh always passes --disk; the interactive live-media form is not run")),        ("kuma", Proof::Unexecuted("the bare status line is not run anywhere")),
-        ("kuma init", Proof::Unexecuted("nothing runs it; the starter declaration is only read as a fixture")),
-        ("kuma init --config ~/.config/kuma/kuma.toml", Proof::Unexecuted("writes into the home directory; where it writes has a unit test")),
-        (
-            "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl",
-            Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),
-        ),
-        ("chmod +x kuma-x86_64-unknown-linux-musl", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        ("sudo mv kuma-x86_64-unknown-linux-musl /usr/local/bin/kuma", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        // The nostr layer's pair, the release carrying them beside kuma
-        // the same way the image build stages them from beside it.
-        (
-            "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostrd-x86_64-unknown-linux-musl",
-            Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),
-        ),
-        (
-            "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostr-x86_64-unknown-linux-musl",
-            Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),
-        ),
-        (
-            "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/nip46-relay-x86_64-unknown-linux-musl",
-            Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),
-        ),
-        ("chmod +x kuma-nostrd-x86_64-unknown-linux-musl kuma-nostr-x86_64-unknown-linux-musl nip46-relay-x86_64-unknown-linux-musl", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        ("sudo mv kuma-nostrd-x86_64-unknown-linux-musl /usr/local/bin/kuma-nostrd", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        ("sudo mv kuma-nostr-x86_64-unknown-linux-musl /usr/local/bin/kuma-nostr", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        ("sudo mv nip46-relay-x86_64-unknown-linux-musl /usr/local/bin/nip46-relay", Proof::Unexecuted("plain shell, nothing of kuma's to prove")),
-        // Both of these the dead-disk stage runs for real, which is the
-        // only place in the project where "a backup works" is a fact
-        // rather than a claim: it seeds a repository, destroys the disk,
-        // and installs a machine back out of it.
-        (
-            "sudo kuma backup --init",
-            Proof::Runs("scripts/smoke.sh", "sudoq \"kuma backup --init\""),
-        ),
-        (
-            "sudo kuma install --disk /dev/nvme0n1 --restore recovery.env",
-            Proof::Runs("scripts/smoke.sh", "restore_args=(--restore \"$restore\")"),
-        ),
+        ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
+        ("lsblk", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo dd if=kuma-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync", Proof::Unexecuted("writes a physical disk; CI boots the ISO file directly")),
+        ("kuma install", Proof::Unexecuted("smoke.sh always passes --disk; the interactive live-media form is not run")),
+        ("kuma", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("sudo bootc switch ghcr.io/letdown2491/kuma:niri", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
+        ("sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
+        ("kuma doctor", Proof::Runs("scripts/smoke.sh", "kuma doctor --json")),
+        ("sudo bootc rollback", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
+        ("flatpak install flathub org.gnome.Calculator", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("brew install ripgrep", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma init --config ~/.config/kuma/kuma.toml", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma edit", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma check", Proof::Runs("scripts/smoke.sh", "\"$KUMA\" --config \"$file\" check")),
         ("kuma build", Proof::Runs("scripts/smoke.sh", "kuma_build \"$file\" \"$tag\"")),
-        ("kuma switch --yes", Proof::Unexecuted("mutates a deployment; nothing runs it, and it is how a built image is taken")),
-        // smoke.sh runs `vm --no-run --rebuild` and then boots the disk
-        // with qemu itself, so kuma's own boot path is the half nothing
-        // covers, and that half is what the walkthrough is selling.
-        ("kuma vm", Proof::Unexecuted("smoke.sh runs vm --no-run to build a disk and boots it with qemu directly")),
-        ("kuma vm --apply", Proof::Unexecuted("smoke.sh runs vm --no-run; nothing exercises --apply")),
-        ("kuma iso", Proof::Unexecuted("the smoke test builds only live media")),
-        ("kuma iso --live", Proof::Runs("scripts/smoke.sh", "iso --live --tag")),
-        (
-            "kuma install --image ghcr.io/<owner>/kuma:<tag>",
-            Proof::Runs("scripts/smoke.sh", "install --disk \"$raw\" --image"),
-        ),
-        ("kuma doctor", Proof::Runs("scripts/smoke.sh", "kuma doctor --json")),
+        ("kuma switch --yes", Proof::Unexecuted("changes the next boot; smoke.sh stages with upgrade instead")),
+        ("kuma add --flatpak org.gnome.Calculator", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma remove org.gnome.Calculator", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma sync", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma capture", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma capture --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma capture io.github.kolunmi.Bazaar --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma upgrade --check", Proof::Runs("scripts/smoke.sh", "kuma upgrade --check --json")),
         ("kuma upgrade --yes", Proof::Runs("scripts/smoke.sh", "kuma upgrade --yes --json")),
         ("kuma update --check", Proof::Runs("scripts/smoke.sh", "update --check")),
         ("kuma update --yes", Proof::Unexecuted("builds and stages a deployment; nothing runs it")),
-        ("kuma rollback --yes", Proof::Unexecuted("mutates the boot order; nothing runs it")),
-        // The installer's half of hibernate is proven for real: the
-        // install stage asks for a swapfile and then compares the offset
-        // in the boot entry against the offset btrfs reports for the file
-        // it points at, which is the one disagreement that loses a
-        // session without logging anything. The verb's half is not: it
-        // needs a booted machine to run against and a reboot to prove,
-        // and neither of those is what smoke_install has.
-        (
-            "kuma hibernate",
-            Proof::Unexecuted("the dry run needs a booted kuma machine; smoke_install writes a disk without booting it"),
-        ),
-        (
-            "kuma hibernate --yes",
-            Proof::Unexecuted("makes a swapfile and stages kernel arguments on a live machine; the installer path that writes the same file and the same arguments is covered by smoke_install"),
-        ),
-        (
-            "kuma hibernate --off --yes",
-            Proof::Unexecuted("nothing runs it; it undoes a state no stage reaches"),
-        ),
-        (
-            "kuma-nostr setup",
-            Proof::Unexecuted(
-                "this machine's vault predates the release and a second setup is refused by \
-                 design; the daemon-side verb is covered by the protocol tests",
-            ),
-        ),
-        (
-            "kuma-nostr bunker --qr",
-            Proof::Unexecuted(
-                "minted with --json on a live machine this session; --qr is the sibling \
-                 render of the same verb",
-            ),
-        ),
-        (
-            "kuma-nostr connect <uri>",
-            Proof::Unexecuted(
-                "needs a client's own nostrconnect:// invite; the daemon-side verb is \
-                 covered end to end by the socket tests over a real relay",
-            ),
-        ),
-        ("kuma-nostr prompts", Proof::Unexecuted("run as --json this session; the plain form is the same verb without the document")),
-        ("kuma-nostr log", Proof::Unexecuted("run as --json by the panel's Activity tab; the plain form is the same verb without the document")),
-        (
-            "kuma-nostr approve <id>",
-            Proof::Unexecuted(
-                "this session's prompts were answered through the panel; the CLI form is \
-                 the same verb in front of the same engine",
-            ),
-        ),
+        ("kuma rollback --yes", Proof::Unexecuted("changes the boot order; nothing runs it")),
+        ("sudo kuma keymap apply de", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma hibernate", Proof::Unexecuted("needs a booted machine; smoke_install writes a disk without booting it")),
+        ("kuma hibernate --yes", Proof::Unexecuted("smoke_install covers the same swapfile and arguments, written by the installer")),
+        ("kuma hibernate --off --yes", Proof::Unexecuted("nothing runs it; it undoes a state no stage reaches")),
+        ("kuma passwd partner", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("sudo firewall-cmd --permanent --zone=public --add-service=ssh", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo firewall-cmd --reload", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma clean", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("cd ~/my-project", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma run no-home -- npm install", Proof::Unexecuted("smoke.sh runs both modes with /bin/true, and not npm")),
+        ("kuma completions fish | source", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma snapshot", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma snapshot --restore /var/home/me/Documents/notes.txt", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("sudo install -d -m 0700 /var/lib/kuma/secrets", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo install -m 0600 backup.env /var/lib/kuma/secrets/backup.env", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("rm backup.env", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo kuma backup --init", Proof::Runs("scripts/smoke.sh", "sudoq \"kuma backup --init\"")),
+        ("kuma backup", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("sudo kuma backup --list", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("sudo kuma backup --restore /var/home/me/Documents/notes.txt", Proof::Unexecuted("the dead-disk lap restores a whole home, not one path")),
+        ("sudo kuma install --disk /dev/nvme0n1 --restore recovery.env", Proof::Runs("scripts/smoke.sh", "restore_args=(--restore \"$restore\")")),
+        ("journalctl -b -u kuma-restore.service", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("echo host=old-name | sudo tee /var/lib/kuma/restore-request", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo systemctl start kuma-backup.service", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma edit --print", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("chmod go-w ~/.config/kuma/kuma.toml", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma --version", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("chmod +x ./app.AppImage", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("kuma doctor --report > kuma-report.json", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
+        ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostrd-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
+        ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostr-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
+        ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/nip46-relay-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
+        ("mkdir -p ~/.local/bin", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("install -m 0755 kuma-x86_64-unknown-linux-musl ~/.local/bin/kuma", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("install -m 0755 kuma-nostrd-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostrd", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("install -m 0755 kuma-nostr-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostr", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("install -m 0755 nip46-relay-x86_64-unknown-linux-musl ~/.local/bin/nip46-relay", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("git clone https://github.com/Letdown2491/kumaUI", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("cd kumaUI", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("git checkout <commit>", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("bash scripts/vendor-gpui.sh", Proof::Unexecuted("the kuma-shell action runs it, in kumaUI's checkout")),
+        ("podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("./scripts/build.sh build --release", Proof::Unexecuted("kumaUI's own script; CI builds the same commit with cargo directly")),
+        ("kuma init", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma vm", Proof::Unexecuted("smoke.sh runs vm --no-run and boots the disk with qemu itself")),
+        ("kuma vm --apply", Proof::Unexecuted("smoke.sh runs vm --no-run; nothing exercises --apply")),
+        ("kuma iso", Proof::Unexecuted("the smoke test builds only live media")),
+        ("kuma iso --live --tag ghcr.io/<owner>/kuma:<tag>", Proof::Runs("scripts/smoke.sh", "iso --live --tag")),
+        ("kuma install --image ghcr.io/<owner>/kuma:<tag>", Proof::Runs("scripts/smoke.sh", "install --disk \"$raw\" --image")),
+        ("kuma-nostr setup", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr import", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr bunker --qr", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr connect '<uri>'", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr apps", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr level <app> ask", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr prompts", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr approve <id>", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr deny <id>", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr log", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr export --output nostr-key.ncryptsec", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr import < nostr-key.ncryptsec", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr rotate", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr lock", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr unlock", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr destroy", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr destroy --yes", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("systemctl --user stop 'dbus-:1.2-org.freedesktop.secrets@*.service'", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("read -rsp 'Login password: ' KEYRING_PASSWORD; echo", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("printf '%s' \"$KEYRING_PASSWORD\" | gnome-keyring-daemon --unlock --components=secrets", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("unset KEYRING_PASSWORD", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("systemctl --user restart kuma-nostrd.service", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("mv ~/.local/state/kuma-nostr/apps.json ~/apps.json.damaged", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("git clone nostr://<address>", Proof::Unexecuted("needs a repository on a relay; the image build runs ngit --version")),
+        ("git clone htree://<address>", Proof::Unexecuted("needs a repository on the network; the image build runs htree --version")),
     ];
 
     /// Every verb is named somewhere a person reads.
@@ -1962,7 +1959,11 @@ pub(crate) mod tests {
         ];
         let docs: String = [
             "README.md",
-            "docs/getting-started.md",
+            "docs/using.md",
+            "docs/backups.md",
+            "docs/troubleshooting.md",
+            "docs/building.md",
+            "docs/configuration.md",
             "docs/concepts.md",
             "docs/desktops.md",
             "docs/agents.md",
@@ -1999,10 +2000,104 @@ pub(crate) mod tests {
         );
     }
 
-    /// Commands as the walkthrough gives them: `$ ` prefixed, with the
+    /// Commands as the guides give them: `$ ` prefixed, with the
     /// trailing comment (which is prose, not argument) removed.
     fn walkthrough_commands() -> Vec<String> {
-        super::documented_commands("docs/getting-started.md")
+        let mut seen = Vec::new();
+        for cmd in super::GUIDES.iter().flat_map(|doc| super::documented_commands(doc)) {
+            if !seen.contains(&cmd) {
+                seen.push(cmd);
+            }
+        }
+        seen
+    }
+
+    /// Every ```toml block on a page a person reads. Some are only the
+    /// section being explained, so the key every file needs is added.
+    /// Parsed, not validated: a section can need another one the page
+    /// has already given.
+    #[test]
+    fn every_toml_example_in_the_docs_parses() {
+        let mut checked = 0;
+        for doc in super::GUIDES.iter().chain(&["README.md", "docs/configuration.md"]) {
+            let text =
+                std::fs::read_to_string(format!("{}/{doc}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            for part in text.split("```toml\n").skip(1) {
+                let block = part.split("```").next().unwrap();
+                let full = if block.contains("schema_version") {
+                    block.to_string()
+                } else {
+                    format!("schema_version = 1\n{block}")
+                };
+                if let Err(e) = toml::from_str::<Config>(&full) {
+                    panic!("{doc} has an example kuma refuses:\n{block}\n{e}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 8, "expected the docs to be full of examples, found {checked}");
+    }
+
+    /// Every key the schema has is a row in its own section of the
+    /// settings reference, and every row there is still a key. Scoped to
+    /// the section because names repeat: `enable` is in four of them.
+    #[test]
+    fn the_settings_reference_lists_every_setting() {
+        use std::collections::{BTreeMap, BTreeSet};
+        fn resolve<'a>(
+            root: &'a serde_json::Value,
+            v: &'a serde_json::Value,
+        ) -> &'a serde_json::Value {
+            if let Some(name) = v["$ref"].as_str() {
+                return resolve(root, root.pointer(&name[1..]).expect("a $ref resolves"));
+            }
+            let inner = ["anyOf", "allOf"].iter().filter_map(|k| v[*k].as_array()).flatten();
+            inner.clone().find(|x| x["$ref"].is_string()).map_or(v, |x| resolve(root, x))
+        }
+        fn walk(
+            root: &serde_json::Value,
+            v: &serde_json::Value,
+            section: &str,
+            out: &mut BTreeMap<String, BTreeSet<String>>,
+        ) {
+            let Some(properties) = v["properties"].as_object() else { return };
+            for (key, value) in properties {
+                let value = resolve(root, value);
+                let path =
+                    if section.is_empty() { key.clone() } else { format!("{section}.{key}") };
+                let each = resolve(root, &value["additionalProperties"]);
+                if value["properties"].is_object() {
+                    walk(root, value, &path, out);
+                } else if each["properties"].is_object() {
+                    walk(root, each, &path, out);
+                } else if path == "system.ca_certificates" {
+                    // Its keys are the reader's own names, so the section
+                    // is the entry.
+                    out.entry(path).or_default();
+                } else {
+                    out.entry(section.to_string()).or_default().insert(key.clone());
+                }
+            }
+        }
+        let schema = serde_json::to_value(schemars::schema_for!(Config)).unwrap();
+        let mut wanted = BTreeMap::new();
+        walk(&schema, &schema, "", &mut wanted);
+
+        let page =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/configuration.md"))
+                .unwrap();
+        let mut listed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut section = String::new();
+        for line in page.lines() {
+            if line.starts_with("## ") || line.starts_with("### ") {
+                section = line.trim_start_matches('#').trim().trim_matches(['[', ']']).to_string();
+                listed.entry(section.clone()).or_default();
+            } else if let Some(key) = line.strip_prefix("| `").and_then(|l| l.split('`').next()) {
+                listed.entry(section.clone()).or_default().insert(key.to_string());
+            }
+        }
+        assert!(wanted.len() > 8, "the schema walk found too little: {wanted:?}");
+        assert_eq!(listed, wanted, "docs/configuration.md (left) and the schema (right) differ");
     }
 
     /// Publishing gates the mutable tag on the validation. The laps
@@ -2378,23 +2473,20 @@ pub(crate) mod tests {
         assert!(config.user.is_some(), "the example shows a declared [user]");
     }
 
-    /// Getting-started's example is the one a newcomer copies, which makes
+    /// This guide's example is the one a newcomer copies, which makes
     /// it the worst place for a declaration that does not build. The
     /// README's is read; this one is typed.
     #[test]
-    fn the_getting_started_example_is_a_valid_declaration() {
-        let doc = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/docs/getting-started.md"
-        ))
-        .unwrap();
+    fn the_using_guides_example_is_a_valid_declaration() {
+        let doc =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/using.md")).unwrap();
         let block = doc
             .split_once("```toml\n")
             .and_then(|(_, rest)| rest.split_once("```"))
             .map(|(block, _)| block)
-            .expect("getting-started has a ```toml example");
-        let config: Config = toml::from_str(block).expect("getting-started example parses");
-        config.validate().expect("getting-started example validates");
+            .expect("docs/using.md has a ```toml example");
+        let config: Config = toml::from_str(block).expect("the docs/using.md example parses");
+        config.validate().expect("the docs/using.md example validates");
 
         // The walkthrough tells the reader to run `kuma passwd` and paste
         // the result in, so the example must not already carry one: a

@@ -1,0 +1,372 @@
+# Using kumaOS
+
+This guide covers everyday use: installing apps, changing your system,
+updating it, and going back when something goes wrong. If you haven't
+installed kumaOS yet, start with the [install guide](install.md).
+
+Run commands in a terminal. On niri, press `Super + T` to open one.
+
+## See how your computer is doing
+
+```console
+$ kuma
+```
+
+This shows how your computer is doing and what you can do next. It
+doesn't change anything, so you can run it whenever you like.
+
+For a full checkup, run:
+
+```console
+$ kuma doctor
+```
+
+If it finds a problem, it usually suggests a fix.
+
+## Install an app
+
+The quickest way is to install it yourself. For a desktop app, find its
+ID on [Flathub](https://flathub.org/), then use it here:
+
+```console
+$ flatpak install flathub org.gnome.Calculator
+```
+
+For a command line tool, use Homebrew:
+
+```console
+$ brew install ripgrep
+```
+
+kumaOS keeps apps you install this way, and updates them with the others.
+
+If you want to get the same apps on your next computer, add them to your
+`kuma.toml` file. The rest of this guide shows you how.
+
+## Make your own kuma.toml
+
+Your system was built from a file called `kuma.toml`. Make your own copy,
+in the place kuma looks for it:
+
+```console
+$ kuma init --config ~/.config/kuma/kuma.toml
+```
+
+Open it:
+
+```console
+$ kuma edit
+```
+
+If you installed kumaOS from the USB installer, the file doesn't have
+your account in it. Find the `[user]` lines, remove the `#` in front of
+`[user]` and `name`, and use your own username:
+
+```toml
+schema_version = 1
+
+[system]
+desktop = "niri"
+
+[user]
+name = "me"
+
+[packages]
+rpm = ["fish", "git-core", "distrobox"]
+flatpak = ["app.zen_browser.zen"]
+brew = ["ripgrep", "gh"]
+```
+
+Your real file has more in it. Keep the rest. If you already have an
+account, this doesn't change its password.
+
+There are three kinds of packages:
+
+| List | What it's for | When changes take effect |
+|---|---|---|
+| `flatpak` | desktop apps, from Flathub | right away, after `kuma sync` |
+| `brew` | command line tools, from Homebrew | right away, after `kuma sync` |
+| `rpm` | parts of the system, from Fedora | after you build and restart |
+
+**`kuma sync` only uses your file after you've built your system from it
+with your name in `[user]`.** Do that once, using the steps below. After
+that, changes to `flatpak` and `brew` don't need another build.
+
+The [settings reference](configuration.md) lists everything you can put
+in the file.
+
+## Build your system
+
+First, check the file for mistakes:
+
+```console
+$ kuma check
+```
+
+Then build it. Building needs an internet connection. The first time
+takes the longest:
+
+```console
+$ kuma build
+```
+
+Choose it for your next restart:
+
+```console
+$ kuma switch --yes
+```
+
+Restart when you're ready. Your current system doesn't change until then,
+and it stays on the disk so that you can go back to it.
+
+The build also makes a `kuma.lock` file next to `kuma.toml`. It records
+the exact base system you built on. If you keep `kuma.toml` in Git, add
+`kuma.lock` too.
+
+If you want to try a big change first, you can
+[start it in a virtual machine](building.md#try-it-in-a-virtual-machine).
+
+## Add or remove apps in your file
+
+You can edit the file, or use these commands:
+
+```console
+$ kuma add --flatpak org.gnome.Calculator
+$ kuma remove org.gnome.Calculator
+```
+
+Use `--brew` or `--rpm` for the other lists. For Flatpak and Homebrew
+changes, run:
+
+```console
+$ kuma sync
+```
+
+For `rpm` changes, and most other settings, build and switch again.
+
+**If you remove an app from your file, kuma uninstalls it, but only if
+kuma installed it.** Apps you installed yourself stay. So does your data
+in a Flatpak app.
+
+## Save what you've installed
+
+If you installed something yourself and want it in your file, see what
+kuma would add:
+
+```console
+$ kuma capture
+```
+
+Then add it:
+
+```console
+$ kuma capture --yes
+```
+
+For Flatpak apps that you installed yourself, give the app's ID:
+
+```console
+$ kuma capture io.github.kolunmi.Bazaar --yes
+```
+
+This can also save Flatpak permissions you've changed, with an app such
+as Flatseal. To see everything that's different from your file, run
+`kuma diff`.
+
+## Keep it up to date
+
+Flatpak and Homebrew apps update themselves, once a day and when the
+computer starts. The daily update waits if your battery is low or you're
+on a metered connection, such as a phone hotspot. It won't wait more than
+about three days.
+
+System updates happen when you ask for them. There are two kinds:
+
+| | `kuma upgrade` | `kuma update` |
+|---|---|---|
+| What you get | a new version of kumaOS | the latest Fedora packages, including security fixes |
+| Your version of kumaOS | changes to the new one | stays the same |
+
+Both keep your files and take effect after you restart. What else they do
+depends on where your current system came from:
+
+- **You installed kumaOS and haven't built your own system.**
+  `kuma upgrade` downloads the new version we published. It doesn't use
+  your `kuma.toml`.
+- **You've built your own system,** or used `kuma update --yes`. Now
+  `kuma upgrade` adds your setup to the new version. It doesn't always
+  include every new package. Run `kuma update --yes` after you restart to
+  get the rest.
+
+`kuma update --yes` always builds a system on your computer, so it takes
+longer. It uses your `kuma.toml` if you have one.
+
+To see if there's a new version of kumaOS:
+
+```console
+$ kuma upgrade --check
+```
+
+To get it:
+
+```console
+$ kuma upgrade --yes
+```
+
+Don't put `sudo` in front. kuma asks for your password when it needs it.
+
+To see if there are Fedora updates, with security fixes listed first:
+
+```console
+$ kuma update --check
+```
+
+To get them:
+
+```console
+$ kuma update --yes
+```
+
+**Which one should you use?** Use `kuma upgrade` when there's a new
+version of kumaOS. Use `kuma update` in between to get Fedora's security
+fixes sooner. `kuma doctor` reminds you if your system is more than a
+month old.
+
+If you don't use a desktop, or you use COSMIC, there isn't a published
+image to upgrade to. Use `kuma update` for Fedora's updates. To get a new
+version of kumaOS, build with a newer copy of kuma.
+
+## Go back to the previous system
+
+If something is wrong after an update, go back, then restart:
+
+```console
+$ kuma rollback --yes
+```
+
+This changes the system, not your personal files. If you have an update
+waiting for a restart, this cancels it. Run the same command again to
+switch back to the newer system.
+
+If the computer won't start, pick the previous system from the boot menu.
+After an update, kumaOS also checks whether the new system starts
+properly. If it fails three times, it goes back by itself.
+
+To get a deleted file back, see [Backups and recovery](backups.md).
+
+## Other settings
+
+### Keyboard layout
+
+To change your keyboard layout, such as to German:
+
+```console
+$ sudo kuma keymap apply de
+```
+
+This changes niri, the login screen and text consoles. To see your
+current layout, run `kuma keymap status`. The disk passphrase screen
+keeps the layout you picked when you installed kumaOS. On COSMIC, change
+the desktop's layout in its own settings.
+
+### Hibernation
+
+Hibernation saves what you have open to the disk and turns off the
+computer. See what turning it on would do:
+
+```console
+$ kuma hibernate
+```
+
+Turn it on, then restart:
+
+```console
+$ kuma hibernate --yes
+```
+
+Turn it off:
+
+```console
+$ kuma hibernate --off --yes
+```
+
+Once it's on, closing a laptop's lid makes it sleep. If the battery gets
+low, it hibernates. **Hibernation doesn't work with Secure Boot on.** If
+your disk isn't encrypted, someone who gets the disk could read what was
+saved.
+
+### More people
+
+To give someone else an account, add them to your file, using the
+username they want:
+
+```toml
+[other_users.partner]
+groups = []
+```
+
+With `groups = []`, they can't make administrator changes. Leave that
+line out if they should be able to. To give them a password, run:
+
+```console
+$ kuma passwd partner
+```
+
+Add the result to their section as `password_hash`. Build and switch, and
+their account is there after you restart. **Anyone who can read your
+`kuma.toml` or the built system can see that hash,** so don't share
+either one. The password only applies when the account is created. They
+can change it later with `passwd`.
+
+### Remote access with SSH
+
+SSH is running, but the firewall blocks connections from your network. To
+allow them:
+
+```console
+$ sudo firewall-cmd --permanent --zone=public --add-service=ssh
+$ sudo firewall-cmd --reload
+```
+
+You can sign in with a password. After 50 wrong passwords, that account
+is locked for a day. To unlock it, use
+`sudo faillock --user <name> --reset`.
+
+### Free up space
+
+Builds leave files behind. To delete the ones you don't need:
+
+```console
+$ kuma clean
+```
+
+### Run a command without access to your files
+
+Some tools run code from the internet when they install packages.
+`kuma run` hides your home folder from them. They can use only the
+project folder you're in:
+
+```console
+$ cd ~/my-project
+$ kuma run no-home -- npm install
+```
+
+The command can change files in that project, and it can use the
+internet. To block the internet too, use `airlock` instead of `no-home`.
+You can't run this from your home folder itself, or from a folder that
+contains it.
+
+### Use Tab to finish commands
+
+`kuma completions` prints a script that lets you press Tab to finish
+kuma commands. For fish, turn it on in the current terminal with:
+
+```console
+$ kuma completions fish | source
+```
+
+## Find kuma in the app menu
+
+Press `Super + D` and type `kuma`. You can edit your file, see what's
+different, review proposals, check your computer's health, check for
+updates, rebuild, go back to the previous system, or look at snapshots.

@@ -1,0 +1,201 @@
+# Building your own image
+
+`kuma build` turns your `kuma.toml` into a system image, which is a full
+copy of the operating system. You can install it, try it in a virtual
+machine, or put it on a USB stick.
+
+If you only want to change your own kumaOS computer,
+[Using kumaOS](using.md#build-your-system) has all you need. This page is
+for building on another Linux system, testing an image, or making an
+installer.
+
+## What you need
+
+- A 64-bit Intel or AMD computer running Linux
+- [Podman](https://podman.io/)
+- An internet connection
+- Plenty of free disk space, because an image takes up several gigabytes
+
+You don't need kumaOS. Building doesn't change the system you're using,
+but on some computers, kuma asks for `sudo` to change a security setting
+for a moment. Virtual machines also need `sudo` and
+[KVM](https://linux-kvm.org/).
+
+## Build on another Linux system
+
+**Skip this section if you use kumaOS.** It already has everything, so
+don't install another copy of kuma.
+
+### 1. Get kuma
+
+Every image needs these four programs, all from the same release:
+
+```console
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostrd-x86_64-unknown-linux-musl
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostr-x86_64-unknown-linux-musl
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/nip46-relay-x86_64-unknown-linux-musl
+```
+
+[Check that they came from us](../SECURITY.md#verifying-a-release). Then
+put them in the same folder:
+
+```console
+$ mkdir -p ~/.local/bin
+$ install -m 0755 kuma-x86_64-unknown-linux-musl ~/.local/bin/kuma
+$ install -m 0755 kuma-nostrd-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostrd
+$ install -m 0755 kuma-nostr-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostr
+$ install -m 0755 nip46-relay-x86_64-unknown-linux-musl ~/.local/bin/nip46-relay
+```
+
+Check that it works:
+
+```console
+$ kuma --version
+```
+
+If your terminal can't find `kuma`, add `~/.local/bin` to your `PATH`.
+
+### 2. Build kumaUI, if you want niri
+
+You can skip this if your image won't have a desktop.
+
+Our release downloads don't include the niri desktop's programs. You need
+to build the exact version of [kumaUI](https://github.com/Letdown2491/kumaUI)
+that your copy of kuma uses. To find it:
+
+1. Open [our releases](https://github.com/Letdown2491/kumaOS/releases)
+   and choose the version that `kuma --version` shows.
+2. Open that version's source code, then
+   `.github/actions/kuma-shell/action.yml`.
+3. Under `kumaui-ref`, copy the long code after `default:`.
+
+Replace `<commit>` with that code:
+
+```console
+$ git clone https://github.com/Letdown2491/kumaUI
+$ cd kumaUI
+$ git checkout <commit>
+$ bash scripts/vendor-gpui.sh
+$ podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/
+$ ./scripts/build.sh build --release
+```
+
+The build runs in a container. It puts kumaUI's programs, icons and
+launcher files in `~/.local/bin`, with the programs from step 1. It also
+adds kumaUI's apps to your app menu and **makes its file manager the
+default for opening folders**. To avoid that, use a separate user account
+for all these steps.
+
+kumaUI's build container has to use the same version of Fedora as your
+image. If kuma says the kumaUI version is wrong, check that you used the
+right code in `git checkout`, then build kumaUI again.
+
+### 3. Make a kuma.toml
+
+In an empty folder, run:
+
+```console
+$ kuma init
+```
+
+Edit the file using the [settings reference](configuration.md). You can
+also start with our [niri example](../examples/niri.toml) or
+[minimal example](../examples/minimal.toml), which has no desktop.
+
+## Build the image
+
+```console
+$ kuma check
+$ kuma build
+```
+
+The image is called `localhost/kuma:latest`. The build also makes a
+`kuma.lock` file, so your next build starts from the same base system.
+
+If you're using kumaOS or another bootc system, you can choose this image
+for your next restart. **This replaces your current system. Back up your
+files first:**
+
+```console
+$ kuma switch --yes
+```
+
+## Try it in a virtual machine
+
+```console
+$ kuma vm
+```
+
+Sign in with the username `kuma` and the password `kuma`. These are only
+in the virtual machine, not your image. **They're easy to guess, so don't
+use this virtual machine as a real computer.**
+
+If you make changes, build the image again while the virtual machine is
+running. Then update it:
+
+```console
+$ kuma vm --apply
+```
+
+This keeps its files and apps. To start with a new disk instead, close
+the virtual machine and run `kuma vm --rebuild`. **That erases everything
+in it.**
+
+## Make a USB installer
+
+There are two kinds:
+
+| | `kuma iso` | `kuma iso --live` |
+|---|---|---|
+| Lets you try the desktop first | no | yes |
+| What it installs | your image | an image it downloads |
+| Installer | Fedora's | kuma's |
+| Size | about 1 GB larger | about 2 GB |
+
+**If the image is only on your computer, a live installer can't download
+it. It installs our niri image instead of yours.** kuma warns you when
+you make the installer and before it installs.
+
+To make an installer that includes your image:
+
+```console
+$ kuma iso
+```
+
+You'll find it at `iso/bootiso/install.iso`. Making this kind needs
+`sudo`.
+
+A live installer can only install your image if you put it in a registry
+it can download from. Build that image with `--tag`, push it, then use
+the same name here:
+
+```console
+$ kuma iso --live --tag ghcr.io/<owner>/kuma:<tag>
+```
+
+You'll find it at `iso/KUMA.iso`. You can also choose the image when you
+install:
+
+```console
+$ kuma install --image ghcr.io/<owner>/kuma:<tag>
+```
+
+To put either one on a USB stick, use the steps in
+[Make the USB stick](install.md#1-make-the-usb-stick).
+
+## Before you share an image or installer
+
+**Your image includes a full copy of your `kuma.toml`, even its
+comments.** Before you build something to share:
+
+- Remove `[user]` and `[other_users]`, unless everyone should get those
+  accounts. **Never share a password hash.**
+- Remove anything else that's private, such as computer names, server
+  addresses and comments.
+
+The kumaOS installer asks each person to create their own account. So
+does Fedora's, as long as your image doesn't have a `[user]`.
+
+kuma doesn't sign your images. If you publish one, signing it is up to
+you.
