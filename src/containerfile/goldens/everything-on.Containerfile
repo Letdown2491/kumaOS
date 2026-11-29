@@ -232,7 +232,7 @@ COPY kuma-nostr-preset.service /usr/lib/systemd/system/kuma-nostr-preset.service
 RUN systemctl enable kuma-nostr-preset.service
 RUN /usr/bin/kuma-nostrd --version
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
-    dnf -y install --setopt=keepcache=1 tar
+    dnf -y install --setopt=keepcache=1 curl tar
 COPY ngit-v3.0.5-x86_64-unknown-linux-musl.tar.gz /tmp/ngit.tar.gz
 RUN echo "d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba  /tmp/ngit.tar.gz" > /tmp/ngit.tar.gz.sha256 \
     && sha256sum -c /tmp/ngit.tar.gz.sha256 \
@@ -240,6 +240,12 @@ RUN echo "d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba  /tmp
     && rm /tmp/ngit.tar.gz /tmp/ngit.tar.gz.sha256 \
     && /usr/bin/ngit --version \
     && /usr/bin/git-remote-nostr --version
+RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v0.5.2/hashtree-x86_64-unknown-linux-musl.tar.gz \
+    && echo "fbcfd3cf656235e16b3e823d79b935e0c1d7f98123b860e0e159a2d644aac636  /tmp/htree.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/htree.tar.gz -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
+    && rm /tmp/htree.tar.gz \
+    && [ -x /usr/bin/git-remote-htree ] \
+    && /usr/bin/htree --version | grep -qxF "htree 0.5.2"
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 desktop-file-utils
 COPY kuma-nostr-panel.desktop /usr/share/applications/kuma-nostr-panel.desktop

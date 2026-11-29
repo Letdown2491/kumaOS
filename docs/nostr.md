@@ -44,6 +44,16 @@ it on demand), so a disable delivered by an update takes the enable
 link with it at the next boot instead of pointing down at a unit that
 stays armed.
 
+`git clone htree://…` works too. The image has `git-remote-htree`, which
+is all git needs to clone and push, and the `htree` command. They come
+from a pinned [hashtree](https://github.com/mmalmi/hashtree) release,
+checked against its digest when the image is built, and the doctor
+checks them as well. No service is enabled. When you run `htree`, it
+looks for a newer version at most once a day and tells you if there is
+one. The image's copy changes only with the image, so to stop the check,
+turn off `auto_check` in the updater settings of `~/.hashtree/config.toml`.
+A copy in `~/.local/bin` is used instead of the image's.
+
 ## Setup and pairing
 
 Setup happens once, on the machine:

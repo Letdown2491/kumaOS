@@ -3457,6 +3457,27 @@ pub(crate) const NGIT_PIN_VERSION: &str = "3.0.5";
 pub(crate) const NGIT_TARBALL_SHA256: &str =
     "d908fd2e8b818ad3c2427b54245c4dc98e765f4840846a321c98343ff3a773ba";
 
+/// The second git transport: `git-remote-htree`, which git runs for an
+/// `htree://` URL, and `htree`, the hashtree CLI. The helper does not
+/// need the CLI to clone or push.
+///
+/// Fetched while the image builds, not vendored like ngit. The archive
+/// is 54 MB, which would more than double the repository and make every
+/// kuma binary that much bigger. The digest is checked before anything
+/// is unpacked, so a changed file fails the build either way. What this
+/// gives up is building the image when GitHub cannot be reached.
+///
+/// Only these two are unpacked. The archive also holds `htree-cashu`, a
+/// wallet helper, and an installer. x86_64 only, as ngit is.
+///
+/// Nothing runs until somebody runs it. `htree` then looks for a newer
+/// version at most once a day. It installs one only if its own
+/// `auto_install` setting is on, which is off by default, and /usr is
+/// read-only.
+pub(crate) const HTREE_PIN_VERSION: &str = "0.5.2";
+pub(crate) const HTREE_TARBALL_SHA256: &str =
+    "fbcfd3cf656235e16b3e823d79b935e0c1d7f98123b860e0e159a2d644aac636";
+
 /// Rebrand the OS identity: kumaOS, not Fedora. ID_LIKE=fedora keeps tools
 /// that sniff os-release (toolbox, distrobox, dnf COPR, …) working. Runs
 /// last so every dnf layer before it still sees stock Fedora metadata.
@@ -5638,7 +5659,8 @@ fn nostr(e: &mut Emitter<'_>) {
     // tools the same way, because a declaration can arm the nostr
     // layer without ever arming brew. dnf no-ops when tar is already
     // present, so a brew-bearing declaration pays nothing extra.
-    e.raw(&dnf_install("tar"));
+    // curl is the same story, for the htree download below.
+    e.raw(&dnf_install("curl tar"));
     let ngit_tarball = e.stage(
         &format!("ngit-v{NGIT_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz"),
         NGIT_RELEASE_TARBALL,
@@ -5652,6 +5674,18 @@ fn nostr(e: &mut Emitter<'_>) {
         \\\n    && rm /tmp/{ngit_archive_name} /tmp/{ngit_archive_name}.sha256 \
         \\\n    && /usr/bin/ngit --version \
         \\\n    && /usr/bin/git-remote-nostr --version\n"
+    ));
+
+    // The htree:// transport. The version is in the URL because this
+    // repository's "latest" release can be a different package. Only
+    // htree is asked its version: the helper has no flag for it.
+    e.raw(&format!(
+        "RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v{HTREE_PIN_VERSION}/hashtree-x86_64-unknown-linux-musl.tar.gz \
+        \\\n    && echo \"{HTREE_TARBALL_SHA256}  /tmp/htree.tar.gz\" | sha256sum -c - \
+        \\\n    && tar -xzf /tmp/htree.tar.gz -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
+        \\\n    && rm /tmp/htree.tar.gz \
+        \\\n    && [ -x /usr/bin/git-remote-htree ] \
+        \\\n    && /usr/bin/htree --version | grep -qxF \"htree {HTREE_PIN_VERSION}\"\n"
     ));
 
     // The scheme handler wires a nostrconnect:// link to the shell's

@@ -45,7 +45,7 @@
 //! the same question of whatever is new.
 
 use crate::config::Config;
-use crate::containerfile::NGIT_PIN_VERSION;
+use crate::containerfile::{HTREE_PIN_VERSION, NGIT_PIN_VERSION};
 use crate::hibernate;
 use crate::host::{host_output, host_output_any};
 use crate::inventory::{observe, to_set, List, Machine};
@@ -4000,6 +4000,37 @@ fn check_nostr(
                 "the nostr git transport rides (ngit {NGIT_PIN_VERSION}); \
                  `git clone nostr://…` works"
             ),
+            None,
+        ),
+    }
+
+    // The htree:// pair. The helper cannot be asked its version, so it
+    // is only checked for. They come from one archive.
+    let htree = match host_output(&["/usr/bin/htree", "--version"]) {
+        Ok(out) if out.trim() != format!("htree {HTREE_PIN_VERSION}") => {
+            Some("htree is not the pinned build")
+        }
+        Ok(_) if !std::path::Path::new("/usr/bin/git-remote-htree").exists() => {
+            Some("git-remote-htree is not in this image")
+        }
+        Ok(_) => None,
+        Err(_) => Some("htree is not in this image"),
+    };
+    match htree {
+        Some(detail) => report(
+            Grade::Warn,
+            "nostr",
+            format!("{detail}; the pinned pair arrives with the image"),
+            Some(Action::new(
+                "update",
+                "kuma update",
+                "rebuild on the release that ships the htree git transport",
+            )),
+        ),
+        None => report(
+            Grade::Ok,
+            "nostr",
+            format!("htree {HTREE_PIN_VERSION} is installed; `git clone htree://…` works"),
             None,
         ),
     }

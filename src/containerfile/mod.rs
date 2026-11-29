@@ -22,7 +22,7 @@ pub(crate) use blocks::{
 // The nostr git transport's pin, read by the doctor's identity check:
 // the image bakes the pinned pair, and the doctor reads the versions
 // back against the same number the build extracted with.
-pub(crate) use blocks::NGIT_PIN_VERSION;
+pub(crate) use blocks::{HTREE_PIN_VERSION, NGIT_PIN_VERSION};
 // Read by inspect's doctor check, which grades what a niri config that
 // shadows the image's one can still run.
 #[cfg(test)]
@@ -1113,6 +1113,23 @@ mod tests {
         assert!(out.contains("&& /usr/bin/git-remote-nostr --version"));
     }
 
+    /// The htree pair is downloaded, so the digest is all that says it
+    /// is the pinned build: checked before anything is unpacked, and
+    /// against a fixed version rather than whatever is latest.
+    #[test]
+    fn the_image_checks_the_htree_download_before_it_unpacks_it() {
+        let out = generate(&config("schema_version = 1"));
+        let at = |what: &str| out.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+        let fetch = at(&format!("/hashtree/releases/download/v{HTREE_PIN_VERSION}/"));
+        let check = at(&format!("{HTREE_TARBALL_SHA256}  /tmp/htree.tar.gz\" | sha256sum -c -"));
+        let unpack = at("tar -xzf /tmp/htree.tar.gz");
+        assert!(fetch < check && check < unpack);
+        assert!(at("hashtree/htree hashtree/git-remote-htree") > unpack);
+        assert!(!out.contains("htree-cashu"), "only the git tools ship");
+        assert!(out.contains("[ -x /usr/bin/git-remote-htree ]"));
+        assert!(out.contains(&format!("grep -qxF \"htree {HTREE_PIN_VERSION}\"")));
+    }
+
     /// The declaration, the units, and the helpers all shipped while the
     /// binary that drives them did not, so an installed machine had no way
     /// to run the `kuma update` docs/agents.md promises it. Every image,
@@ -1331,7 +1348,7 @@ mod tests {
         assert!(out.contains(&dnf_install("greenboot")));
         assert!(out.contains(&dnf_install("fuse fuse-libs")));
         assert!(out.contains(&dnf_install("desktop-file-utils")));
-        assert!(out.contains(&dnf_install("tar")));
+        assert!(out.contains(&dnf_install("curl tar")));
         assert!(out.contains(&dnf_install("greenboot")));
         assert!(out.contains(&dnf_install("fuse fuse-libs")));
         assert!(out.contains(&dnf_install("desktop-file-utils")));
