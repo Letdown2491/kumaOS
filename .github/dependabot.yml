@@ -9,3 +9,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # One pull request a week for the compatible updates, not one a crate.
+  # A major version gets its own, because it needs reading.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      compatible:
+        update-types: [minor, patch]

@@ -1223,30 +1223,6 @@ mod tests {
         assert!(!script.contains("kuma_part"));
     }
 
-    /// Not an assertion: writes the generated script out so it can be
-    /// shellchecked by hand, since CI only checks scripts/ and every
-    /// script kuma embeds has shipped unchecked before. Both variants,
-    /// because the encrypted one is a different script and would
-    /// otherwise be the one that ships unchecked.
-    #[test]
-    fn dump_the_script_for_shellcheck() {
-        if let Ok(path) = std::env::var("KUMA_DUMP_SCRIPT") {
-            for (encrypt, swap) in
-                [(false, None), (true, None), (false, Some(16 * 1024)), (true, Some(16 * 1024))]
-            {
-                let p = plan(40 * 1024 * 1024 * 1024, encrypt, &Sizes::DEFAULT).unwrap();
-                let mut name = path.clone();
-                if encrypt {
-                    name.push_str(".encrypted");
-                }
-                if swap.is_some() {
-                    name.push_str(".swap");
-                }
-                std::fs::write(name, install_script(&p, encrypt, swap)).unwrap();
-            }
-        }
-    }
-
     /// The subvolume is named in three places that must agree: created
     /// by the script, mounted by the script, and named in the kernel
     /// argument the installed machine boots with. If they drift, the

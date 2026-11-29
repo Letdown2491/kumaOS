@@ -315,7 +315,7 @@ pub fn lockdown_warning(kernel_allows: bool, lockdown: Option<&str>) -> Option<S
 /// makes the sentence "a 4096G swapfile does not fit: there is 242959M
 /// to spare" a puzzle rather than an answer.
 pub fn size_text(mib: u64) -> String {
-    if mib % 1024 == 0 {
+    if mib.is_multiple_of(1024) {
         format!("{}G", mib / 1024)
     } else if mib >= 1024 {
         format!("{:.1}G", mib as f64 / 1024.0)

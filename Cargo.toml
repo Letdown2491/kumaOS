@@ -2,10 +2,10 @@
 name = "kuma"
 version = "45.8.0"
 edition = "2021"
-# Set by sha-crypt 0.6, the highest floor anything here asks for. Without
+# Set by zbus 6 and uuid, the highest floor anything here asks for. Without
 # it, an older toolchain fails somewhere inside a dependency instead of
 # saying which version it wanted.
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Declarative, atomic Fedora bootc system"
 license = "MIT"
 repository = "https://github.com/Letdown2491/kumaos"

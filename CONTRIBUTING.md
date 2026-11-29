@@ -273,9 +273,10 @@ vm` and `kuma iso` as a user meets them. What matters when developing:
   where they are set, in `src/liveiso.rs`.
 
 **Installing.** The whole destructive half is one generated script
-(`src/partition.rs`), which unwinds itself on failure and can be dumped for
-shellcheck: `KUMA_DUMP_SCRIPT=/tmp/install.sh cargo test dump_the_script`. It
-refuses a disk with anything in use on it, asking `lsblk` rather than only
+(`src/partition.rs`), which unwinds itself on failure. CI runs shellcheck on
+it and on every other script kuma generates. To write them all out:
+`KUMA_DUMP_SCRIPTS=/tmp/scripts cargo test --bin kuma dump_the_generated_scripts`.
+The installer refuses a disk with anything in use on it, asking `lsblk` rather than only
 `/proc/mounts`, because an encrypted root is named by its mapper device in
 the mount table.
 

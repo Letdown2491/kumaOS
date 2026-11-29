@@ -225,6 +225,20 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
             koalaman/shellcheck:v0.11.0 scripts/smoke.sh
 
+      # Every script kuma writes: what goes into an image, the installer
+      # and hibernate. They run as root on somebody's machine, and until
+      # 45.9.0 nothing but a person read them. A test writes them out,
+      # because they exist only once kuma has generated them. No rule is
+      # skipped here. One that does not fit a line is answered there.
+      - name: shellcheck the generated scripts
+        run: |
+          set -euo pipefail
+          KUMA_DUMP_SCRIPTS="$PWD/target/gen-scripts" \
+            cargo test --locked --bin kuma dump_the_generated_scripts
+          cd target/gen-scripts
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
+            koalaman/shellcheck:v0.11.0 -- *.sh
+
       # A workflow can be valid YAML and still be nonsense to Actions,
       # which only says so by refusing to run any job at all. That is a
       # slow way to find out, and it already cost one push here: a
@@ -848,7 +862,12 @@ jobs:
   # or yanked crates without failing. That split is deliberate: a crate
   # losing its maintainer is worth hearing about on a Monday, and is not
   # worth blocking a push over.
+  #
+  # A yanked crate does fail the nightly run. Somebody withdrew it for a
+  # reason, and the ledger job below reports it. It can happen on any
+  # day, so it never blocks a push.
   audit:
+    needs: when
     runs-on: ubuntu-24.04
     # 17s in practice
     timeout-minutes: 10
@@ -858,7 +877,7 @@ jobs:
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
         with:
           tool: cargo-audit
-      - run: cargo audit
+      - run: cargo audit ${{ github.event_name == 'schedule' && needs.when.outputs.heavy == 'true' && '--deny yanked' || '' }}
 
       # What a stranger clones must say nothing about who built it.
       #

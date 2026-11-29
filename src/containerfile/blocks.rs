@@ -1185,7 +1185,7 @@ btrfs subvolume snapshot -r "$target" "$snap" >/dev/null
 # without spending a daily slot, so keep_daily always buys that many
 # *further* days back rather than being eaten by a busy afternoon. Only
 # names this script writes are ever considered, let alone deleted.
-mapfile -t all < <(ls -1 "$store" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}$' | sort -r)
+mapfile -t all < <(find "$store" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}$' | sort -r)
 declare -A day_seen=()
 recent=0
 days=0
@@ -1253,7 +1253,7 @@ fi
 # the script one line above the guard written for exactly that case. The
 # guard would have been unreachable on every machine it was for. `head`
 # closing the pipe early can end `sort` the same way.
-newest=$(ls -1 "$store" 2>/dev/null \
+newest=$(find "$store" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null \
     | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}$' | sort -r | head -1 || true)
 if [ -z "$newest" ]; then
     echo "no snapshot in $store yet; nothing to copy"
@@ -2169,7 +2169,6 @@ WantedBy=multi-user.target
 /// declare an account without rebuilding anything.
 pub(crate) const USER_SYNC_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
-# shellcheck disable=SC1091  # both sources are written by kuma, not present here
 # Machine state wins over image content. Neither is an error: this unit
 # ships in every image now, including ones that declare no account,
 # because a published image is exactly that and still needs the converger
@@ -2185,6 +2184,7 @@ set -euo pipefail
 # vanished, and the machine would quietly stop matching what was written
 # down.
 if [ -f /usr/lib/kuma/user ]; then
+    # shellcheck source=/dev/null
     . /usr/lib/kuma/user
 fi
 if [ -f /var/lib/kuma/user ]; then
@@ -2196,6 +2196,7 @@ if [ -f /var/lib/kuma/user ]; then
     # image, not a person, so an image that installs fish says so once
     # and an installer that was told nothing about shells inherits it.
     unset KUMA_USER KUMA_PASSWORD_HASH KUMA_GROUPS
+    # shellcheck source=/dev/null
     . /var/lib/kuma/user
 fi
 
@@ -2263,6 +2264,7 @@ converge_account
 for account_file in /usr/lib/kuma/users.d/*; do
     [ -f "$account_file" ] || continue
     unset KUMA_USER KUMA_SHELL KUMA_GROUPS KUMA_PASSWORD_HASH KUMA_SSH_KEY
+    # shellcheck source=/dev/null
     . "$account_file"
     converge_account
 done
@@ -2277,6 +2279,7 @@ done
 for account_file in /var/lib/kuma/users.d/*; do
     [ -f "$account_file" ] || continue
     unset KUMA_USER KUMA_SHELL KUMA_GROUPS KUMA_PASSWORD_HASH KUMA_SSH_KEY
+    # shellcheck source=/dev/null
     . "$account_file"
     converge_account
 done
@@ -3047,7 +3050,7 @@ for candidate in kuma-term cosmic-term; do
     fi
 done
 if [ -z "$terminal" ]; then
-    printf 'kuma-launch: this image ships no terminal to run `kuma %s` in\n' "$1" >&2
+    printf "kuma-launch: this image ships no terminal to run 'kuma %s' in\n" "$1" >&2
     exit 1
 fi
 
@@ -3060,6 +3063,7 @@ fi
 # — on a machine with brew packages, `kuma edit` fell back to vi while
 # the nano they installed sat unfound. A launcher that opens a terminal
 # should hand over the environment that terminal would have had.
+# shellcheck disable=SC2016  # the held shell expands these, not this one
 exec "$terminal" -e /usr/bin/bash -lc '
 "$@"
 status=$?

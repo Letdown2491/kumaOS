@@ -841,6 +841,46 @@ mod tests {
         }
     }
 
+    /// Writes every script kuma generates to `KUMA_DUMP_SCRIPTS`, for CI
+    /// to run shellcheck on, and does nothing without it. Finding none
+    /// is a failure, or a change to how they are staged would turn the
+    /// check off and leave it green.
+    #[test]
+    fn dump_the_generated_scripts_for_shellcheck() {
+        use crate::partition::{install_script, plan, Sizes};
+        let Some(out) = std::env::var_os("KUMA_DUMP_SCRIPTS") else { return };
+        let out = std::path::PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        for (case, toml) in GOLDEN_CASES {
+            let dir = tempfile::tempdir().unwrap();
+            context(toml, dir.path());
+            let mut found = 0;
+            for entry in std::fs::read_dir(dir.path()).unwrap() {
+                let entry = entry.unwrap();
+                let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+                let first = text.lines().next().unwrap_or_default();
+                let name = entry.file_name().into_string().unwrap();
+                // The stand-ins for the binaries kuma stages are shell
+                // scripts here, and are not what ships.
+                let stub = text.lines().count() < 4 && text.contains("echo");
+                if first.starts_with("#!") && first.ends_with("sh") && !stub {
+                    std::fs::write(out.join(format!("{case}.{name}.sh")), text).unwrap();
+                    found += 1;
+                }
+            }
+            assert!(found > 0, "{case} staged no scripts");
+        }
+        for encrypt in [false, true] {
+            for swap in [None, Some(16 * 1024)] {
+                let layout = plan(40 << 30, encrypt, &Sizes::DEFAULT).unwrap();
+                let name = format!("install.encrypt-{encrypt}.swap-{}.sh", swap.is_some());
+                std::fs::write(out.join(name), install_script(&layout, encrypt, swap)).unwrap();
+            }
+        }
+        std::fs::write(out.join("hibernate-on.sh"), crate::hibernate::enable_script()).unwrap();
+        std::fs::write(out.join("hibernate-off.sh"), crate::hibernate::disable_script()).unwrap();
+    }
+
     /// The keymap include's bytes live in readers that must not drift:
     /// the session config ships the include line `kuma keymap status`
     /// greps for, and the greeter wrapper assembles the stanza file the
