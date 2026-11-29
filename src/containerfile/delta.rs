@@ -34,7 +34,7 @@
 
 use super::blocks::{
     autologin_account, dnf_install, dnf_layer, nostrd_exec_line, snapshot_script, snapshot_timer,
-    SNAPSHOT_SERVICE, SSHD_KUMA_KEYS,
+    SNAPSHOT_SERVICE, SSHD_KUMA_KEYS, VAR_TMPFILES,
 };
 use super::emit::{self, Content, Emitter};
 use crate::config::{self, Config, Desktop};
@@ -627,6 +627,12 @@ pub(crate) fn compile(
             cmds.push(format!("systemctl disable {}", disable.join(" ")));
         }
         e.raw(&format!("\nRUN {}\n", cmds.join(" && ")));
+    }
+
+    // What the new packages keep in /var. This machine's /var is already
+    // there, so without an entry their folders never reach it.
+    if e.installs_packages() {
+        e.raw(VAR_TMPFILES);
     }
 
     // ---- the converged lists: re-baked, never installed ----

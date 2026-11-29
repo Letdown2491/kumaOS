@@ -1538,6 +1538,32 @@ mod tests {
         assert!(out.contains("systemctl disable cups.service"));
     }
 
+    /// The entries have to come after everything that adds to /var, and
+    /// be appended: an image built FROM a release already has some.
+    #[test]
+    fn what_packages_keep_in_var_exists_on_every_machine() {
+        for toml in ["schema_version = 1", "schema_version = 1\n[system]\ndesktop = \"niri\"\n"] {
+            let out = generate(&config(toml));
+            let at = out.find(super::blocks::VAR_TMPFILES).expect("the entries are written");
+            assert!(out.rfind("dnf -y install").unwrap() < at);
+            assert!(at < out.find("RUN said=$(bootc container lint").unwrap());
+        }
+        assert!(super::blocks::VAR_TMPFILES.contains(">> /usr/lib/tmpfiles.d/kuma-var.conf"));
+    }
+
+    /// dnf skips the signature of a package it is given by URL unless it
+    /// is told to check, and it can only check with a key it has.
+    #[test]
+    fn rpm_fusions_first_package_is_checked() {
+        let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
+        let import = out.find("rpmkeys --import /usr/share/$keys/rpmfusion/").unwrap();
+        let first = out.find("https://download1.rpmfusion.org").unwrap();
+        assert!(import < first);
+        let line = out[..first].rsplit('\n').next().unwrap();
+        assert!(line.contains("--setopt=localpkg_gpgcheck=1"), "{line}");
+        assert_eq!(out.matches("https://download1.rpmfusion.org").count(), 1);
+    }
+
     #[test]
     fn niri_desktop_generates_curated_layer() {
         let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));

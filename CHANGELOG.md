@@ -61,6 +61,10 @@ disks again, restores that pick the right backup, and a smaller image.
   constant time. The other compatible dependencies are updated too.
 - **ngit moves to 3.2.0**, which checks the pairing secret a remote
   signer returns.
+- **RPM Fusion's first package has its signature checked.** It adds RPM
+  Fusion's repositories and key, and used to be trusted because it came
+  over HTTPS. The key now comes from a Fedora package. Building a
+  desktop image fails if the check does.
 
 ### Installing
 
@@ -169,6 +173,9 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Fixed
 
+- **An update now creates the folders its new packages keep in `/var`**,
+  including packages you add. Only a new install used to get them.
+  Permissions you have changed stay as they are.
 - **`kuma build`, `kuma update` and the Update button work on an
   installed niri machine.** From 44.6.0 to 45.8.0 they stopped at
   "staging kuma-files.desktop: it is not beside the running kuma". The

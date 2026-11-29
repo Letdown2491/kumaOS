@@ -38,6 +38,11 @@ COPY 10-kuma-nostr-relays.conf /usr/lib/systemd/user/kuma-nostrd.service.d/10-ku
 
 RUN systemctl enable podman.socket
 
+RUN rm -f /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum; \
+    bootc container lint --no-truncate 2>&1 | sed -nE \
+        -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
+        -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf
+
 COPY flatpaks /usr/lib/kuma/flatpaks
 
 COPY overrides /usr/lib/kuma/overrides

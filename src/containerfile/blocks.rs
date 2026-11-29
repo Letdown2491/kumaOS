@@ -444,9 +444,16 @@ pub(crate) fn registries_d() -> String {
 /// The note is loud, and the resolved set records the absence.
 /// A metadata failure is not a lag window — no candidate visible fails
 /// the build rather than composing blind.
+///
+/// The first package adds RPM Fusion's repositories and key, and dnf
+/// does not check the signature of a package it is given by URL. So the
+/// key comes from Fedora first, in a package checked with Fedora's own
+/// key, and `localpkg_gpgcheck` makes dnf use it. That package leaves
+/// again unless the image already had it. `rpm -e`, because `dnf remove`
+/// would also take whatever else it thinks nothing needs.
 pub(crate) fn mesa_freeworld() -> String {
     dnf_layer(
-        "rm -rf /var/cache/libdnf5/@commandline-* \\\n    && dnf -y install --setopt=keepcache=1 \"https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm\" \\\n    && v_mesa=$(rpm -q --qf '%{version}' mesa-libEGL) \\\n    && v_free=$(dnf -q repoquery --latest-limit=1 --qf '%{version}' mesa-va-drivers-freeworld) \\\n    && { if [ -z \"$v_free\" ]; then \\\n        echo \"repoquery found no mesa-va-drivers-freeworld candidate - cannot tell whether the freeworld build lags Fedora's mesa; failing rather than composing blind\" >&2; \\\n        exit 1; \\\n    elif [ \"$v_free\" = \"$v_mesa\" ]; then \\\n        dnf -y install --setopt=keepcache=1 --allowerasing mesa-va-drivers-freeworld; \\\n    else \\\n        echo \"note: mesa-freeworld's build ($v_free) lags Fedora's mesa ($v_mesa) - installing it would downgrade mesa to the build whose LLVM JIT crashes the greeter (kumaOS#36)\" >&2; \\\n        echo \"skipping the freeworld install: VA-API decode falls back to CPU until rpmfusion's rebuild catches up\" >&2; \\\n    fi; }",
+        "rm -rf /var/cache/libdnf5/@commandline-* \\\n    && keys=distribution-gpg-keys && had=1 \\\n    && { rpm -q $keys >/dev/null || { had=0; dnf -y install --setopt=keepcache=1 $keys; }; } \\\n    && rpmkeys --import /usr/share/$keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$(rpm -E %fedora) \\\n    && { [ $had = 1 ] || rpm -e $keys; } \\\n    && dnf -y install --setopt=keepcache=1 --setopt=localpkg_gpgcheck=1 \"https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm\" \\\n    && v_mesa=$(rpm -q --qf '%{version}' mesa-libEGL) \\\n    && v_free=$(dnf -q repoquery --latest-limit=1 --qf '%{version}' mesa-va-drivers-freeworld) \\\n    && { if [ -z \"$v_free\" ]; then \\\n        echo \"repoquery found no mesa-va-drivers-freeworld candidate - cannot tell whether the freeworld build lags Fedora's mesa; failing rather than composing blind\" >&2; \\\n        exit 1; \\\n    elif [ \"$v_free\" = \"$v_mesa\" ]; then \\\n        dnf -y install --setopt=keepcache=1 --allowerasing mesa-va-drivers-freeworld; \\\n    else \\\n        echo \"note: mesa-freeworld's build ($v_free) lags Fedora's mesa ($v_mesa) - installing it would downgrade mesa to the build whose LLVM JIT crashes the greeter (kumaOS#36)\" >&2; \\\n        echo \"skipping the freeworld install: VA-API decode falls back to CPU until rpmfusion's rebuild catches up\" >&2; \\\n    fi; }",
     )
 }
 
@@ -763,6 +770,31 @@ RUN said=$(bootc container lint 2>&1); rc=$?; \
         rc=0; bootc container lint --skip var-tmpfiles || rc=$?; \
     fi; \
     exit $rc
+"#;
+
+/// What an image leaves in /var, made to exist on every machine.
+///
+/// bootc copies an image's /var once, at install. A package that joins
+/// in an update gets none of its folders there. rpm-ostree writes a
+/// tmpfiles entry for each when it composes the base, and nothing did
+/// that for what dnf adds after it, the packages somebody declares
+/// included. bootc's lint already works out each missing entry, so its
+/// own list is what ships.
+///
+/// The `:` makes systemd use the mode and owner only when it creates the
+/// folder, so a machine's own changes last. Appended, never replaced:
+/// an image built FROM a release already has that release's entries,
+/// and the lint does not list those again.
+///
+/// The files go because tmpfiles entries cannot carry them. ldconfig and
+/// appstream rebuild their caches. authselect's checksum only tells it
+/// whether its profiles changed, and it writes a new one. A lint that
+/// crashed lists nothing, and LINT is what decides about that.
+pub(crate) const VAR_TMPFILES: &str = r#"
+RUN rm -f /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum; \
+    bootc container lint --no-truncate 2>&1 | sed -nE \
+        -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
+        -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf
 "#;
 
 /// The greeter session. The command is a wrapper, not the greeter
@@ -5465,6 +5497,7 @@ fn labels(e: &mut Emitter<'_>) {
 
 fn sweep_lint(e: &mut Emitter<'_>) {
     e.raw(SWEEP);
+    e.raw(VAR_TMPFILES);
     e.raw(LINT);
 }
 

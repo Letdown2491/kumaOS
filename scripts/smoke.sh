@@ -627,6 +627,17 @@ smoke_image() {
         || bad "the build left ngit's cache in root's home"
     ok "no ngit cache left behind"
 
+    # bootc copies /var once, at install. A folder with no entry never
+    # reaches a machine that gets its package in an update.
+    local var_lint
+    var_lint=$(podman run --rm --network none "$tag" bootc container lint --no-truncate 2>&1 || true)
+    if grep -qE '^  [dL] /var/' <<<"$var_lint"; then
+        bad "folders in /var that an update would not create: $(grep -E '^  [dL] /var/' <<<"$var_lint" | head -5)"
+    fi
+    grep -q '^Checks passed' <<<"$var_lint" \
+        || bad "bootc container lint did not finish, so /var was not checked: $var_lint"
+    ok "an update creates every folder the packages keep in /var"
+
     smoke_builds_itself "$tag"
 
     # The lock is written by the build, and the pin is only real if the

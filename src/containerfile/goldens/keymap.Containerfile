@@ -6,7 +6,11 @@ RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 --exclude=alacritty --exclude=waybar --exclude=swaylock --exclude=fuzzel --exclude=PackageKit --exclude=localsearch flatpak niri xwayland-satellite greetd tuigreet pipewire pipewire-pulseaudio wireplumber xdg-desktop-portal-gtk xdg-desktop-portal-gnome dconf gnome-keyring gnome-keyring-pam fprintd fprintd-pam polkit mesa-dri-drivers mesa-vulkan-drivers vulkan-loader default-fonts-core-sans default-fonts-core-mono fontawesome-fonts-all glibc-langpack-en NetworkManager-wifi adwaita-icon-theme adw-gtk3-theme desktop-file-utils NetworkManager-tui wpa_supplicant brightnessctl ddcutil power-profiles-daemon upower pavucontrol nm-connection-editor bluez blueman file-roller poppler-utils gvfs gvfs-mtp gvfs-fuse gvfs-smb wf-recorder zram-generator-defaults avahi nss-mdns libnotify cups system-config-printer wl-clipboard xsettingsd spice-vdagent xdg-user-dirs default-fonts-core-emoji mate-polkit firewalld grim slurp swappy playerctl udiskie 7zip unar google-noto-sans-cjk-vf-fonts fastfetch libatomic
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     rm -rf /var/cache/libdnf5/@commandline-* \
-    && dnf -y install --setopt=keepcache=1 "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
+    && keys=distribution-gpg-keys && had=1 \
+    && { rpm -q $keys >/dev/null || { had=0; dnf -y install --setopt=keepcache=1 $keys; }; } \
+    && rpmkeys --import /usr/share/$keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$(rpm -E %fedora) \
+    && { [ $had = 1 ] || rpm -e $keys; } \
+    && dnf -y install --setopt=keepcache=1 --setopt=localpkg_gpgcheck=1 "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
     && v_mesa=$(rpm -q --qf '%{version}' mesa-libEGL) \
     && v_free=$(dnf -q repoquery --latest-limit=1 --qf '%{version}' mesa-va-drivers-freeworld) \
     && { if [ -z "$v_free" ]; then \
@@ -285,6 +289,11 @@ RUN found=$(find /usr -xdev -type f -perm /6000 | LC_ALL=C sort); \
 RUN find /run /tmp -mindepth 1 -delete; \
     find /var/log -type f -delete; \
     ! find /var/log -type f | grep -q .
+
+RUN rm -f /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum; \
+    bootc container lint --no-truncate 2>&1 | sed -nE \
+        -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
+        -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf
 
 RUN said=$(bootc container lint 2>&1); rc=$?; \
     printf '%s\n' "$said"; \

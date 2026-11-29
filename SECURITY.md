@@ -107,9 +107,9 @@ software. Some of it is always included. The rest depends on your
 ### With a desktop
 
 - **RPM Fusion** provides a graphics package that helps play some kinds
-  of video. The first package we get from RPM Fusion adds its signing
-  key. It's downloaded over HTTPS, but **its signature isn't checked**.
-  Packages from RPM Fusion are checked after that.
+  of video. Every package from it is checked with RPM Fusion's signing
+  key. We get that key from a Fedora package, which is checked with
+  Fedora's own key.
 - **Cisco**, through Fedora's `fedora-cisco-openh264` repository, can
   provide a video package.
 - **kumaUI** provides the niri desktop. We set which version to use. Our
