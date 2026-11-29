@@ -9,7 +9,7 @@ schema_version = 1
 # fedora-bootc carries. Set it to any bootc image reference to build
 # FROM that instead: the escape hatch for debugging against
 # fedora-bootc, a mirror, or a test tag.
-# base = "quay.io/fedora/fedora-bootc:44"
+# base = "quay.io/fedora/fedora-bootc:45"
 
 # The composed base ships firmware for consumer hardware by default, so
 # a machine boots with working GPU/wifi/audio without saying anything
@@ -47,8 +47,8 @@ shell = "fish"
 # layer that speaks it — the session and the greeter (a niri input
 # stanza), the TTYs (/etc/vconsole.conf), and the LUKS passphrase
 # prompt, because naming one regenerates the initramfs. Machine-level
-# at runtime via `kuma keymap apply`; a move here is image content, so
-# the delta compiler refuses it.
+# at runtime via `kuma keymap apply`. After a change here, `kuma upgrade`
+# rebuilds the whole declaration on the new release.
 # keymap = "de"
 
 # The primary account, created on first boot and converged on every boot
@@ -59,8 +59,7 @@ shell = "fish"
 # built from a declaration that names one but sets no password_hash
 # installs a machine whose only account is locked. Left undeclared,
 # `kuma iso` lets Anaconda ask and the person gets their own account;
-# `kuma iso --live` has no installer to ask, so media built from this
-# file is for trying kuma rather than installing it. `kuma vm` needs
+# `kuma install` on live media always asks for one. `kuma vm` needs
 # nothing here either: it injects kuma/kuma into the disk it builds.
 # Uncomment for a machine you are declaring for yourself.
 # [user]

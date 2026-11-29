@@ -147,8 +147,8 @@ that binary was born in.
 
 `kuma upgrade` is the release axis. It moves the machine to a newer
 published kumaOS — the image the publish pipeline already composed and
-boot-validated — without a checkout, without a build machine, and without
-touching your declaration.
+boot-validated — without a checkout or a build machine. It never edits
+your declaration file.
 
 Which way an upgrade goes is one question: does the machine's release
 enter from the registry, or from a local build?
@@ -945,8 +945,8 @@ every time: an EFI system partition, a `/boot` outside the root, and a
 root that takes the rest. `/boot` is separate even when nothing is
 encrypted, so that turning encryption on changes what the third
 partition holds, not the shape of the disk. The sizes of the first two
-are asked at install, with defaults shown, because they cannot be
-revised without installing again. The shape is not asked, because a
+are 600M and 2G unless you pass `--esp` or `--boot`, and they cannot be
+changed without installing again. The shape is not asked, because a
 machine built from one image should not have to know how to boot four
 kinds of one. Whether the root holds a LUKS container is asked at
 install too, for the same reason.

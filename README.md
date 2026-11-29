@@ -156,7 +156,8 @@ deployment you were on is still on the disk.
 
 A machine moves on two axes. The release axis: `kuma upgrade` moves to
 a newer published kumaOS release and `kuma rollback` returns to the
-previous one, the declaration riding along either way. The file axis:
+previous one. A machine you build locally keeps your declaration; one
+that follows the published image gets that image's. The file axis:
 `kuma sync` converges the running machine now, `kuma diff` shows what
 it has that the file does not, and `kuma capture` writes that drift
 back as a proposal instead of an error to erase.

@@ -18,7 +18,6 @@ disk is destroyed:
 $ sudo bootc switch ghcr.io/letdown2491/kuma:niri
 ```
 
-`kuma:cosmic` is the same image with the experimental COSMIC desktop.
 Reboot when the download finishes. On an older rpm-ostree machine the
 same move is spelled:
 
@@ -59,10 +58,10 @@ so you start from what you are running. From there it is the loop in
 `kuma build`, `kuma switch --yes`.
 
 The release underneath your declaration now moves on its own axis:
-`kuma upgrade` fetches the newest published image this machine's origin
-names, and keeps the declaration either way. That is the fetch lane —
-the whole story, including the delta lane for machines that build
-locally, is
+until you switch to an image you built, `kuma upgrade` fetches the
+newest published image. That doesn't include changes to your own
+declaration. After you switch, it builds your declaration onto the new
+release. The whole story is
 [two axes](concepts.md#two-axes-the-declaration-and-the-release).
 
 The flatpaks you brought with you are drift, not errors. `kuma diff`

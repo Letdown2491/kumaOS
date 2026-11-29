@@ -348,7 +348,7 @@ Seven commands cover ordinary use:
 $ kuma                  # where this machine is, and what it can do next
 $ kuma doctor           # a health check: image age, convergence, drift, encryption, disk
 $ kuma upgrade --check  # what kumaOS releases have moved, and which lane would run
-$ kuma upgrade --yes    # move to the newest release, keeping this declaration
+$ kuma upgrade --yes    # move to the newest kumaOS release
 $ kuma update --check   # what has moved in Fedora's packages, security first
 $ kuma update --yes     # build a current image and stage it for next boot
 $ kuma rollback --yes   # go back to the deployment you were on before
@@ -364,8 +364,9 @@ The two moving parts have different jobs, and
 name for them: `upgrade` moves the kumaOS release under your
 declaration, `update` rebuilds your declaration on a newer Fedora base.
 On a machine installed from the ISO, `upgrade` takes the fetch lane and
-goes straight to the newer published image; a machine you build locally
-takes the delta lane, which keeps your build's divergence.
+goes straight to the newer published image, without your own changes to
+the declaration. A machine you build locally takes the delta lane, which
+builds your declaration onto the new release.
 
 **Hibernate, if you did not ask for it at install:**
 
