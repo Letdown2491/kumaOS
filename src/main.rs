@@ -3918,7 +3918,14 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     if device.is_empty() {
         bail!("cannot tell which device holds the root filesystem, so there is nowhere to put a swapfile");
     }
-    let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    // The next boot's arguments, because those are what rpm-ostree
+    // edits. /proc/cmdline is this boot's, and after a change with no
+    // reboot they differ: turning hibernate on and off again read the
+    // old ones, found nothing to remove, and left the next boot told to
+    // resume from a file that was gone.
+    let cmdline = host_output(&["rpm-ostree", "kargs"])
+        .or_else(|_| std::fs::read_to_string("/proc/cmdline"))
+        .context("cannot read the kernel arguments")?;
 
     if off {
         return hibernate_off(&device, &cmdline, &status, yes, json);
@@ -4165,7 +4172,13 @@ fn hibernate_off(
     yes: bool,
     json: bool,
 ) -> Result<()> {
-    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    // Only a missing file is an empty one. What is read here is what
+    // gets written back, so reading a failure as empty would erase it.
+    let fstab = match std::fs::read_to_string("/etc/fstab") {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).context("cannot read /etc/fstab, so it was left alone"),
+    };
     let stripped = hibernate::strip_fstab(&fstab);
     let kargs = hibernate::karg_removal(cmdline);
     let file = std::path::Path::new(hibernate::FILE).exists();

@@ -408,26 +408,48 @@ pub const FSTAB_CLOSE: &str = "# <<< kuma hibernate <<<";
 
 /// An fstab with kuma's block taken back out.
 ///
-/// Tolerant of a missing close marker, because a half-removed block is
-/// exactly the state a person leaves behind when they edit this by hand
-/// and change their mind, and the alternative is a function that gives
-/// up on the file it was asked to repair.
+/// A whole block goes as a block. One whose close marker is gone has no
+/// end to trust, and what follows it can be somebody's /home, so then
+/// only the lines kuma writes are removed, wherever they are after the
+/// marker. Anything else stays.
 pub fn strip_fstab(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let ours = fstab_lines("");
+    let written_by_kuma = |line: &str| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            [first, ..] if first.starts_with('#') => {
+                ours.lines().any(|own| own.trim() == line.trim())
+            }
+            [_, mount, "btrfs", options, ..] => {
+                *mount == MOUNT && options.split(',').any(|o| o == format!("subvol={SUBVOL}"))
+            }
+            [file, "none", "swap", ..] => *file == FILE,
+            _ => false,
+        }
+    };
     let mut out = String::new();
-    let mut inside = false;
-    for line in text.lines() {
+    let mut unclosed = false;
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        at += 1;
         if line.trim() == FSTAB_OPEN {
-            inside = true;
             // The blank line kuma wrote before the marker goes with it,
             // so that turning hibernate on and off repeatedly does not
             // grow the file by one line each time.
             while out.ends_with("\n\n") {
                 out.pop();
             }
+            let rest = &lines[at..];
+            let next = rest.iter().position(|l| matches!(l.trim(), FSTAB_OPEN | FSTAB_CLOSE));
+            match next {
+                Some(end) if rest[end].trim() == FSTAB_CLOSE => at += end + 1,
+                _ => unclosed = true,
+            }
             continue;
         }
-        if inside {
-            inside = line.trim() != FSTAB_CLOSE;
+        if unclosed && written_by_kuma(line) {
             continue;
         }
         out.push_str(line);
@@ -478,13 +500,7 @@ pub fn kargs(fs_uuid: &str, offset: &str) -> [String; 2] {
 /// never correct them.
 pub fn karg_arguments(current: &str, fs_uuid: &str, offset: &str) -> Vec<String> {
     let mut args = vec!["kargs".to_string()];
-    let (resume, resume_offset) = resume_from_cmdline(current);
-    if let Some(old) = resume {
-        args.push(format!("--delete-if-present=resume={old}"));
-    }
-    if let Some(old) = resume_offset {
-        args.push(format!("--delete-if-present=resume_offset={old}"));
-    }
+    args.extend(resume_deletions(current));
     for karg in kargs(fs_uuid, offset) {
         args.push(format!("--append={karg}"));
     }
@@ -498,17 +514,26 @@ pub fn karg_arguments(current: &str, fs_uuid: &str, offset: &str) -> Vec<String>
 /// rpm-ostree to change nothing and stage a deployment for it.
 pub fn karg_removal(current: &str) -> Vec<String> {
     let mut args = vec!["kargs".to_string()];
-    let (resume, resume_offset) = resume_from_cmdline(current);
-    if let Some(old) = resume {
-        args.push(format!("--delete-if-present=resume={old}"));
-    }
-    if let Some(old) = resume_offset {
-        args.push(format!("--delete-if-present=resume_offset={old}"));
-    }
+    args.extend(resume_deletions(current));
     if args.len() == 1 {
         args.clear();
     }
     args
+}
+
+/// A `--delete` for every resume argument there is, whatever its value,
+/// and one each: a second run before a reboot could leave two of them.
+fn resume_deletions(current: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for arg in current.split_whitespace() {
+        if arg.starts_with("resume=") || arg.starts_with("resume_offset=") {
+            let delete = format!("--delete-if-present={arg}");
+            if !out.contains(&delete) {
+                out.push(delete);
+            }
+        }
+    }
+    out
 }
 
 /// The whole of turning hibernate on that needs root, as one script.
@@ -531,7 +556,14 @@ pub fn enable_script() -> String {
          fstab=${{3:?the fstab to add the mount to}}\n\n\
          fsmnt=/run/kuma-swaptop\n\
          mkdir -p \"$fsmnt\"\n\
+         # Set only while the subvolume is this run's own and nothing\n\
+         # names it yet. Left behind, it makes every later try fail.\n\
+         made=\"\"\n\
          cleanup() {{\n    \
+         if [ -n \"$made\" ]; then\n        \
+         rm -f \"$fsmnt/{SUBVOL}/swapfile\" 2>/dev/null || true\n        \
+         rmdir \"$fsmnt/{SUBVOL}\" 2>/dev/null || true\n    \
+         fi\n    \
          umount \"$fsmnt\" 2>/dev/null || true\n    \
          rmdir \"$fsmnt\" 2>/dev/null || true\n\
          }}\n\
@@ -546,7 +578,14 @@ pub fn enable_script() -> String {
          if [ -e \"$fsmnt/{SUBVOL}/swapfile\" ]; then\n    \
          echo \"kuma: a swapfile is already there; nothing was changed\" >&2\n    \
          exit 1\n\
-         fi\n\n\
+         fi\n\
+         # An empty one is what a failed try used to leave. rmdir takes\n\
+         # only an empty subvolume, so one with anything in it stays.\n\
+         if [ -e \"$fsmnt/{SUBVOL}\" ] && ! rmdir \"$fsmnt/{SUBVOL}\" 2>/dev/null; then\n    \
+         echo \"kuma: there is already a {SUBVOL} at the top of this filesystem, and it is not empty; nothing was changed\" >&2\n    \
+         exit 1\n\
+         fi\n\
+         made=1\n\n\
          {create}\n\
          # Asked of the device the root filesystem is on, which on an\n\
          # encrypted machine is the unlocked mapper and not the partition\n\
@@ -555,6 +594,7 @@ pub fn enable_script() -> String {
          # Appended, never written over: /etc/fstab carries the boot and\n\
          # ESP entries this machine needs, and it is three-way merged on\n\
          # every update, which is what makes a local addition survive.\n\
+         made=\"\"\n\
          cat >> \"$fstab\" <<FSTAB\n\
          {fstab}FSTAB\n\n\
          umount \"$fsmnt\"\n\
@@ -609,13 +649,31 @@ pub fn disable_script() -> String {
          # extents.\n\
          swapoff {FILE} 2>/dev/null || true\n\
          systemctl stop \"$(systemd-escape -p --suffix=swap {FILE})\" 2>/dev/null || true\n\
+         # Asked of the kernel, before anything is changed. swapoff has\n\
+         # to move everything back into memory, and fails when there is\n\
+         # not enough of it.\n\
+         while read -r area _; do\n    \
+         if [ \"$area\" = {FILE} ]; then\n        \
+         echo \"kuma: {FILE} is still in use as swap, most likely because there is not enough free memory to empty it; nothing was changed\" >&2\n        \
+         exit 1\n    \
+         fi\n\
+         done < /proc/swaps\n\
          systemctl stop \"$(systemd-escape -p --suffix=mount {MOUNT})\" 2>/dev/null || true\n\
          umount {MOUNT} 2>/dev/null || true\n\n\
-         # Written through cat rather than moved into place, so the file\n\
-         # keeps the inode, the mode and the SELinux label it already\n\
-         # had. A renamed /etc/fstab with the wrong label is a machine\n\
-         # that boots to an emergency shell.\n\
-         cat \"$stripped\" > \"$fstab\"\n\
+         # A copy, then a rename. Writing over the file in place empties\n\
+         # it first, and a full disk would leave it empty: a machine that\n\
+         # boots to an emergency shell. So would the wrong SELinux label,\n\
+         # which is why the copy starts as `cp -a` of the file itself:\n\
+         # that brings its owner, mode and label.\n\
+         if [ -e \"$fstab\" ]; then\n    \
+         fstab=$(readlink -f \"$fstab\")\n    \
+         cp -a \"$fstab\" \"$fstab.kuma-new\"\n    \
+         if ! cat \"$stripped\" > \"$fstab.kuma-new\" || ! sync \"$fstab.kuma-new\"; then\n        \
+         rm -f \"$fstab.kuma-new\"\n        \
+         exit 1\n    \
+         fi\n    \
+         mv -f \"$fstab.kuma-new\" \"$fstab\"\n\
+         fi\n\
          systemctl daemon-reload\n\n\
          fsmnt=/run/kuma-swaptop\n\
          mkdir -p \"$fsmnt\"\n\
@@ -627,7 +685,10 @@ pub fn disable_script() -> String {
           mount -o subvolid=5 \"$dev\" \"$fsmnt\"\n\
           if [ -d \"$fsmnt/{SUBVOL}\" ]; then\n    \
           rm -f \"$fsmnt/{SUBVOL}/swapfile\"\n    \
-          btrfs subvolume delete \"$fsmnt/{SUBVOL}\" >/dev/null\n\
+          # rmdir, not `btrfs subvolume delete`, which takes everything\n\
+          # inside with it. Whatever else is in there is not kuma's.\n    \
+          rmdir \"$fsmnt/{SUBVOL}\" 2>/dev/null || \\\n        \
+          echo \"kuma: the {SUBVOL} subvolume was left in place: it is in use, or holds files kuma did not make\" >&2\n\
           fi\n\n\
           # The lid goes back to plain suspend with the rest of it. No\
           # logind restart: the reboot the karg removal below asks for\
@@ -1549,6 +1610,18 @@ mod tests {
         // at all, rather than a deployment staged to change nothing.
         assert!(karg_removal("root=UUID=86bf ro quiet").is_empty());
         assert_eq!(karg_removal(stale).len(), 3);
+        // Every one of them, and each named once, even one that is not a
+        // number.
+        assert_eq!(
+            karg_removal("resume=a resume_offset=1 ro resume=a resume_offset=2 resume_offset=x"),
+            [
+                "kargs",
+                "--delete-if-present=resume=a",
+                "--delete-if-present=resume_offset=1",
+                "--delete-if-present=resume_offset=2",
+                "--delete-if-present=resume_offset=x",
+            ]
+        );
     }
 
     /// Turning hibernate off has to leave the file exactly as turning it
@@ -1569,10 +1642,21 @@ mod tests {
         let theirs = format!("{original}/var/swap/other none swap defaults 0 0\n");
         assert_eq!(strip_fstab(&theirs), theirs);
 
-        // A block whose close marker somebody deleted by hand still ends
-        // the removal at the end of the file rather than refusing.
-        let broken = format!("{original}{}\nUUID=3 /home btrfs subvol=home 0 0\n", FSTAB_OPEN);
-        assert_eq!(strip_fstab(&broken), original);
+        // A block whose close marker is gone loses kuma's lines and
+        // nothing else, whatever was added after it.
+        let home =
+            "# mine\nUUID=3 /home btrfs subvol=home 0 0\n/var/swap/other none swap pri=1 0 0\n";
+        let unclosed = with.replace(&format!("{FSTAB_CLOSE}\n"), "");
+        assert_eq!(strip_fstab(&format!("{unclosed}{home}")), format!("{original}{home}"));
+        assert_eq!(
+            strip_fstab(&format!("{original}{FSTAB_OPEN}\n{home}")),
+            format!("{original}{home}")
+        );
+        // Nor does a whole block after it lend it an end.
+        assert_eq!(
+            strip_fstab(&format!("{unclosed}{home}{}", fstab_lines("def"))),
+            format!("{original}{home}")
+        );
     }
 
     /// Both generated scripts have to be shell before they are anything
@@ -1607,14 +1691,18 @@ mod tests {
     #[test]
     fn disabling_stops_the_swap_before_it_deletes_the_file() {
         let script = disable_script();
-        let off = script.find("swapoff").expect("it turns swap off");
-        let delete = script.find("subvolume delete").expect("it deletes the subvolume");
-        assert!(off < delete, "swapoff has to come first");
-        assert!(script.contains("|| true"), "every step tolerates having already happened");
-        assert!(
-            script.contains("cat \"$stripped\" > \"$fstab\""),
-            "the fstab keeps its inode and its label"
-        );
+        let at = |what: &str| script.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+        let off = at("swapoff /var");
+        let check = at("done < /proc/swaps");
+        assert!(off < check, "the kernel is asked after swapoff has had its chance");
+        for change in ["--suffix=mount", "mv -f", "rm -f \"$fsmnt/", "rmdir \"$fsmnt/"] {
+            assert!(check < at(change), "{change} runs before swap is known to be off");
+        }
+        // Deleting the subvolume would take somebody's files with it.
+        assert!(!script.lines().any(|l| l.trim().starts_with("btrfs subvolume delete")));
+        // The copy brings the label, and the rename never leaves half a file.
+        assert!(at("cp -a \"$fstab\"") < at("mv -f"));
+        assert!(!script.contains("> \"$fstab\"\n"), "fstab is never written in place");
     }
 
     /// The kargs name the filesystem by UUID, which is the one spelling
