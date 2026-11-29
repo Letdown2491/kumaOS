@@ -4771,8 +4771,8 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             detail.clone(),
             Some(Action::new(
                 "resize",
-                "kuma hibernate --off --yes, then kuma hibernate --size <bigger> --yes",
-                "a swapfile cannot be grown in place: its offset would move",
+                "kuma hibernate --off --yes && kuma hibernate --yes",
+                "replace it with one the size of this machine's memory; it cannot be grown in place",
             )),
         ),
         // Warn, not fail: nothing kuma set up is wrong, and nothing kuma

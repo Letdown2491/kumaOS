@@ -101,7 +101,7 @@ impl Receipt {
     /// install the day it landed (0.4.1 loses to every image, and the
     /// next `kuma upgrade` silently deletes its binaries). A receipt
     /// that staged no `kuma` binary has no lease against the image at
-    /// all: it retires by hand (`kuma dev uninstall`), never as an
+    /// all: its files are removed by hand, never as an
     /// upgrade's side effect.
     pub fn version(&self) -> &str {
         // The kuma checkout is the one that staged the binary named
@@ -878,7 +878,7 @@ ExecStart=/var/home/myuser/.local/bin/kuma-nostrd
 ExecStart=/usr/bin/kuma-nostrd --relay wss://relay.nip46.com
 # /var/home/myuser/.config/systemd/user/kuma-nostrd.service.d/override.conf
 # Managed by `kuma dev install`
-# staged by the dev lease; retired by `kuma dev retire`
+# staged by the dev lease; retired with the lease
 [Service]
 ExecStart=
 ExecStart=/var/home/myuser/.local/bin/kuma-nostrd

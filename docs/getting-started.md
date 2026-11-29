@@ -124,8 +124,13 @@ $ kuma init
 
 On the machine you just installed, that writes a copy of the declaration
 its image was built from, so you start from what you have rather than
-from a template. Anywhere else it writes a starter `kuma.toml` in the
-current directory.
+from a template. Anywhere else it writes a starter. Either way it is
+`kuma.toml` in the current directory, unless `--config` names another
+file. `~/.config/kuma/kuma.toml` is the one kuma finds from anywhere:
+
+```console
+$ kuma init --config ~/.config/kuma/kuma.toml
+```
 
 The machine already has kuma, at `/usr/bin/kuma`, put there by the build
 that made its image. Do not install a second copy. On a machine that
@@ -292,7 +297,7 @@ $ kuma install --image ghcr.io/<owner>/kuma:<tag>
 ```
 
 `kuma iso` without `--live` builds traditional Anaconda installer media
-instead. It is about a gigabyte larger, and it needs sudo. Use it if you
+instead. That is deprecated. It is about a gigabyte larger, and it needs sudo. Use it if you
 want Fedora's familiar installer screens.
 
 A `[user]` in the declaration rides into the media as a real account and

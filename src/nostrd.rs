@@ -36,18 +36,12 @@ struct Args {
     /// `$XDG_RUNTIME_DIR/kuma-nostr.sock`.
     #[arg(long)]
     socket: Option<std::path::PathBuf>,
-    /// A relay to talk to, as many times as the set needs. Until the
-    /// declaration block carries the relay list, this argument is the
-    /// only way one exists.
+    /// A relay to use. Repeat it for more. On a kuma machine the
+    /// service fills these in from `relays` under [nostr]
     #[arg(long = "relay")]
     relays: Vec<String>,
-    /// The inactivity switch's window, in seconds: after this long
-    /// with no unlock and no keep-alive, the daemon locks itself —
-    /// the dead man's switch, whose act is the same lock verb the
-    /// panel has. 0 or absent leaves the switch off, the desktop
-    /// default: the keyring is PAM-open here, and a switch on by
-    /// default would lock the bunker while the person is away. The
-    /// floor is an hour — a fuse shorter than that trips on lunch.
+    /// Lock after this many seconds without an unlock or a `kuma-nostr
+    /// touch`. At least 3600, or 0 to never lock, which is the default
     #[arg(long)]
     inactivity_lock_secs: Option<u64>,
 }

@@ -209,14 +209,21 @@ pub fn remove(path: &Path, names: &[String], json: bool) -> Result<()> {
     let mut doc = load(path)?;
     let mut removed: Vec<(&str, &str)> = Vec::new();
     for name in names {
-        let list = LISTS
-            .iter()
-            .find(|list| list_array(&doc, list).is_some_and(|arr| contains(arr, name)))
-            .with_context(|| format!("{name} is not declared in any [packages] list"))?;
-        let arr = list_array_mut(&mut doc, list)?;
-        let idx = position(arr, name).expect("just found it");
-        arr.remove(idx);
-        removed.push((name, list));
+        // Every list: a package can be both an rpm and a formula, and
+        // taking out only the first left the other one declared.
+        let mut found = false;
+        for list in LISTS {
+            while let Some(idx) = list_array(&doc, list).and_then(|arr| position(arr, name)) {
+                list_array_mut(&mut doc, list)?.remove(idx);
+                if !removed.contains(&(name.as_str(), *list)) {
+                    removed.push((name, list));
+                }
+                found = true;
+            }
+        }
+        if !found {
+            bail!("{name} is not declared in any [packages] list");
+        }
     }
     store(path, &doc)?;
     let (actions, converge_note) = apply_edges(removed.iter().any(|(_, list)| *list == "rpm"));
@@ -559,6 +566,20 @@ mod tests {
         assert!(!out.contains("org.gnome.Papers"));
         assert!(out.contains("rpm = []"));
         assert!(out.contains("org.gnome.Loupe"));
+    }
+
+    #[test]
+    fn remove_takes_a_name_out_of_every_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kuma.toml");
+        std::fs::write(
+            &path,
+            "schema_version = 1\n[packages]\nrpm = [\"ripgrep\"]\nbrew = [\"ripgrep\", \"jq\"]\n",
+        )
+        .unwrap();
+        super::remove(&path, &["ripgrep".to_string()], true).unwrap();
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(!left.contains("ripgrep") && left.contains("jq"), "{left}");
     }
 
     #[test]

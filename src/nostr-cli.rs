@@ -15,135 +15,137 @@ use anyhow::Result;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "kuma-nostr", about = "The kumaOS nostr layer's CLI", version)]
+#[command(name = "kuma-nostr", about = "Manage kumaOS's nostr signer", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// Talk to a socket somewhere other than the default, which is
-    /// `$XDG_RUNTIME_DIR/kuma-nostr.sock`. Works before or after the
-    /// subcommand.
+    /// The daemon's socket [default: $XDG_RUNTIME_DIR/kuma-nostr.sock]
     #[arg(long, global = true)]
     socket: Option<std::path::PathBuf>,
-    /// Print the daemon's JSON document instead of the rendered line —
-    /// the plugin's transport and the house convention for anything a
-    /// program reads (docs/agents.md).
+    /// Report as JSON
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(clap::Subcommand)]
 enum Command {
-    /// Provision the vault. On a terminal this asks which road: a new
-    /// key, or one you already hold. It never guesses — in a pipe it
-    /// refuses and names the verbs that do the work.
-    Setup,
-    /// Create a new identity: a fresh key, generated and stored.
-    Generate,
-    /// Bring an existing key: an nsec, a hex secret key, a NIP-06
-    /// mnemonic, or an `ncryptsec` with the passphrase it was wrapped
-    /// in.
+    /// Set up a key: asks whether to make a new one or import yours
     ///
-    /// The secret is read from stdin, never a flag: a secret on the
-    /// command line lands in shell history and in `ps`, and neither
-    /// forgets. A terminal is prompted with echo off; a pipe is read
-    /// as one line, so a scripted setup stays scriptable. An
-    /// `ncryptsec` is asked for its passphrase on a second prompt, or
-    /// a second line on a pipe.
+    /// This needs a terminal. In a script, use `generate` or `import`.
+    Setup,
+    /// Make a new key and store it
+    Generate,
+    /// Import a key you already have
+    ///
+    /// Takes an nsec, a hex key, a NIP-06 mnemonic or an ncryptsec. It
+    /// asks for the key, or reads it from a pipe, so it never shows up
+    /// in `ps` or your shell history. An ncryptsec also needs its
+    /// passphrase, which is the second line on a pipe.
     Import,
-    /// Re-read the key from the keyring.
+    /// Unlock the signer with the key in your keyring
     Unlock,
-    /// Drop the key from memory; the stored vault stays.
+    /// Lock the signer, and keep the stored key
     Lock,
-    /// The keep-alive: reset the inactivity clock without unlocking.
-    /// The panel sends this when the person is clearly present, so a
-    /// switch with nobody near it is one that means it.
+    /// Restart the inactivity timer, without unlocking
     Touch,
-    /// Begin a pairing from a `nostrconnect://` URI — the client's
-    /// own invite, the person's paste the approval. The handshake
-    /// goes out on the client's relays, and the pairing lands in
-    /// `apps` like any other.
+    /// Pair an app using its nostrconnect:// URI
+    ///
+    /// Running this approves the pairing. Quote the URI, because it
+    /// contains `&`.
     Connect {
-        /// The URI, whole — scheme, client pubkey, relays, secret.
-        #[arg(allow_hyphen_values = true, num_args = 1..)]
+        /// The whole nostrconnect:// URI, in quotes
+        #[arg(required = true, allow_hyphen_values = true, num_args = 1..)]
         uri: Vec<String>,
     },
-    /// What the daemon holds: whether a vault exists and is unlocked.
+    /// Show whether there is a key and whether it is unlocked
     Status,
-    /// The `bunker://` URI a remote app pairs with — as text, and as a
-    /// QR when asked. The URI carries the bunker pubkey and the relay
-    /// set the daemon is running. Naming the app here is the person's
-    /// word at the door: the connect that burns this URI's secret
-    /// pairs under the name.
+    /// Make a one-time bunker:// URI to pair an app with
     Bunker {
-        /// Render a QR beside the URI line.
+        /// Show a QR code as well
         #[arg(long)]
         qr: bool,
-        /// The name the pairing records — what the ask cards show.
+        /// What to call the app that pairs with it
         #[arg(long = "for")]
         for_app: Option<String>,
     },
-    /// Delete the vault and unpair every app. The key is unrecoverable
-    /// afterwards.
+    /// Delete the key and unpair every app (a preview without --yes)
+    ///
+    /// The key cannot be recovered, so run `export` first to keep a
+    /// copy.
     Destroy {
-        /// Carry the flag; without it this is a dry run.
+        /// Delete it
         #[arg(long)]
         yes: bool,
     },
-    /// Wrap the vault's key under a passphrase you choose and write the
-    /// `ncryptsec1` string to a file — the backup that makes `destroy`
-    /// survivable on purpose. `import` reads the file back, here or on
-    /// the next machine. The file is created 0600 and never
-    /// overwritten: a backup clobbered by a second run is a backup you
-    /// forgot you had lost.
+    /// Save the key to a file, encrypted with a passphrase
+    ///
+    /// `kuma-nostr import < FILE` reads it back. An existing file is
+    /// never overwritten.
     Export {
-        /// Where the wrapped key lands. Required without `--json`, which
-        /// answers the raw document and lets the caller do the writing.
+        /// The file to write. With `--json` the encrypted key is
+        /// printed and no file is written
         #[arg(long, required_unless_present = "json")]
         output: Option<std::path::PathBuf>,
     },
-    /// The asks waiting on a person, newest last.
+    /// List the requests waiting for your answer, newest last
     Prompts,
-    /// The activity log, oldest first: what was asked, by whom, and
-    /// how it went. The last 500 entries, persisted across restarts.
+    /// Show the last 500 log entries, oldest first
     Log,
-    /// Answer an ask with yes. `--remember 1` grants the same method a
-    /// standing yes for an hour — the longest a remember can be.
+    /// Approve a request
     Approve {
-        /// The ask's id, from `prompts`.
+        /// The request's ID, from `prompts`
         id: String,
-        /// Hours to remember, at most 1.
+        /// Also approve the same kind of request for this many hours (at
+        /// most 1)
         #[arg(long)]
         remember: Option<u64>,
     },
-    /// Answer an ask with no.
-    Deny { id: String },
-    /// The paired apps and their policy levels.
+    /// Refuse a request
+    Deny {
+        /// The request's ID, from `prompts`
+        id: String,
+    },
+    /// List the paired apps, with their levels and public keys
     Apps,
-    /// Forget a paired app: it answers as unpaired from then on, and
-    /// no URI in its hands pairs it again — the tombstone stays until
-    /// `unrevoke`.
-    Revoke { app: String },
-    /// Clear a revocation's tombstone. The way back in is still a
-    /// freshly minted URI (`kuma-nostr bunker`).
-    Unrevoke { app: String },
-    /// Remove a paired app outright: the record and its standing
-    /// answers go, and a freshly minted URI pairs it again. Not the
-    /// tombstone — that is `revoke`.
-    Delete { app: String },
-    /// Set a paired app's policy level: `ask`, `basic`, or `trust`.
-    /// Trust is the indefinite approval — every method signs
-    /// unattended — and is graded loudly by the doctor.
-    Level {
+    /// Block an app until you run `unrevoke`
+    Revoke {
+        /// The app's public key, from `apps`
         app: String,
-        #[arg(default_value = "ask")]
+    },
+    /// Let a revoked app pair again
+    ///
+    /// The app still needs to pair again, with a new URI from `kuma-nostr
+    /// bunker` or its own nostrconnect:// URI.
+    Unrevoke {
+        /// The app's public key, from `apps`
+        app: String,
+    },
+    /// Forget an app, so that a new URI can pair it again
+    ///
+    /// To keep an app out, use `revoke`.
+    Delete {
+        /// The app's public key, from `apps`
+        app: String,
+    },
+    /// Set how much an app can do without asking you
+    Level {
+        /// The app's public key, from `apps`
+        app: String,
+        /// `ask` asks you, `basic` signs everyday posts without asking,
+        /// and `trust` signs everything
+        #[arg(default_value = "ask", value_parser = ["ask", "basic", "trust"])]
         level: String,
     },
-    /// Name a paired app: the person's word, which outranks the
-    /// client's own metadata claim on every surface after it.
-    Label { app: String, name: String },
-    /// Mint a fresh pairing nonce and re-arm: every URI printed before
-    /// this dies with it, so the apps holding stored copies need the
-    /// new one.
+    /// Rename a paired app
+    Label {
+        /// The app's public key, from `apps`
+        app: String,
+        /// The new name
+        name: String,
+    },
+    /// Cancel every unused pairing URI and make a new one
+    ///
+    /// Apps that are already paired are not affected.
     Rotate,
 }
 
@@ -254,23 +256,17 @@ fn main() -> Result<()> {
 
     let value = client.ask(&request)?;
 
+    if cli.json {
+        println!("{value}");
+        // Printed either way, but a refusal is not a success.
+        return refusal(&value).map_or(Ok(()), |why| Err(anyhow::anyhow!(why)));
+    }
+
     if bunker_verb {
-        // `--json` is the document, like every verb's `--json` — the
-        // panel reads `uri` out of it. The render below is the
-        // person-facing one: URI, and the QR beside it when asked.
-        if cli.json {
-            println!("{value}");
-            return Ok(());
-        }
         return bunker_verb_render(&value, bunker_qr);
     }
 
-    if cli.json {
-        println!("{value}");
-        return Ok(());
-    }
-
-    if let Some(path) = export_path {
+    if let Some(path) = export_path.filter(|_| !cli.json) {
         return export_write(&value, path);
     }
 
@@ -386,12 +382,37 @@ fn import_request() -> Result<String> {
     Ok(format!(r#"{{"cmd":"setup","mode":{mode}}}"#))
 }
 
+/// Why the daemon refused, if it did.
+fn refusal(value: &serde_json::Value) -> Option<String> {
+    (value["ok"].as_bool() != Some(true)).then(|| {
+        value["error"].as_str().unwrap_or("the daemon refused without saying why").to_string()
+    })
+}
+
+/// One app, in two lines. The second is the public key, which is what
+/// `revoke`, `level`, `label` and `delete` need. The name is the app's
+/// own choice, so control characters are taken out: a line break in it
+/// could pass for another app's key.
+fn app_lines(app: &serde_json::Value) -> String {
+    let pubkey = app["pubkey"].as_str().unwrap_or("?");
+    let name = app["name"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| app["url"].as_str().and_then(kuma::nostr::bunker::name_from_url))
+        .unwrap_or_else(|| "unnamed app".into());
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    let state = if !app["revoked_at"].is_null() {
+        "revoked"
+    } else if app["needs_uri"].as_bool() == Some(true) {
+        "needs a new pairing URI"
+    } else {
+        app["level"].as_str().unwrap_or("?")
+    };
+    format!("{name}  {state}\n    {pubkey}")
+}
+
 fn render(value: &serde_json::Value) -> Result<()> {
-    if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
-        let error = value
-            .get("error")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("the daemon refused without saying why");
+    if let Some(error) = refusal(value) {
         anyhow::bail!("{error}");
     }
     match value.get("verb").and_then(serde_json::Value::as_str) {
@@ -491,26 +512,7 @@ fn render(value: &serde_json::Value) -> Result<()> {
                 println!("no apps paired");
             }
             for app in apps {
-                // The claim order: the name, then the name derived from
-                // the url, then the fragment.
-                let label = match app["name"].as_str() {
-                    Some(name) => name.to_string(),
-                    None => {
-                        match app["url"].as_str().and_then(kuma::nostr::bunker::name_from_url) {
-                            Some(derived) => derived,
-                            None => format!(
-                                "{}…",
-                                app["pubkey"].as_str().unwrap_or("?").get(..16).unwrap_or("?")
-                            ),
-                        }
-                    }
-                };
-                println!(
-                    "{}  {:?}  paired at {}",
-                    label,
-                    app["level"],
-                    app["paired_at"].as_u64().unwrap_or(0),
-                );
+                println!("{}", app_lines(&app));
             }
         }
         Some("revoke") => {
@@ -614,4 +616,50 @@ fn bunker_verb_render(value: &serde_json::Value, qr: bool) -> Result<()> {
     }
     println!("{uri}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_is_listed_with_the_key_its_verbs_need() {
+        let mut app = serde_json::json!({
+            "pubkey": "ab".repeat(32), "name": "Notes", "level": "trust", "revoked_at": null,
+        });
+        assert_eq!(app_lines(&app), format!("Notes  trust\n    {}", "ab".repeat(32)));
+        app["needs_uri"] = true.into();
+        assert!(app_lines(&app).starts_with("Notes  needs a new pairing URI\n"));
+        app["revoked_at"] = 1.into();
+        assert!(app_lines(&app).starts_with("Notes  revoked\n"));
+    }
+
+    #[test]
+    fn a_name_cannot_pass_for_another_line() {
+        let app =
+            serde_json::json!({ "pubkey": "ab", "name": "a\n    cd\u{1b}[2K", "level": "ask" });
+        assert_eq!(app_lines(&app).lines().count(), 2);
+        assert!(!app_lines(&app).contains('\u{1b}'));
+    }
+
+    #[test]
+    fn a_refusal_is_an_error_with_json_too() {
+        assert_eq!(refusal(&serde_json::json!({ "ok": true })), None);
+        let refused = serde_json::json!({ "ok": false, "error": "locked" });
+        assert_eq!(refusal(&refused).as_deref(), Some("locked"));
+    }
+
+    #[test]
+    fn the_help_is_short_and_plain() {
+        use clap::CommandFactory;
+        let mut cli = Cli::command();
+        // The shared options reach the commands only once it is built.
+        cli.build();
+        for sub in cli.get_subcommands_mut().filter(|sub| sub.get_name() != "help") {
+            let about = sub.get_about().map(ToString::to_string).unwrap_or_default();
+            assert!((1..=72).contains(&about.chars().count()), "{}: {about}", sub.get_name());
+            let long = sub.render_long_help().to_string();
+            assert!(!long.contains('\u{2014}'), "{} has an em-dash", sub.get_name());
+        }
+    }
 }

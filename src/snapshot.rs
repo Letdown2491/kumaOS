@@ -16,7 +16,7 @@
 use crate::config::Config;
 use crate::host::run_host;
 use crate::response;
-use crate::state::{print_actions, Action};
+use crate::state::{edit_action, print_actions, Action};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
@@ -137,12 +137,9 @@ fn list(
 ) -> Result<()> {
     let mut actions: Vec<Action> = Vec::new();
     if !config.snapshots.enable {
-        // Turning snapshots on is a hand edit of a table kuma has no verb
-        // for, so this points at the file the way an invalid config does
-        // rather than at a `kuma edit` that has never existed.
-        actions.push(Action::new(
-            "edit",
-            format!("$EDITOR {}", config_path.display()),
+        // No verb writes this table, so it is an edit by hand.
+        actions.push(edit_action(
+            config_path,
             "add [snapshots] enable = true, then kuma build and kuma switch",
         ));
     } else {
@@ -151,13 +148,6 @@ fn list(
             "sudo systemctl start kuma-snapshot.service",
             "take one now instead of waiting for the timer",
         ));
-        if !ids.is_empty() {
-            actions.push(Action::new(
-                "restore",
-                "kuma snapshot --restore <path>",
-                "bring a path back from the newest snapshot that has it",
-            ));
-        }
     }
 
     if json {
@@ -204,6 +194,8 @@ fn list(
             "\nKeeping the newest {} plus one a day for {} further days.",
             config.snapshots.keep_recent, config.snapshots.keep_daily
         );
+        // Not an action: those run as they are, and this needs a path.
+        println!("`kuma snapshot --restore PATH` previews bringing a file or folder back.");
     }
     if !actions.is_empty() {
         println!();
@@ -252,17 +244,9 @@ fn restore_path(
     let destination = Path::new(&config.snapshots.target).join(&relative);
     let overwrites = destination.exists();
     let action = (!yes).then(|| {
-        // The path rides the paste-able command quoted — backup.rs quotes
-        // everything it hands a shell, and a path with a space in it
-        // would otherwise split at the paste.
-        let mut cmd = format!("kuma snapshot --restore {}", crate::state::shell_quote(path));
-        if let Some(id) = from {
-            cmd.push_str(&format!(" --from {id}"));
-        }
-        cmd.push_str(" --yes");
         Action::new(
             "restore",
-            cmd,
+            restore_command(path, &id),
             if overwrites {
                 "do it: the copy on the machine now is replaced and not kept"
             } else {
@@ -287,7 +271,12 @@ fn restore_path(
         if let Some(a) = &action {
             document = document.action(a.clone());
         }
+        if yes {
+            // Only once it is true.
+            copy_back(&source, &destination)?;
+        }
         document.print(true, "");
+        return Ok(());
     } else {
         println!("{path}");
         println!("  from  {} ({})", id, humanize(&id));
@@ -297,13 +286,23 @@ fn restore_path(
     }
 
     if !yes {
-        if !json {
-            println!();
-            print_actions(&action.into_iter().collect::<Vec<_>>());
-        }
+        println!();
+        print_actions(&action.into_iter().collect::<Vec<_>>());
         return Ok(());
     }
 
+    copy_back(&source, &destination)?;
+    println!("\nRestored {path}.");
+    Ok(())
+}
+
+/// The command a preview offers. It always names the snapshot: the timer
+/// may take another before it is run, and that one can hold the damage.
+fn restore_command(path: &str, id: &str) -> String {
+    format!("kuma snapshot --restore {} --from {id} --yes", crate::state::shell_quote(path))
+}
+
+fn copy_back(source: &Path, destination: &Path) -> Result<()> {
     // -a to keep ownership, mode, and timestamps; --reflink=auto so a
     // restore on the same filesystem shares extents instead of copying
     // gigabytes. -T so restoring a directory replaces that directory
@@ -315,11 +314,7 @@ fn restore_path(
         "--reflink=auto",
         &source.display().to_string(),
         &destination.display().to_string(),
-    ])?;
-    if !json {
-        println!("\nRestored {path}.");
-    }
-    Ok(())
+    ])
 }
 
 #[cfg(test)]
@@ -352,6 +347,14 @@ mod tests {
 
     /// The restore path feeds a `cp`, so anything that could climb out of
     /// the subvolume has to die before it gets there.
+    #[test]
+    fn the_offered_restore_names_the_snapshot_that_was_previewed() {
+        assert_eq!(
+            restore_command("/var/home/a b", "2026-08-08T134347"),
+            "kuma snapshot --restore '/var/home/a b' --from 2026-08-08T134347 --yes"
+        );
+    }
+
     #[test]
     fn a_restore_path_cannot_leave_the_target() {
         let config = enabled();

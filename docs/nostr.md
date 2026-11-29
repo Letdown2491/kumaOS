@@ -67,7 +67,7 @@ from a terminal:
 
 ```console
 $ kuma-nostr bunker --qr  # mints a pairing URI, as text and QR
-$ kuma-nostr connect <uri>  # or: pair a client's own nostrconnect:// invite
+$ kuma-nostr connect '<uri>'  # or: pair a client's own nostrconnect:// invite
 $ kuma-nostr prompts      # what is waiting on you
 $ kuma-nostr approve <id>
 $ kuma-nostr log          # what was asked, and how it went

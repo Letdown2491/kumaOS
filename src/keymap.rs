@@ -34,7 +34,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::host::{note, run_host};
-use crate::state::BAKED_CONFIG;
+use crate::state::{action_json, print_actions, Action, BAKED_CONFIG};
 
 /// The stanza file: the session include and the greeter wrapper's
 /// append both read it, so one write moves both layers.
@@ -184,11 +184,11 @@ impl Layers {
                         "the machine speaks {c:?} but the image's initramfs (the LUKS \
                          passphrase prompt) was baked with {b:?}"
                     ),
-                    verb: "update",
-                    cmd: "sudo kuma update".into(),
+                    verb: "edit",
+                    cmd: "kuma edit".into(),
                     why: format!(
-                        "set [system].keymap = \"{c}\" in kuma.toml; the next full \
-                         rebuild bakes it into the initramfs"
+                        "set [system].keymap = \"{c}\", then run `kuma update --yes` to \
+                         put it in the initramfs"
                     ),
                 }),
                 (Some(c), None) => out.push(Drift {
@@ -196,11 +196,11 @@ impl Layers {
                         "the machine speaks {c:?} but the image bakes no keymap: the LUKS \
                          passphrase prompt still speaks the default layout"
                     ),
-                    verb: "update",
-                    cmd: "sudo kuma update".into(),
+                    verb: "edit",
+                    cmd: "kuma edit".into(),
                     why: format!(
-                        "set [system].keymap = \"{c}\" in kuma.toml; the next full \
-                         rebuild bakes it into the initramfs"
+                        "set [system].keymap = \"{c}\", then run `kuma update --yes` to \
+                         put it in the initramfs"
                     ),
                 }),
                 (None, Some(b)) => out.push(Drift {
@@ -226,7 +226,7 @@ impl Layers {
                          layout reaches the TTYs but not the session or the greeter"
                     .into(),
                 verb: "update",
-                cmd: "sudo kuma update".into(),
+                cmd: "kuma update --yes".into(),
                 why: "the next image carries the include the session needs".into(),
             });
         }
@@ -379,11 +379,13 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
                 "applied": layout,
                 "chosen": layers.chosen,
                 "vconsole": layers.vconsole,
                 "baked": layers.baked,
                 "session_includes_keymap": layers.wired,
+                "actions": [],
             }))?
         );
     }
@@ -395,16 +397,20 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
 /// vocabularies for one fact.
 pub(crate) fn status(json: bool) -> Result<()> {
     let layers = Layers::read();
-    let drifts: Vec<String> = layers.drifts().iter().map(|d| d.detail.clone()).collect();
+    let drifts = layers.drifts();
+    let actions: Vec<Action> =
+        drifts.iter().map(|d| Action::new(d.verb, d.cmd.clone(), d.why.clone())).collect();
     if json {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
                 "chosen": layers.chosen,
                 "vconsole": layers.vconsole,
                 "baked": layers.baked,
                 "session_includes_keymap": layers.wired,
-                "drift": drifts,
+                "drift": drifts.iter().map(|d| &d.detail).collect::<Vec<_>>(),
+                "actions": actions.iter().map(action_json).collect::<Vec<_>>(),
             }))?
         );
         return Ok(());
@@ -426,9 +432,10 @@ pub(crate) fn status(json: bool) -> Result<()> {
         "the initramfs (the LUKS passphrase prompt) speaks the baked layout: a runtime \
          apply cannot move it, a compose carrying [system].keymap can"
     );
-    for detail in drifts {
-        println!("drift: {detail}");
+    for drift in &drifts {
+        println!("drift: {}", drift.detail);
     }
+    print_actions(&actions);
     Ok(())
 }
 
@@ -526,8 +533,8 @@ mod tests {
         let drifts = applied.drifts();
         assert_eq!(drifts.len(), 1, "{drifts:?}");
         assert!(drifts[0].detail.contains("LUKS"), "{}", drifts[0].detail);
-        assert_eq!(drifts[0].verb, "update");
-        assert!(drifts[0].cmd.contains("kuma update"), "{}", drifts[0].cmd);
+        assert_eq!(drifts[0].verb, "edit");
+        assert!(drifts[0].cmd.contains("kuma edit"), "{}", drifts[0].cmd);
         assert!(drifts[0].why.contains("[system].keymap"), "{}", drifts[0].why);
     }
 

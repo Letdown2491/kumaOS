@@ -357,13 +357,12 @@ impl Action {
 /// this suggests already names its target in the line above.
 static CONFIG_FLAG: OnceLock<Option<String>> = OnceLock::new();
 
-/// The verbs that resolve a declaration in `run`. Everything else takes
-/// `--config` from clap (it's global) and ignores it — `init` always
-/// writes ./kuma.toml, and switch/vm/sync/doctor/rollback never read one
-/// — so appending it there would claim an influence it doesn't have.
+/// The verbs that use the declaration, or the lock beside it. The rest
+/// accept `--config`, because it is global, and ignore it. Adding it to
+/// one of those would claim it does something.
 const CONFIG_VERBS: &[&str] = &[
-    "add", "backup", "build", "capture", "check", "clean", "diff", "generate", "iso", "remove",
-    "snapshot", "update",
+    "add", "backup", "build", "capture", "check", "clean", "diff", "doctor", "edit", "generate",
+    "init", "install", "iso", "remove", "snapshot", "switch", "sync", "update", "upgrade",
 ];
 
 /// Called once from main with the `--config` path, or None when discovery
@@ -379,7 +378,8 @@ pub fn set_config_flag(explicit: Option<&Path>) {
 /// other test's affordances).
 fn apply_config_flag(cmd: String, flag: Option<&str>) -> String {
     let Some(flag) = flag else { return cmd };
-    match cmd.strip_prefix("kuma ").and_then(|rest| rest.split_whitespace().next()) {
+    let kuma = cmd.strip_prefix("sudo ").unwrap_or(&cmd);
+    match kuma.strip_prefix("kuma ").and_then(|rest| rest.split_whitespace().next()) {
         Some(verb) if CONFIG_VERBS.contains(&verb) => format!("{cmd}{flag}"),
         _ => cmd,
     }
@@ -397,6 +397,26 @@ pub(crate) fn shell_quote(text: &str) -> String {
         text.to_string()
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// How to change the declaration at `path`. Not `$EDITOR <path>`, which
+/// runs the file itself when EDITOR is unset. The copy in the image is
+/// read-only, so there the first step is `kuma init`.
+pub fn edit_action(path: &Path, why: impl Into<String>) -> Action {
+    if path == Path::new(BAKED_CONFIG) {
+        return Action::new("init", "kuma init", "copy this machine's declaration here to edit it");
+    }
+    Action::new("edit", "kuma edit", why)
+}
+
+/// ` --tag <tag>` for a suggested command, or nothing for the default.
+/// Without it the command would act on a different image.
+pub fn tag_flag(tag: &str) -> String {
+    if tag == crate::DEFAULT_TAG {
+        String::new()
+    } else {
+        format!(" --tag {}", shell_quote(tag))
     }
 }
 
@@ -806,7 +826,7 @@ fn classify(obs: &Observed) -> Snapshot {
             "config-invalid",
             format!("{} is invalid; nothing can build from it", obs.config_path),
         );
-        actions.push(Action::new("edit", format!("$EDITOR {}", obs.config_path), err.clone()));
+        actions.push(edit_action(Path::new(&obs.config_path), err.clone()));
     }
     if let MachineFact::Kuma { staged: true, .. } = &obs.machine {
         claim("staged", "a new deployment is staged; reboot to apply".into());
@@ -948,7 +968,7 @@ fn classify(obs: &Observed) -> Snapshot {
                 actions.push(Action::new("vm", "kuma vm", "boot the image in a QEMU VM"));
                 actions.push(Action::new(
                     "iso",
-                    "kuma iso",
+                    "kuma iso --live",
                     "build an installer ISO for real hardware",
                 ));
             }
@@ -1211,12 +1231,43 @@ mod tests {
         );
     }
 
-    /// Verbs that never resolve a declaration must stay bare: `init`
-    /// always writes ./kuma.toml, so a --config on it would be a lie.
+    /// `switch` reads the lock beside the declaration and `diff` reads
+    /// the declaration. Both used to lose the flag.
+    #[test]
+    fn config_flag_is_kept_by_every_verb_that_uses_the_declaration() {
+        let flag = " --config /home/x/kuma.toml";
+        for cmd in [
+            "kuma diff",
+            "kuma doctor",
+            "kuma edit",
+            "kuma init",
+            "kuma switch --yes",
+            "kuma sync",
+            "kuma upgrade --yes",
+            "sudo kuma backup --init",
+        ] {
+            assert_eq!(apply_config_flag(cmd.into(), Some(flag)), format!("{cmd}{flag}"));
+        }
+    }
+
+    #[test]
+    fn the_read_only_declaration_is_copied_rather_than_edited() {
+        assert_eq!(edit_action(Path::new("/home/x/kuma.toml"), "fix it").cmd, "kuma edit");
+        assert_eq!(edit_action(Path::new(BAKED_CONFIG), "fix it").cmd, "kuma init");
+    }
+
+    #[test]
+    fn a_suggested_command_keeps_the_tag() {
+        assert_eq!(tag_flag(crate::DEFAULT_TAG), "");
+        assert_eq!(tag_flag("localhost/test:a"), " --tag localhost/test:a");
+    }
+
+    /// Verbs that never use a declaration stay bare.
     #[test]
     fn config_flag_stays_off_verbs_that_ignore_it() {
         let flag = Some(" --config /home/x/kuma.toml");
-        for cmd in ["kuma init", "kuma switch", "kuma vm", "kuma sync", "kuma doctor"] {
+        for cmd in ["kuma vm", "kuma rollback", "kuma hibernate --yes", "sudo kuma keymap apply de"]
+        {
             assert_eq!(apply_config_flag(cmd.into(), flag), cmd, "{cmd} should not carry --config");
         }
     }
@@ -1226,7 +1277,7 @@ mod tests {
     #[test]
     fn config_flag_stays_off_foreign_commands() {
         let flag = Some(" --config /home/x/kuma.toml");
-        for cmd in ["sudo systemctl reboot", "$EDITOR kuma.toml", "kumactl build"] {
+        for cmd in ["sudo systemctl reboot", "sudo kumactl build", "kumactl build"] {
             assert_eq!(apply_config_flag(cmd.into(), flag), cmd);
         }
     }

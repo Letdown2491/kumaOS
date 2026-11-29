@@ -15,7 +15,7 @@
 use crate::config::Config;
 use crate::host::{host_output, run_host, run_host_heard};
 use crate::response;
-use crate::state::{print_actions, shell_quote, Action};
+use crate::state::{edit_action, print_actions, shell_quote, Action};
 use anyhow::{bail, Result};
 use std::path::Path;
 
@@ -396,13 +396,6 @@ fn seed(config: &Config, json: bool) -> Result<()> {
     let stamp_before = std::fs::metadata(STAMP).ok().map(|m| m.modified().ok());
     run_host(&["sudo", "systemctl", "start", "kuma-backup.service"])?;
     let seeded = std::fs::metadata(STAMP).ok().map(|m| m.modified().ok()) != stamp_before;
-    if json {
-        response::Response::new()
-            .field("repo", repo.as_str())
-            .field("seeded", seeded)
-            .field("stamp", STAMP)
-            .print(true, "");
-    }
     if !seeded {
         bail!(
             "the backup service started but completed no copy — no credential loaded, \
@@ -410,7 +403,13 @@ fn seed(config: &Config, json: bool) -> Result<()> {
              and `kuma doctor` name which."
         );
     }
-    if !json {
+    if json {
+        response::Response::new()
+            .field("repo", repo.as_str())
+            .field("seeded", seeded)
+            .field("stamp", STAMP)
+            .print(true, "");
+    } else {
         say("");
         say("Done. `kuma doctor` grades how fresh it stays from here.");
     }
@@ -436,14 +435,8 @@ fn status(config: &Config, config_path: &Path, json: bool) -> Result<()> {
 
     let mut actions: Vec<Action> = Vec::new();
     if !config.backup.enable {
-        // The declaration this command actually read, not a guess at
-        // where one usually lives: a hint naming a different file than
-        // the command that printed it sends somebody to edit the wrong
-        // machine's description. Every other EDITOR affordance in the
-        // tree resolves the path the same way.
-        actions.push(Action::new(
-            "edit",
-            format!("$EDITOR {}", config_path.display()),
+        actions.push(edit_action(
+            config_path,
             "add [backup] with a repo and a secret name, then kuma build and kuma switch",
         ));
     } else if !provisioned {
@@ -538,12 +531,11 @@ fn list_snapshots(config: &Config, json: bool) -> Result<()> {
         let when = time.get(..16).unwrap_or(time).replace('T', " ");
         println!("  {id}  {when}");
     }
-    println!();
-    print_actions(&[Action::new(
-        "restore",
-        "kuma backup --restore <path>",
-        "bring a path back from the newest backup that has it",
-    )]);
+    // Not an action: those run as they are, and this needs a path.
+    println!(
+        "\n`sudo kuma backup --restore PATH` previews bringing a file or folder back \
+         from the newest one."
+    );
     Ok(())
 }
 
@@ -573,7 +565,7 @@ fn restore_path(
     if !Path::new(path).is_absolute() {
         bail!("{path} is not an absolute path; name the file as it lives on the machine");
     }
-    if path.contains("..") {
+    if Path::new(path).components().any(|c| c.as_os_str() == "..") {
         bail!("{path} contains `..`; name the path without it");
     }
     // restic's `--include` value is a glob pattern, not a literal: a
@@ -593,10 +585,18 @@ fn restore_path(
     let snapshot = from.unwrap_or("latest");
     let live = Path::new(path).exists();
 
-    let mut args = vec!["restore", snapshot, "--target", "/", "--include", path];
-    if !yes {
-        args.push("--dry-run");
-    }
+    let args = restore_args(path, from, yes);
+    // A dry run is a question and has to answer: unbounded, an absent or
+    // unreachable repository makes it sit silent through restic's retry
+    // backoff, which is the same shape as the probe that was already
+    // fixed. Writing keeps no clock, because a restore of a home
+    // directory over a slow link takes as long as it takes.
+    let argv = if yes {
+        restic_argv(&secret, &repo, &args)
+    } else {
+        restic_argv_within(&secret, &repo, Some(60), &args)
+    };
+    let write = || Action::new("write", restore_command(path, from), "actually write it back");
 
     if json {
         let mut document = response::Response::new()
@@ -605,20 +605,13 @@ fn restore_path(
             .field("path", path)
             .field("replaces_live_copy", live);
         if !yes {
-            // The contract's marker rather than a computed field, and
-            // the affordance the prose path prints: a preview that
-            // names no way to apply it leaves an agent at a dead end
-            // the document was supposed to prevent.
-            document = document.dry_run().action(Action::new(
-                "write",
-                // Quoted, because this line is shell for whoever pastes
-                // it, and a path with a space is an ordinary path. Same
-                // discipline capture applies to its own suggestion.
-                format!("sudo kuma backup --restore {} --yes", shell_quote(path)),
-                "actually write it back",
-            ));
+            // An agent needs the way to apply it as much as a person.
+            document = document.dry_run().action(write());
         }
+        // After restic, so its failure is the only document.
+        run_host(&argv)?;
         document.print(true, "");
+        return Ok(());
     } else if yes {
         // Present tense for something about to happen. The dry run says
         // "would" because it means it; saying "would" while writing is
@@ -633,26 +626,34 @@ fn restore_path(
         println!("{path} would be restored from {snapshot} (dry run)");
     }
 
-    // A dry run is a question and has to answer: unbounded, an absent or
-    // unreachable repository makes it sit silent through restic's retry
-    // backoff, which is the same shape as the probe that was already
-    // fixed. Writing keeps no clock, because a restore of a home
-    // directory over a slow link takes as long as it takes.
-    let argv = if yes {
-        restic_argv(&secret, &repo, &args)
-    } else {
-        restic_argv_within(&secret, &repo, Some(60), &args)
-    };
     run_host(&argv)?;
-    if !yes && !json {
+    if !yes {
         println!();
-        print_actions(&[Action::new(
-            "write",
-            format!("sudo kuma backup --restore {} --yes", shell_quote(path)),
-            "actually write it back",
-        )]);
+        print_actions(&[write()]);
     }
     Ok(())
+}
+
+/// What restic is asked for. `latest` covers the whole repository unless
+/// it is narrowed, so without the tag it could be a backup kuma did not
+/// make.
+fn restore_args<'a>(path: &'a str, from: Option<&'a str>, yes: bool) -> Vec<&'a str> {
+    let mut args = vec!["restore", from.unwrap_or("latest")];
+    if from.is_none() {
+        args.extend(["--tag", "kuma"]);
+    }
+    args.extend(["--target", "/", "--include", path]);
+    if !yes {
+        args.push("--dry-run");
+    }
+    args
+}
+
+/// The command a preview offers. It keeps `--from`, or it would restore
+/// the newest backup instead of the one previewed.
+fn restore_command(path: &str, from: Option<&str>) -> String {
+    let from = from.map(|id| format!(" --from {}", shell_quote(id))).unwrap_or_default();
+    format!("sudo kuma backup --restore {}{from} --yes", shell_quote(path))
 }
 
 #[cfg(test)]
@@ -838,6 +839,24 @@ mod tests {
     /// A path outside the machine's own naming, or one that climbs, is
     /// refused rather than resolved: this feeds a restore that runs as
     /// root and writes at `/`.
+    #[test]
+    fn the_offered_restore_is_the_one_that_was_previewed() {
+        assert_eq!(
+            restore_command("/var/home/a b", Some("1a2b3c4d")),
+            "sudo kuma backup --restore '/var/home/a b' --from 1a2b3c4d --yes"
+        );
+        assert_eq!(restore_command("/etc/x", None), "sudo kuma backup --restore /etc/x --yes");
+    }
+
+    #[test]
+    fn the_newest_backup_is_the_newest_one_kuma_made() {
+        let newest = restore_args("/etc/x", None, true);
+        assert_eq!(newest[..4], ["restore", "latest", "--tag", "kuma"]);
+        let named = restore_args("/etc/x", Some("1a2b3c4d"), false);
+        assert_eq!(named[..2], ["restore", "1a2b3c4d"]);
+        assert_eq!(named.last(), Some(&"--dry-run"));
+    }
+
     #[test]
     fn a_restore_refuses_a_path_it_cannot_vouch_for() {
         let declared = config(

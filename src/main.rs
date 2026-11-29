@@ -121,8 +121,8 @@ struct Cli {
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
-    /// Emit JSON: the state map with no command, the read verbs'
-    /// documents, and the mutating verbs' one-document reports
+    /// Report as JSON. Put it before the command, or after one that
+    /// lists it. Commands that make a file or a stream have no report
     #[arg(long)]
     json: bool,
 
@@ -139,8 +139,11 @@ struct Cli {
 // a person and the flag they named for no gain at runtime.
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
-    /// Write a kuma.toml in the current directory (on a kuma machine: a
-    /// copy of the machine's own baked declaration)
+    /// Write a kuma.toml to start from
+    ///
+    /// On a kuma machine this is a copy of the declaration its image was
+    /// built from. It goes in the current directory, or wherever
+    /// `--config` says.
     Init {
         /// Overwrite an existing kuma.toml
         #[arg(long)]
@@ -160,12 +163,12 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Point bootc at the built image (prints the command unless --yes)
+    /// Stage the built image for the next boot (a preview without --yes)
     Switch {
         /// Image tag to switch to
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
-        /// Actually run `bootc switch` (requires root; reboots take effect later)
+        /// Stage it. Asks for sudo, and applies when you reboot
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
@@ -256,7 +259,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Build an installer ISO from the image (USB stick, GNOME Boxes)
+    /// Build an installer ISO from the image
+    ///
+    /// Use `--live`. Without it kuma builds the older Anaconda installer,
+    /// which is deprecated.
     Iso {
         /// Image tag to build the installer from
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -264,14 +270,16 @@ enum Cmd {
         /// Directory for the generated ISO
         #[arg(long, default_value = "iso")]
         output: PathBuf,
-        /// Build live media instead: the image is its own installer
-        /// environment, so the ISO is roughly a gigabyte smaller and
-        /// boots to a desktop you can try before installing. Installing
-        /// from it pulls the image over the network.
+        /// Build live media: it boots to a desktop you can try before
+        /// installing, and is about a gigabyte smaller. Installing from
+        /// it downloads the image.
         #[arg(long)]
         live: bool,
     },
-    /// Pull the latest base image, rebuild, and stage the result
+    /// Rebuild your declaration on current Fedora packages
+    ///
+    /// Without `--yes` this still builds, shows what changed, and stages
+    /// nothing. To move to a newer kumaOS release, use `kuma upgrade`.
     Update {
         /// Image tag to build and stage
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -284,68 +292,74 @@ enum Cmd {
         // mean nothing.
         #[arg(long, conflicts_with_all = ["yes", "tag"])]
         check: bool,
-        /// Actually stage the rebuilt image (requires root; applies on reboot)
+        /// Stage the result. Asks for sudo, and applies when you reboot
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Move the machine to a newer published kumaOS release (prints the plan unless --yes)
+    /// Move to the newest kumaOS release (a preview without --yes)
     ///
-    /// The release axis beside `kuma update`'s declaration axis: update
-    /// recomposes and rebuilds, upgrade fetches what the publish pipeline
-    /// already validated. Machines whose origin names the published
-    /// registry image fetch the release (bootc is the engine); machines
-    /// running a local build delta-build from the release image with
-    /// their declaration compiled in (kumaOS#44).
+    /// A machine running the published image downloads the new one. A
+    /// machine running its own build adds its declaration to the new
+    /// release instead. To rebuild on current Fedora packages, use
+    /// `kuma update`.
     Upgrade {
         /// Ask whether a newer release exists, and change nothing. One
         /// registry metadata read via bootc; no pull, no build, no staging.
         #[arg(long, conflicts_with_all = ["yes"])]
         check: bool,
-        /// Actually upgrade (requires root; applies on reboot)
+        /// Stage the release. Asks for sudo, and applies when you reboot
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Swap the boot order back to the previous deployment (prints unless --yes)
+    /// Go back to the previous deployment (a preview without --yes)
     Rollback {
-        /// Actually run `bootc rollback` (requires root; takes effect on next boot)
+        /// Do it. Asks for sudo, and applies when you reboot
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Converge flatpaks and brew to the declaration and update everything
-    /// installed, now rather than at next boot
+    /// Apply and update the declared flatpaks and brews now
+    ///
+    /// This also runs at boot and once a day. It removes apps it
+    /// installed that are no longer declared. `kuma capture` keeps them.
     Sync {
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
-        /// Print the brew list convergence follows, one formula per
-        /// line, and exit — the road the converger itself reads. stdout
-        /// is the artifact.
+        /// Print the brew formulae kuma applies, one per line, and
+        /// change nothing
         #[arg(long, conflicts_with = "print_flatpaks")]
         print_brews: bool,
-        /// Print the flatpak list convergence follows, one app ID per
-        /// line, and exit — the road the converger itself reads. stdout
-        /// is the artifact.
+        /// Print the flatpak app IDs kuma applies, one per line, and
+        /// change nothing
         #[arg(long, conflicts_with = "print_brews")]
         print_flatpaks: bool,
     },
-    /// Reclaim build leftovers: dangling images, abandoned build containers, stale composed bases, live media images
+    /// Delete what builds leave behind
+    ///
+    /// Removes untagged images, abandoned build containers, old composed
+    /// bases and the image left from building live media. It removes
+    /// every untagged image podman has, including ones kuma did not
+    /// build. It does not ask first.
     Clean {
         /// Report what was reclaimed as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Run a command inside a bubblewrap sandbox: an empty home, a
-    /// read-only system, and the working directory as the one writable
-    /// path — for the scripts npm and pip run behind your back
+    /// Run a command in a sandbox, away from your home directory
+    ///
+    /// The command gets an empty home and a read-only system. It can
+    /// change files in the current directory, and gets a temporary
+    /// /tmp. This is for the scripts npm and pip run during an install:
+    /// `kuma run no-home -- npm install`.
     // Not a mutating verb and not a JSON verb: the child's output is
     // the product and its exit code is the verb's. A sandbox is
     // per-invocation state, so there is no declaration key and nothing
@@ -356,21 +370,21 @@ enum Cmd {
         #[arg(value_enum)]
         mode: RunMode,
         /// The command and its arguments, after a `--`
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
     /// Open kuma.toml in your editor ($EDITOR, else nano/vim/vi)
     // Not an editor kuma wrote: it resolves which declaration this
     // machine is actually using and hands that path to the person's own
-    // editor. The resolution is the whole value — a local ./kuma.toml
-    // outranks ~/.config/kuma/kuma.toml, and editing the wrong one of
+    // editor. The resolution is the whole value: ~/.config/kuma/kuma.toml
+    // outranks a local ./kuma.toml, and editing the wrong one of
     // those and wondering why nothing changed is the trap this closes.
     Edit {
         /// Print the path instead of opening it
         #[arg(long)]
         print: bool,
     },
-    /// Declare packages in kuma.toml (pick the list: --rpm, --flatpak, --brew)
+    /// Add packages to kuma.toml (pick --rpm, --flatpak or --brew)
     // The list is required and exclusive, expressed to clap rather than
     // checked at runtime: `kuma add --help` now says so, and a call with
     // no list fails before anything reads the declaration.
@@ -392,11 +406,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Declare what this machine already runs but kuma.toml doesn't name
-    /// (prints the proposal unless --yes; never touches the machine)
+    /// Add what is already installed to kuma.toml (a preview without --yes)
+    ///
+    /// Covers flatpaks, their permissions, and brew formulae. It changes
+    /// the file and never the machine.
     Capture {
-        /// Capture only these (default: everything convergence would
-        /// otherwise remove, plus undeclared ad-hoc brews)
+        /// Add only these. Without names it adds what the next sync
+        /// would remove, brews you installed yourself, and changed
+        /// permissions. A flatpak installed for one user must be named.
         names: Vec<String>,
         /// Actually write them into kuma.toml
         #[arg(long)]
@@ -405,21 +422,25 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Drop declared packages from kuma.toml (searches every [packages] list)
+    /// Remove packages from every list in kuma.toml
     Remove {
+        /// Package names, Flathub app IDs, or brew formulae
         #[arg(required = true)]
         names: Vec<String>,
         /// Report the result as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Show drift between kuma.toml and this machine (read-only)
+    /// Show how this machine differs from kuma.toml
     Diff {
         /// Emit the drift as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Check this machine: deployment, boot health, convergence, GPU, storage, disk (read-only)
+    /// Check this machine's health and suggest fixes
+    ///
+    /// Run it with sudo for a full answer. Some checks need root, and
+    /// warn when they cannot look.
     Doctor {
         /// Emit the findings as JSON
         #[arg(long)]
@@ -430,14 +451,16 @@ enum Cmd {
         #[arg(long)]
         report: bool,
     },
-    /// Validate the declaration and report which declaration governs
-    /// convergence on this machine (read-only)
+    /// Check kuma.toml for mistakes
+    ///
+    /// Also says which declaration decides this machine's flatpaks and
+    /// brews.
     Check {
         /// Emit the verdict as JSON
         #[arg(long)]
         json: bool,
     },
-    /// List the snapshots this machine has taken, or restore a path from one
+    /// List local snapshots, or restore a file or folder from one
     Snapshot {
         /// Restore this path (absolute, inside the snapshot target)
         #[arg(long, value_name = "PATH")]
@@ -452,12 +475,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// List the offsite backups, seed the first one, or restore a path from one
+    /// Show the offsite backup, start it, or restore from it
+    ///
+    /// Without options this shows the setup and the last backup, and
+    /// does not use the network. `--init`, `--list` and `--restore` need
+    /// sudo.
     Backup {
-        /// Create the repository and make the first copy, deliberately
+        /// Create the repository and make the first backup
         #[arg(long, conflicts_with_all = ["list", "restore"])]
         init: bool,
-        /// Ask the repository what it is holding
+        /// List the backups in the repository
         #[arg(long)]
         list: bool,
         /// Restore this path (absolute, as it lives on the machine)
@@ -473,9 +500,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Set this machine up to hibernate: a swapfile, and the kernel
-    /// arguments that resume from it
+    /// Set up hibernation, or repair it (a preview without --yes)
     ///
+    /// This makes a swapfile, sets the kernel arguments that resume from
+    /// it, and makes closing the lid suspend, then hibernate.
     /// The installer asks the same question. This is for a machine that
     /// is already running, and for repairing one whose swapfile and
     /// kernel arguments have fallen out of step.
@@ -494,36 +522,35 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Print the JSON Schema for kuma.toml, generated from the parser's own types
+    /// Print the JSON Schema for kuma.toml
     Schema,
-    /// Hash a password for an account (prompts; prints the line to paste).
-    /// Names the [user] account unless an [other_users.<name>] account is given.
+    /// Hash a password to paste into kuma.toml
+    ///
+    /// The hash is used only when the account is first created. It does
+    /// not change the password of an account that exists.
     Passwd {
-        /// An additional account's name: the paste target becomes
-        /// [other_users.<name>]. Absent, the hash is for [user].
+        /// An account in [other_users]. Without it, the hash is for
+        /// [user].
         #[arg(value_name = "ACCOUNT")]
         account: Option<String>,
     },
-    /// Apply a keyboard layout across the session, the greeter and the
-    /// TTYs — and say plainly what it cannot move: the initramfs (the
-    /// LUKS passphrase prompt's layout) is image content, moved by
-    /// declaring [system].keymap and rebuilding, never by this verb.
+    /// Set or show the keyboard layout
+    ///
+    /// The disk passphrase prompt is part of the image, so this cannot
+    /// change its layout. For that, set `keymap` under [system] and run
+    /// `kuma update --yes`.
     Keymap {
         #[command(subcommand)]
         cmd: KeymapCmd,
     },
-    /// Stage a development build onto this machine, with a receipt
+    /// Install a development build of kuma on this machine
     ///
-    /// The dev loop's promotion step: verify each checkout's tree is
-    /// committed, verify every target/release binary answers --version
-    /// for that HEAD, stage it into ~/.local/bin atomically (.new + mv,
-    /// so a running shell or daemon keeps working), and write a receipt
-    /// at ~/.local/share/kuma/dev-install.json naming everything staged.
-    /// The receipt is a lease: it retires itself the moment this
-    /// machine's image reaches the version the dev install was staged
-    /// around. Verification EXECUTES the build output — every staged
-    /// binary answers --version as the check itself — so this verb only
-    /// stages checkouts your own account built.
+    /// Copies a checkout's release binaries to ~/.local/bin and records
+    /// them in ~/.local/share/kuma/dev-install.json. If kuma itself was
+    /// one of them, the next `kuma update` or `kuma upgrade` after the
+    /// image reaches that version removes them. To check each program
+    /// kuma runs it with `--version`, so it takes only builds your
+    /// account made.
     Dev {
         #[command(subcommand)]
         cmd: DevCmd,
@@ -585,18 +612,18 @@ enum RunMode {
 
 #[derive(Debug, Subcommand)]
 enum KeymapCmd {
-    /// Write the layout into the session, the greeter and /etc/vconsole.conf
+    /// Set the layout for niri, the login screen and the text consoles
+    ///
+    /// Run it with sudo.
     Apply {
-        /// The keymap name as `localectl list-keymaps` spells it
-        /// (e.g. de, us, de-latin1). The same value has to work for the
-        /// console and the session both, so XKB variant spellings do not
-        /// fit here.
+        /// A name from `localectl list-keymaps`, such as de or us. It
+        /// has to work as a desktop layout too.
         layout: String,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Read every layer's layout back, including the image's baked one
+    /// Show the layout each part of the machine uses
     Status {
         /// Report as JSON
         #[arg(long)]
@@ -606,11 +633,11 @@ enum KeymapCmd {
 
 #[derive(Debug, Subcommand)]
 enum DevCmd {
-    /// Stage a checkout's built binaries beside the machine, atomically
+    /// Copy a checkout's release binaries to ~/.local/bin
     Install {
-        /// The checkouts to stage from (default: this one). Each must be
-        /// committed, and every target/release binary that answers
-        /// --version must answer for that checkout's HEAD.
+        /// The checkouts to use (default: the current directory). Each
+        /// must have nothing uncommitted and be built from its latest
+        /// commit.
         checkouts: Vec<std::path::PathBuf>,
         /// Report the result as JSON
         #[arg(long)]
@@ -679,7 +706,9 @@ fn main() -> Result<()> {
         | Cmd::Keymap { cmd: KeymapCmd::Status { json } } => *json || root_json,
         _ => false,
     };
-    if json_mode {
+    // Both kinds: a restore is a read verb that runs restic or cp, and
+    // what those print must not land beside its document.
+    if json_mode || read_json {
         host::set_json_output();
     }
     let result = run(command, &config_path, explicit, root_json, json_mode);
@@ -707,7 +736,7 @@ fn run(
     json: bool,
 ) -> Result<()> {
     match command {
-        Cmd::Init { force, starter } => init(force, starter),
+        Cmd::Init { force, starter } => init(config_path, explicit, force, starter),
         Cmd::Generate => {
             // quiet fallback: stdout is the artifact, keep it clean
             let path = read_config_path(config_path, explicit, false);
@@ -1001,7 +1030,11 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
             Ok(())
         }
         Err(err) => {
-            let action = Action::new("edit", format!("$EDITOR {shown}"), format!("{err:#}"));
+            let action = if present(config_path) {
+                state::edit_action(config_path, format!("{err:#}"))
+            } else {
+                Action::new("init", "kuma init", "write a declaration to start from")
+            };
             if json {
                 println!(
                     "{}",
@@ -1346,27 +1379,47 @@ fn read_config_path(resolved: &Path, explicit: bool, announce: bool) -> PathBuf 
     resolved.to_path_buf()
 }
 
-fn init(force: bool, starter: bool) -> Result<()> {
-    let path = PathBuf::from("kuma.toml");
-    if path.exists() && !force {
-        bail!("kuma.toml already exists (use --force to overwrite)");
+/// Where `init` writes, and whether a later command would use a
+/// different file without `--config`.
+fn init_target(resolved: &Path, explicit: bool, cwd: &Path) -> (PathBuf, bool) {
+    if explicit {
+        return (resolved.to_path_buf(), false);
+    }
+    (PathBuf::from("kuma.toml"), resolved != cwd.join("kuma.toml"))
+}
+
+fn init(resolved: &Path, explicit: bool, force: bool, starter: bool) -> Result<()> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let (path, shadowed) = init_target(resolved, explicit, &cwd);
+    let shown = path.display().to_string();
+    if present(&path) && !force {
+        bail!("{shown} already exists (use --force to overwrite)");
+    }
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }
     // A kuma machine carries the declaration it was built from — a copy
     // of that beats a generic template, because it's true to this machine.
     let baked = (!starter).then(|| std::fs::read_to_string(state::BAKED_CONFIG).ok()).flatten();
     match baked {
         Some(text) => {
-            std::fs::write(&path, text).context("cannot write kuma.toml")?;
-            println!("Wrote kuma.toml, a copy of this machine's baked declaration.");
+            std::fs::write(&path, text).with_context(|| format!("cannot write {shown}"))?;
+            println!("Wrote {shown}, a copy of this machine's baked declaration.");
         }
         None => {
-            std::fs::write(&path, STARTER).context("cannot write kuma.toml")?;
-            println!("Wrote kuma.toml.");
+            std::fs::write(&path, STARTER).with_context(|| format!("cannot write {shown}"))?;
+            println!("Wrote {shown}.");
         }
+    }
+    if shadowed {
+        println!(
+            "kuma uses {} unless you pass --config, so the command below names the new file.",
+            resolved.display()
+        );
     }
     print_actions(&[Action::new(
         "build",
-        "kuma build",
+        if shadowed { "kuma build --config kuma.toml" } else { "kuma build" },
         "edit the file, then build it into a system image",
     )]);
     Ok(())
@@ -1386,11 +1439,15 @@ fn build(config_path: &Path, tag: &str, json: bool) -> Result<()> {
     if Path::new("/run/ostree-booted").exists() {
         actions.push(Action::new(
             "switch",
-            "kuma switch",
+            format!("kuma switch{}", state::tag_flag(tag)),
             "stage it onto this machine (applies on reboot)",
         ));
     }
-    actions.push(Action::new("vm", "kuma vm", "boot it in a disposable VM"));
+    actions.push(Action::new(
+        "vm",
+        format!("kuma vm{}", state::tag_flag(tag)),
+        "boot it in a disposable VM",
+    ));
     build_response(tag, &actions).print(json, &format!("\nBuilt {tag}."));
     Ok(())
 }
@@ -1594,7 +1651,8 @@ fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
     // names different images in different stores, and "the built one"
     // is the fact worth syncing (#120). No lock — first build, foreign
     // machine — leaves the sync probing stores instead.
-    let built = lock::for_config(config_path).and_then(|lock| lock.image);
+    let built =
+        lock::for_config(config_path).and_then(|lock| lock.image_for(tag).map(str::to_string));
     if !yes {
         // The dry run must tell the truth: with nothing built, the switch
         // it describes could only fail. Same passwordless check the bare
@@ -1603,11 +1661,15 @@ fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
         let actions = if exists {
             vec![Action::new(
                 "apply",
-                "kuma switch --yes",
+                format!("kuma switch{} --yes", state::tag_flag(tag)),
                 "sync into root storage and stage via bootc (applies on reboot)",
             )]
         } else {
-            vec![Action::new("build", "kuma build", "build the system image from the declaration")]
+            vec![Action::new(
+                "build",
+                format!("kuma build{}", state::tag_flag(tag)),
+                "build the system image from the declaration",
+            )]
         };
         let prose = if !exists {
             format!("{tag} is not built; there is nothing to switch to yet.\n")
@@ -1896,7 +1958,9 @@ fn update_preview_response(tag: &str, changes: Value, fedora_release: Value) -> 
         .field("fedora_release", fedora_release)
         .action(Action::new(
             "stage",
-            "kuma update --yes",
+            // Not `kuma update --yes`, which would build again and could
+            // stage something other than what this run just showed.
+            format!("kuma switch{} --yes", state::tag_flag(tag)),
             "stage it: applies on reboot; the previous deployment stays for kuma rollback",
         ))
 }
@@ -1918,6 +1982,22 @@ fn update_staged_response(
     } else {
         response
     }
+}
+
+/// Both lanes offer the same two commands: the question, then the act.
+fn upgrade_preview_actions() -> Vec<Action> {
+    vec![
+        Action::new(
+            "check",
+            "kuma upgrade --check",
+            "ask the release tag whether a newer kumaOS exists",
+        ),
+        Action::new(
+            "upgrade",
+            "kuma upgrade --yes",
+            "stage the newest release (applies on reboot)",
+        ),
+    ]
 }
 
 fn upgrade_preview_response(origin: &str, actions: &[Action], lane: &str) -> response::Response {
@@ -2176,7 +2256,8 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
     // the same resolution update --check uses, for the same reason
     // (the dispatch arm already resolved the path).
     let config = Config::load(config_path)?;
-    let status = host_output(&["sudo", "bootc", "status", "--format", "json"])?;
+    let status = host_output(&["sudo", "bootc", "status", "--format", "json"])
+        .context("cannot read bootc status (is this a bootc machine?)")?;
     let deps = deployment::Deployments::from_status_json(
         &serde_json::from_str(&status).context("cannot parse bootc status")?,
     );
@@ -2197,11 +2278,7 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
                     json,
                 )
             } else {
-                let actions = vec![Action::new(
-                    "check",
-                    "kuma upgrade --check",
-                    "ask the release tag whether a newer kumaOS exists",
-                )];
+                let actions = upgrade_preview_actions();
                 let prose = format!(
                     "Your machine's release builds locally, inferred from the declaration's \
                      desktop: {inferred}.\n\n\
@@ -2220,11 +2297,7 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
             } else if yes {
                 upgrade_fetch(&origin, json)
             } else {
-                let actions = vec![Action::new(
-                    "check",
-                    "kuma upgrade --check",
-                    "ask the release tag whether a newer kumaOS exists",
-                )];
+                let actions = upgrade_preview_actions();
                 let prose = format!(
                     "Your machine upgrades by fetching the published release from its bootc \
                      origin ({origin}).\n\n\
@@ -2417,7 +2490,7 @@ fn upgrade_check(
         println!(
             "Released:  {} ({}) from {origin}\n\
              Running:   {running_version} ({}...)\n\n\
-             Re-run with --yes to {}. The change takes effect on next boot, and the previous \
+             `kuma upgrade --yes` will {}. The change takes effect on next boot, and the previous \
              deployment stays available for `kuma rollback`.",
             release_version.as_deref().unwrap_or("an unlabeled image"),
             digest.chars().take(14).collect::<String>(),
@@ -3498,12 +3571,12 @@ fn human_size(bytes: u64) -> String {
 }
 
 fn vm(tag: &str, output: &Path, no_run: bool, rebuild: bool, apply: bool) -> Result<()> {
-    std::fs::create_dir_all(output)
-        .with_context(|| format!("cannot create {}", output.display()))?;
-    let output = std::fs::canonicalize(output)?;
     if apply {
         return vm_apply(tag);
     }
+    std::fs::create_dir_all(output)
+        .with_context(|| format!("cannot create {}", output.display()))?;
+    let output = std::fs::canonicalize(output)?;
     let disk = output.join("qcow2/disk.qcow2");
 
     if !disk.exists() || rebuild {
@@ -3523,7 +3596,11 @@ fn vm(tag: &str, output: &Path, no_run: bool, rebuild: bool, apply: bool) -> Res
 
     if no_run {
         println!("Disk ready: {}", disk.display());
-        println!("Boot it later with `kuma vm`, or import it into GNOME Boxes / virt-manager.");
+        println!(
+            "Boot it later with `kuma vm{} --output {}`, or import it into GNOME Boxes / virt-manager.",
+            state::tag_flag(tag),
+            state::shell_quote(path_str(&output)?)
+        );
         return Ok(());
     }
     boot_disk(&disk, &output)
@@ -3567,7 +3644,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<()> {
     // saying fish gets fish — and the key that lets this machine reach
     // the disk it built. The declared [user] is a hardware story and
     // stays out of it: disks are not published artifacts, and the smoke
-    // test and `kuma vm --run` both speak to this account by name.
+    // test and `kuma vm --apply` both speak to this account by name.
     let account = install::Account {
         name: "kuma".to_string(),
         password_hash: hash_password("kuma")?,
@@ -3702,8 +3779,8 @@ fn run_install(
 /// over the network by design.
 fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     println!(
-        "WARNING: `kuma iso` without --live builds the legacy Anaconda image; it is deprecated \
-         and stops being the default in 45.0.0. Use --live instead: the live ISO is what \
+        "WARNING: `kuma iso` without --live builds the legacy Anaconda image; it is deprecated. \
+         Use --live instead: the live ISO is what \
          releases attach, and it installs with kuma's own installer. The trade: a live install \
          pulls the image over the network by design.\n"
     );
@@ -4963,7 +5040,7 @@ const LIVE_TAG: &str = "localhost/kuma-live:latest";
 fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let config = Config::load(config_path)?;
     if host_output(&["podman", "image", "exists", tag]).is_err() {
-        bail!("no image {tag}. Build it first:\n\n  kuma build\n");
+        bail!("no image {tag}. Build it first:\n\n  kuma build{}\n", state::tag_flag(tag));
     }
     std::fs::create_dir_all(output)
         .with_context(|| format!("cannot create {}", output.display()))?;
@@ -5677,6 +5754,61 @@ mod tests {
         let (path, shadowed) = resolve_config_against(Some(explicit.clone()), dir.path(), None);
         assert_eq!(path, explicit);
         assert_eq!(shadowed, None);
+    }
+
+    /// `kuma -h` is a list to scan, so each command gets one short line
+    /// and the rest goes in that command's own help.
+    #[test]
+    fn every_command_has_one_short_line_of_help() {
+        use clap::CommandFactory;
+        fn walk(cmd: &mut clap::Command, path: &str) {
+            let long = cmd.render_long_help().to_string();
+            assert!(!long.contains('\u{2014}'), "{path} has an em-dash in its help");
+            for sub in cmd.get_subcommands_mut() {
+                let path = format!("{path} {}", sub.get_name());
+                if sub.is_hide_set() || sub.get_name() == "help" {
+                    continue;
+                }
+                let about = sub.get_about().map(ToString::to_string).unwrap_or_default();
+                let length = about.chars().count();
+                assert!((1..=72).contains(&length), "{path}: {length} characters: {about}");
+                walk(sub, &path);
+            }
+        }
+        let mut cli = Cli::command();
+        cli.build();
+        walk(&mut cli, "kuma");
+    }
+
+    #[test]
+    fn run_needs_a_command() {
+        assert!(Cli::try_parse_from(["kuma", "run", "no-home"]).is_err());
+        assert!(Cli::try_parse_from(["kuma", "run", "no-home", "--", "npm", "ci"]).is_ok());
+    }
+
+    #[test]
+    fn init_writes_where_config_says_and_notices_a_file_that_wins() {
+        let cwd = Path::new("/work");
+        let home = Path::new("/home/x/.config/kuma/kuma.toml");
+        assert_eq!(
+            init_target(Path::new("/srv/a.toml"), true, cwd),
+            (PathBuf::from("/srv/a.toml"), false)
+        );
+        assert_eq!(
+            init_target(Path::new("/work/kuma.toml"), false, cwd),
+            (PathBuf::from("kuma.toml"), false)
+        );
+        assert_eq!(init_target(home, false, cwd), (PathBuf::from("kuma.toml"), true));
+    }
+
+    #[test]
+    fn an_update_preview_stages_the_image_it_built() {
+        let next = |tag| {
+            let doc = update_preview_response(tag, Value::Null, Value::Null).document();
+            doc["actions"][0]["cmd"].as_str().unwrap().to_string()
+        };
+        assert_eq!(next(DEFAULT_TAG), "kuma switch --yes");
+        assert_eq!(next("localhost/test:a"), "kuma switch --tag localhost/test:a --yes");
     }
 
     #[test]

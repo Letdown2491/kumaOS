@@ -1789,6 +1789,7 @@ pub(crate) mod tests {
         ),
         ("kuma install", Proof::Unexecuted("smoke.sh always passes --disk; the interactive live-media form is not run")),        ("kuma", Proof::Unexecuted("the bare status line is not run anywhere")),
         ("kuma init", Proof::Unexecuted("nothing runs it; the starter declaration is only read as a fixture")),
+        ("kuma init --config ~/.config/kuma/kuma.toml", Proof::Unexecuted("writes into the home directory; where it writes has a unit test")),
         (
             "curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl",
             Proof::Unexecuted("the asset name is asserted by the sibling test; the download itself is not run"),

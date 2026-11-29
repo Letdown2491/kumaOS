@@ -106,8 +106,8 @@ between runs, and nothing promises they will not gain detail.
 - **Write.** `kuma schema` prints the JSON Schema for `kuma.toml`, generated
   from the same types that parse it, so it cannot drift from reality.
 - **Mutate.** `build`, `switch`, `update`, `upgrade`, `rollback`, `sync`,
-  `add`, `capture`, `remove`, `clean`, `hibernate`, and `install` accept
-  `--json`
+  `add`, `capture`, `remove`, `clean`, `hibernate`, `install`,
+  `keymap apply` and `dev install` accept `--json`
   and emit exactly one document on stdout: `{"ok": true, …}` with result
   fields and next `actions`, or `{"ok": false, "error": …}` with a non-zero
   exit. A verb that ran as a preview because its `--yes` was missing marks
@@ -153,8 +153,9 @@ to discard, no rollback slot. Three things make it drivable anyway:
   without them takes the defaults, 600M and 2G. The dry run's `layout` shows
   what was resolved, and `asks` names each size that was not.
 
-Without `--config`, kuma reads `./kuma.toml`, falling back to
-`~/.config/kuma/kuma.toml`. Neither is ever created implicitly. With no
+Without `--config`, kuma reads `~/.config/kuma/kuma.toml`, falling back
+to `./kuma.toml`. When both exist it uses the first and says so on
+stderr. Neither is ever created implicitly. With no
 working copy at all, read-only commands fall back to the machine's baked
 declaration, so an ISO-installed machine can `kuma update --yes` without
 ever creating a file; editing is what requires one.
@@ -163,8 +164,8 @@ ever creating a file; editing is what requires one.
 ## The nostr layer's surface
 
 The layer ships its own CLI, `kuma-nostr`, and daemon, `kuma-nostrd`,
-speaking the same house shape: `ok` first, `error` on a refusal, `--json`
-for the document form, and the socket answers the same documents
+speaking the same house shape: `ok`, with `error` and a non-zero exit on
+a refusal, `--json` for the document form, and the socket answers the same documents
 newline-delimited at `$XDG_RUNTIME_DIR/kuma-nostr.sock`.
 
 An agent's honest path is the CLI, and the read verbs are free:
@@ -172,8 +173,8 @@ An agent's honest path is the CLI, and the read verbs are free:
 pairing URI, the inactivity switch), `prompts --json` (the pending asks,
 each with `id`, `app`, `method`, `summary` and, for a signature, the exact
 unsigned event as `detail`), and `apps --json` (the pairings: level,
-name, claimed perms, the tombstone). `approve --json --id <id>` and
-`deny --json --id <id>` answer an ask; `--remember 1` grants the method
+name, claimed perms, the tombstone). `approve --json <id>` and
+`deny --json <id>` answer an ask; `--remember 1` grants the method
 an hour. That is the whole decision surface an agent gets: the panel and
 the CLI are equals in front of the same engine, and neither can widen an
 app past its level.
@@ -181,7 +182,7 @@ app past its level.
 The mutating pair verbs do what their names say and say so before they do
 it: `bunker --json` mints a one-time pairing URI (`uri` in the document;
 one app, one use, burned by the connect that presents it), `connect
---json --uri <nostrconnect-uri>` pairs a client's own invite, `revoke`
+--json '<nostrconnect-uri>'` pairs a client's own invite, `revoke`
 tombstones (the record stays, refused), `unrevoke` clears the tombstone,
 `delete` removes the record outright (a fresh URI pairs again), `label`
 names an app (the person's word, outranking the client's metadata claim),

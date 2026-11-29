@@ -55,7 +55,20 @@ pub struct Lock {
     /// guessing by store instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The tag `image` was built as. Without it, switching to one tag
+    /// after building another compared two different images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_tag: Option<String>,
     pub resolved: Resolved,
+}
+
+impl Lock {
+    /// The recorded image, if it was built as `tag`. A lock from before
+    /// the tag was recorded can only speak for the default one.
+    pub fn image_for(&self, tag: &str) -> Option<&str> {
+        let built_as = self.image_tag.as_deref().unwrap_or(crate::DEFAULT_TAG);
+        self.image.as_deref().filter(|_| built_as == tag)
+    }
 }
 
 /// One release resolution: the moving tag the machine tracks, the
@@ -461,6 +474,7 @@ pub fn record(config_path: &Path, declared_base: &str, digest: String, tag: &str
         // store `resolved_rpms` just read. A failure here costs the
         // sync its record, not the lock its purpose.
         image: host_output(&["podman", "image", "inspect", "--format", "{{.Id}}", tag]).ok(),
+        image_tag: Some(tag.to_string()),
         resolved: Resolved { rpm },
     };
     let path = path_for(config_path);
@@ -498,6 +512,7 @@ pub fn record_release(config_path: &Path, release: Release, tag: &str) -> Option
             // A delta build re-points the release, not the image: the
             // sync's record stays the last full build's.
             image: None,
+            image_tag: None,
             resolved: Resolved { rpm: BTreeMap::new() },
         },
     };
@@ -506,6 +521,7 @@ pub fn record_release(config_path: &Path, release: Release, tag: &str) -> Option
     // A delta build also produced an image — this one — so the sync's
     // record moves with it, not with the last full build's.
     lock.image = host_output(&["podman", "image", "inspect", "--format", "{{.Id}}", tag]).ok();
+    lock.image_tag = Some(tag.to_string());
     if let Err(err) = lock.save(&path) {
         eprintln!("{err:#}; continuing without a lock");
         return None;
@@ -562,6 +578,7 @@ mod tests {
             },
             release: None,
             image: None,
+            image_tag: None,
             resolved: Resolved {
                 rpm: rpms.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
             },
@@ -793,6 +810,17 @@ mod tests {
         let back = Lock::load(&older).unwrap();
         assert_eq!(back.image, None);
         assert_eq!(back.base.digest, digest('a'));
+    }
+
+    #[test]
+    fn the_image_record_speaks_only_for_its_own_tag() {
+        let mut lock = lock(&digest('a'), &[]);
+        lock.image = Some("abc".into());
+        assert_eq!(lock.image_for(crate::DEFAULT_TAG), Some("abc"), "an older lock");
+        assert_eq!(lock.image_for("localhost/test:a"), None, "an older lock, another tag");
+        lock.image_tag = Some("localhost/test:a".into());
+        assert_eq!(lock.image_for("localhost/test:a"), Some("abc"));
+        assert_eq!(lock.image_for(crate::DEFAULT_TAG), None);
     }
 
     /// The digest is interpolated into `FROM name@…`, so a newline in it

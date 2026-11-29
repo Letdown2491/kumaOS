@@ -69,6 +69,14 @@ fn defeats_empty_home(cwd: &Path, home: &str) -> bool {
     cwd == home || home.starts_with(cwd)
 }
 
+/// Whether binding this directory would put back the session's sockets.
+/// The bind comes after the empty /run/user and /run/dbus, so it wins.
+fn exposes_sockets(cwd: &Path) -> bool {
+    ["/run/user", "/run/dbus"]
+        .iter()
+        .any(|closed| cwd.starts_with(closed) || Path::new(closed).starts_with(cwd))
+}
+
 /// The bwrap argv for `mode` running `command` from `cwd` with `home`
 /// swapped for the empty one. Pure so the tests can pin the shape:
 /// the program name first, the tmpfs home before the cwd bind, the
@@ -181,6 +189,13 @@ pub fn run(mode: Mode, command: &[String]) -> Result<()> {
             cwd.display()
         );
     }
+    if exposes_sockets(&cwd) {
+        bail!(
+            "run refuses to sandbox from {}: it would give the command your session's \
+             sockets. cd into the project and run it there.",
+            cwd.display()
+        );
+    }
     let argv = bwrap_argv(mode, &cwd, &home, command);
     let started = std::time::Instant::now();
     let status = Command::new(&argv[0]).args(&argv[1..]).status().with_context(|| {
@@ -211,6 +226,16 @@ mod tests {
             home,
             &command.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn a_directory_holding_the_session_sockets_is_refused() {
+        for bad in ["/run", "/run/user", "/run/user/1000/build", "/run/dbus"] {
+            assert!(exposes_sockets(Path::new(bad)), "{bad}");
+        }
+        for fine in ["/var/home/user/project", "/tmp/build", "/run/media/user/disk"] {
+            assert!(!exposes_sockets(Path::new(fine)), "{fine}");
+        }
     }
 
     #[test]
