@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v45.9.0 (2026-11-30)
+
 Security fixes for the nostr bunker, a `kuma install` that works on real
 disks again, restores that pick the right backup, and a smaller image.
 
