@@ -3101,6 +3101,15 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let restored = RESTORE_SCRIPT.find("restic restore").unwrap();
         let cleared = RESTORE_SCRIPT.rfind(r#"rm -f "$request""#).unwrap();
         assert!(restored < cleared, "a bad day must cost a retry, not the data");
+        // And the retry must not cost it either: what somebody changed
+        // since is newer than the backup, and stays. Files restic did
+        // not finish look newer too, so they are made old, even when
+        // the script was killed.
+        assert!(RESTORE_SCRIPT.contains(r#"--overwrite "$overwrite""#));
+        let first = RESTORE_SCRIPT.find(r#"if [ ! -s "$begun" ]"#).unwrap();
+        assert!(first < RESTORE_SCRIPT.find("overwrite=always").unwrap());
+        assert!(RESTORE_SCRIPT.find("overwrite=if-newer").unwrap() < first);
+        assert!(RESTORE_SERVICE.contains("ExecStopPost=/usr/libexec/kuma-restore --settle"));
         // Except the one request nothing can ever satisfy.
         let no_secret = RESTORE_SCRIPT.find("is not there").unwrap();
         assert!(

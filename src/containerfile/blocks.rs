@@ -1486,8 +1486,37 @@ pub(crate) const RESTORE_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
 request=/var/lib/kuma/restore-request
 secret=/var/lib/kuma/secrets/restore.env
+# The snapshot an attempt has started writing. From then on the files
+# here may be somebody's work, not only what the install left.
+begun=/var/lib/kuma/restore-begun
+# There only while restic is writing. Its time is when that started.
+running=/var/lib/kuma/restore-running
+
+# restic gives a file its full size first and its own time last, so one
+# it did not finish looks whole and newer than the backup. A retry keeps
+# newer files, so these are made old enough to be replaced. It has to
+# happen before anybody can log in, while restic is what wrote them.
+# .snapshots is read-only and not part of the restore.
+settle() {
+    [ -e "$running" ] || return 0
+    find /var/home /etc/NetworkManager/system-connections \
+        -path /var/home/.snapshots -prune -o \
+        -type f -newer "$running" -exec touch -c -m -d @1 {} + \
+        || echo "could not mark every unfinished file; some may be incomplete" >&2
+    # Gone either way: left behind, the next boot would do this to files
+    # somebody has changed since.
+    rm -f "$running"
+}
+
+# The unit's ExecStopPost=, which runs even when this was killed.
+if [ "${1:-}" = --settle ]; then
+    settle
+    exit 0
+fi
 
 [ -f "$request" ] || exit 0
+# Still here only if the power went before ExecStopPost= could run.
+settle
 if [ ! -r "$secret" ]; then
     echo "a restore was requested and $secret is not there" >&2
     rm -f "$request"
@@ -1519,15 +1548,38 @@ install -d -m 0700 /var/cache/restic
 #
 # --tag kuma so a repository somebody also uses by hand cannot hand this
 # machine a snapshot kuma never made.
-echo "restoring /var/home from $RESTIC_REPOSITORY"
-restic restore latest --tag kuma --target / \
+#
+# The first attempt replaces what is there, which is what the install
+# left. Once one has started writing, a retry keeps anything newer than
+# the backup: somebody may have been working here since. Replacing it
+# put a day's work back to the backup's copy, on every boot where restic
+# restored everything and still failed.
+#
+# A retry also uses the same snapshot. By then, the latest one could be
+# a backup of this half restored home.
+overwrite=if-newer
+if [ ! -s "$begun" ]; then
+    overwrite=always
+    snapshot=$(restic snapshots latest --tag kuma --json \
+        | grep -oE '"id":"[0-9a-f]{64}"' | tail -1 | cut -d'"' -f4) || true
+    if [ -z "$snapshot" ]; then
+        echo "cannot find a kuma snapshot in $RESTIC_REPOSITORY; trying again at the next boot" >&2
+        exit 1
+    fi
+    echo "$snapshot" > "$begun"
+fi
+snapshot=$(cat "$begun")
+: > "$running"
+sync "$begun" "$running" /var/lib/kuma
+echo "restoring /var/home from $RESTIC_REPOSITORY, snapshot ${snapshot:0:8}"
+restic restore "$snapshot" --target / --overwrite "$overwrite" \
     --include /var/home \
     --include /etc/NetworkManager/system-connections
 
 # Only now. Everything above can fail on a bad day (a repository that is
 # briefly unreachable, a link that drops), and a bad day must cost a
 # retry at the next boot rather than the data.
-rm -f "$request"
+rm -f "$request" "$running" "$begun"
 echo "restore finished"
 "#;
 
@@ -1554,6 +1606,8 @@ Type=oneshot
 # and says so in words, which is the better message.
 EnvironmentFile=-/var/lib/kuma/secrets/restore.env
 ExecStart=/usr/libexec/kuma-restore
+# greetd waits for this as well, so nobody has logged in yet.
+ExecStopPost=/usr/libexec/kuma-restore --settle
 TimeoutStartSec=infinity
 # The sandbox tightens to the paths the script writes — the cache restic
 # demands, the home it restores, the NetworkManager connections the
