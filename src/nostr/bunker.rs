@@ -369,8 +369,10 @@ struct Bucket {
 /// cheap plaintext gates stand before any crypto: the id was not
 /// processed inside the window, the created_at is plausible, and the
 /// request does not travel backwards in its own sender's time.
-/// Marking happens before dispatch, so a redelivery while an Ask is
-/// pending cannot queue a second prompt.
+/// The gates only read. Marking waits for the signature to verify, so
+/// a forged event cannot spend anything of the sender it names, and it
+/// happens before dispatch, so a redelivery while an Ask is pending
+/// cannot queue a second prompt.
 const DEDUP_TTL_SECS: u64 = 600;
 /// The freshness window is also the residual replay exposure: a
 /// request older than this is refused even by an empty dedup cache,
@@ -396,11 +398,13 @@ struct Replay {
 }
 
 impl Replay {
-    /// Whether this is a first, fresh sighting of the event. Anything
-    /// else — duplicate, stale, future, or backwards in its sender's
-    /// time — is false, and the caller answers it with nothing.
-    fn admit(&mut self, event: &Event) -> bool {
-        let now = unix_now();
+    /// Whether this would be a first, fresh sighting of the event.
+    /// Anything else (duplicate, stale, future, or backwards in its
+    /// sender's time) is false, and the caller answers it with
+    /// nothing. Reads only: the event's fields are still claims here,
+    /// and an unverified claim must not change what a later, honest
+    /// event meets.
+    fn would_admit(&self, event: &Event, now: u64) -> bool {
         if self.seen.get(&event.id.to_string()).is_some_and(|&expires| expires > now) {
             return false;
         }
@@ -412,10 +416,16 @@ impl Replay {
             Some(&(newest, expires))
                 if expires > now && created_at + WATERMARK_SLACK_SECS < newest =>
             {
-                return false;
+                false
             }
-            _ => {}
+            _ => true,
         }
+    }
+
+    /// Remember an admitted event. Only for an event whose signature
+    /// verified: the marks are keyed by the pubkey it names.
+    fn record(&mut self, event: &Event, now: u64) {
+        let created_at = event.created_at.as_secs();
         self.make_room(now);
         self.seen.insert(event.id.to_string(), now + DEDUP_TTL_SECS);
         match self.watermark.get_mut(&event.pubkey) {
@@ -426,7 +436,6 @@ impl Replay {
                 self.watermark.insert(event.pubkey, (created_at, now + DEDUP_TTL_SECS));
             }
         }
-        true
     }
 
     /// Room for one more: expired entries shed first, then — a flood
@@ -623,10 +632,19 @@ impl Bunker {
         }
         // The replay gates: a request is answered at most once, only
         // while fresh, and never backwards in its sender's own time.
-        // A refusal here names nothing, like the noise below.
-        if !self.replay.admit(event) {
+        // A refusal here names nothing, like the noise below. The
+        // order is the defence: the cheap read-only check drops a
+        // relay's redeliveries, the signature proves the id and the
+        // sender, and only then does anything keyed by either change.
+        // Relays are not trusted to have checked the signature.
+        let now = unix_now();
+        if !self.replay.would_admit(event, now) {
             return Plan::Ignore;
         }
+        if event.verify().is_err() {
+            return Plan::Ignore;
+        }
+        self.replay.record(event, now);
         // The sender's own budget: past the burst there is no queue —
         // the worker is one thread, and a delay for one app is a
         // delay for every app behind it. The shed is silence here and
@@ -2045,6 +2063,61 @@ mod tests {
         let skewy =
             app.request_event_at(&bunker_pubkey, "skewy", NostrConnectMethod::Ping, &[], now - 30);
         assert!(matches!(bunker.plan(&skewy), Plan::Answer(_)));
+    }
+
+    /// The two forgeries a relay can make from a captured event: the
+    /// same signature under an id it invented, and the same signature
+    /// under the honest id of the fields it changed.
+    fn forgeries(captured: &Event, created_at: u64) -> [Event; 2] {
+        let created_at = nostr::types::Timestamp::from(created_at);
+        let mut invented = captured.clone();
+        invented.id = EventId::from_byte_array([7; 32]);
+        invented.created_at = created_at;
+        let mut recomputed = captured.clone();
+        recomputed.created_at = created_at;
+        recomputed.id = EventId::compute(
+            &recomputed.pubkey,
+            &recomputed.created_at,
+            &recomputed.kind,
+            &recomputed.tags,
+            &recomputed.content,
+        );
+        [invented, recomputed]
+    }
+
+    #[tokio::test]
+    async fn a_forged_copy_of_a_captured_request_is_not_answered() {
+        let (mut bunker, _secret) = bunker_for_tests();
+        let app = App::new();
+        let request =
+            app.request_event_with_id(&bunker.public_key(), "real", NostrConnectMethod::Ping, &[]);
+        assert!(matches!(bunker.plan(&request), Plan::Answer(_)));
+        for forged in forgeries(&request, unix_now() + 1) {
+            assert!(matches!(bunker.plan(&forged), Plan::Ignore), "a forgery was answered");
+        }
+    }
+
+    #[tokio::test]
+    async fn forged_events_spend_nothing_of_the_sender_they_name() {
+        let (mut bunker, _secret) = bunker_for_tests();
+        bunker.with_rate(0.0, 1.0);
+        let app = App::new();
+        let bunker_pubkey = bunker.public_key();
+        let now = unix_now();
+        let captured =
+            app.request_event_at(&bunker_pubkey, "old", NostrConnectMethod::Ping, &[], now - 5);
+        // Dated ahead, so an admitted forgery would also move the
+        // sender's watermark past its real requests.
+        for forged in forgeries(&captured, now + 110) {
+            assert!(matches!(bunker.plan(&forged), Plan::Ignore));
+        }
+        assert!(bunker.replay.seen.is_empty(), "a forgery took a dedup slot");
+        assert!(bunker.replay.watermark.is_empty(), "a forgery moved the watermark");
+        assert!(bunker.rate.is_empty(), "a forgery opened a rate bucket");
+
+        // The one token in the budget is still the real sender's.
+        let real = app.request_event_at(&bunker_pubkey, "real", NostrConnectMethod::Ping, &[], now);
+        assert!(matches!(bunker.plan(&real), Plan::Answer(_)));
     }
 
     #[test]
