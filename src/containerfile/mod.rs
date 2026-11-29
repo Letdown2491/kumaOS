@@ -22,6 +22,8 @@ pub(crate) use blocks::{
 // The nostr git transport's pin, read by the doctor's identity check:
 // the image bakes the pinned pair, and the doctor reads the versions
 // back against the same number the build extracted with.
+#[cfg(test)]
+pub(crate) use blocks::MIMEAPPS;
 pub(crate) use blocks::{HTREE_PIN_VERSION, NGIT_PIN_VERSION};
 // Read by inspect's doctor check, which grades what a niri config that
 // shadows the image's one can still run.

@@ -88,7 +88,7 @@ shell = "fish"
 
 [packages]
 # Baked into the image: changing this list needs a rebuild and a reboot.
-rpm = ["fish", "git-core", "distrobox", "tailscale"]
+rpm = ["fish", "git-core", "distrobox"]
 
 # Flathub apps, converged on boot and daily: additions install, removals
 # uninstall. Convergence only ever takes back what it installed, so an
@@ -109,8 +109,11 @@ brew = ["ripgrep", "fd", "jq", "gh", "lazygit", "nano"]
 # firewalld, bluetooth, cups, avahi for .local names and driverless
 # printing, chronyd), so those don't belong here. Unit names are checked
 # at build time, so a typo fails the build instead of being ignored.
+#
+# For Tailscale, add "tailscale" to rpm above and turn on its service
+# here. Homebrew's tailscale does not set up the service.
 [services]
-enable = ["tailscaled.service"]
+# enable = ["tailscaled.service"]
 # disable = ["mdmonitor.service"]   # e.g. a service for hardware you don't have
 
 # Read-only btrfs snapshots of the state a rebuild can't restore. This

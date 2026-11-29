@@ -93,6 +93,32 @@ graphroot = \"/var/lib/containers/storage\"
 mount_program = \"/usr/bin/fuse-overlayfs\"
 ";
 
+/// The Zen that live desktops carry. Nothing updates it on the media,
+/// so move both lines before every release that publishes an ISO. Check
+/// the digest against the one GitHub lists for the release asset.
+pub const ZEN_PIN_VERSION: &str = "1.24.3b";
+pub const ZEN_TARBALL_SHA256: &str =
+    "dde4b4e44002128c2ff3efc56074e671c24effe56fd192ab2eee3972541e1a2d";
+
+pub const LIVE_ZEN_DESKTOP: &str = "\
+[Desktop Entry]
+Type=Application
+Name=Zen Browser
+GenericName=Web Browser
+Exec=/usr/lib/zen/zen %u
+Icon=app.zen_browser.zen
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=zen
+StartupNotify=true
+Terminal=false
+";
+
+/// An update would be lost at the next boot, so the updater is off.
+pub const LIVE_ZEN_POLICIES: &str = "\
+{\"policies\": {\"DisableAppUpdate\": true, \"DontCheckDefaultBrowser\": true}}
+";
+
 /// The account a live session logs in as.
 ///
 /// A published image declares no `[user]` on purpose, since `[user]` is a
@@ -180,21 +206,32 @@ pub fn live_containerfile(config: &Config, base_tag: &str) -> String {
     // notices, and the one they need to go read about what they are
     // trying.
     //
-    // The rpm rather than preinstalling the flatpak: 283 MiB installed
-    // against 700 MiB or so for a flatpak runtime plus the app, and no
-    // writable /var needed during the build. It reaches no installed
-    // machine, so the declaration keeps owning the real app layer and
-    // [[app layering]] reversibility is untouched: nothing here persists,
-    // so there is nothing to reverse.
+    // Zen, because the examples install it: people should try the
+    // browser they will get. Its own build and not the flatpak, which
+    // needs a runtime and is about 429 MB to download against 109. It
+    // reaches no installed machine, so the declaration still owns the
+    // real app layer.
     //
-    // No mimeapps fix, checked rather than assumed: Fedora's rpm ships
-    // /usr/share/applications/org.mozilla.firefox.desktop, the same id
-    // the flatpak exports and the same one kuma's baked mimeapps.list
-    // already names as the http handler.
+    // The desktop entry has the flatpak's name, so the baked
+    // mimeapps.list already opens links in it. The version is read from
+    // a file rather than by running the browser in a build.
     if config.system.desktop != Desktop::None {
+        out.push_str(&format!(
+            "RUN dnf install -y --setopt=install_weak_deps=False alsa-lib curl dbus-libs gtk3 libX11-xcb tar xz \\\n \
+             && dnf clean all \\\n \
+             && curl -fsSL --retry 3 -o /tmp/zen.tar.xz https://github.com/zen-browser/desktop/releases/download/{ZEN_PIN_VERSION}/zen.linux-x86_64.tar.xz \\\n \
+             && echo \"{ZEN_TARBALL_SHA256}  /tmp/zen.tar.xz\" | sha256sum -c - \\\n \
+             && tar -xJf /tmp/zen.tar.xz -C /usr/lib --no-same-owner \\\n \
+             && rm /tmp/zen.tar.xz \\\n \
+             && [ -x /usr/lib/zen/zen ] \\\n \
+             && grep -qxF 'Version={ZEN_PIN_VERSION}' /usr/lib/zen/application.ini \\\n \
+             && install -Dm644 /usr/lib/zen/browser/chrome/icons/default/default128.png \\\n \
+             /usr/share/icons/hicolor/128x128/apps/app.zen_browser.zen.png\n"
+        ));
+        out.push_str("COPY live-zen.desktop /usr/share/applications/app.zen_browser.zen.desktop\n");
+        out.push_str("COPY live-zen-policies.json /usr/lib/zen/distribution/policies.json\n");
         out.push_str(
-            "RUN dnf install -y --setopt=install_weak_deps=False firefox \\\n \
-             && dnf clean all\n\n",
+            "RUN desktop-file-validate /usr/share/applications/app.zen_browser.zen.desktop\n\n",
         );
     }
 
@@ -694,18 +731,31 @@ mod tests {
     /// has no desktop to browse from and pays nothing for it.
     #[test]
     fn a_live_desktop_carries_a_browser_and_a_console_does_not() {
+        use super::{ZEN_PIN_VERSION, ZEN_TARBALL_SHA256};
         let desktop = super::live_containerfile(
             &config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"),
             "t",
         );
-        assert!(desktop.contains("firefox"));
-        // The rpm and the flatpak export the same desktop id, so the
-        // baked mimeapps.list needs no rewriting. Pinned because a
-        // rewrite appearing here would mean that stopped being true.
+        let at =
+            |part: &str| desktop.find(part).unwrap_or_else(|| panic!("no {part:?} in:\n{desktop}"));
+        let fetch = at(&format!("/zen-browser/desktop/releases/download/{ZEN_PIN_VERSION}/"));
+        let check = at(&format!("{ZEN_TARBALL_SHA256}  /tmp/zen.tar.xz\" | sha256sum -c -"));
+        let unpack = at("tar -xJf /tmp/zen.tar.xz");
+        assert!(fetch < check && check < unpack, "unpacked before it was checked");
+        assert!(!desktop.contains("firefox"));
+
+        // The entry has the name the baked mimeapps.list opens links
+        // with, so nothing here rewrites that list.
+        let entry = "app.zen_browser.zen.desktop";
+        assert!(desktop.contains(&format!("COPY live-zen.desktop /usr/share/applications/{entry}")));
+        assert!(crate::containerfile::MIMEAPPS.contains(&format!("x-scheme-handler/https={entry}")));
         assert!(!desktop.contains("mimeapps"));
 
+        let policies: serde_json::Value = serde_json::from_str(super::LIVE_ZEN_POLICIES).unwrap();
+        assert_eq!(policies["policies"]["DisableAppUpdate"], true);
+
         let console = super::live_containerfile(&config("schema_version = 1\n"), "t");
-        assert!(!console.contains("firefox"));
+        assert!(!console.contains("zen"));
     }
 
     /// The live account is the ISO's, not the declaration's: a published
