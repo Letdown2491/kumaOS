@@ -787,9 +787,18 @@ trap cleanup EXIT
 
 # A file is a disk image, reached through a loop device. -P so the kernel
 # creates nodes for the partitions this is about to write.
+#
+# It is for some other machine, so this one's firmware must not change.
+# bootc has bootupd update the firmware, which deletes any boot entry
+# with the image's name, this machine's own included, and then adds one
+# for a partition no firmware can find. bootc's one flag to skip that
+# also wants a BIOS partition this layout does not have. So for a file, bootc leaves the bootloader alone, and
+# bootupd is run below without --update-firmware.
+bootloader=()
 if [ -f "$target" ]; then
     loop=$(losetup -fP --show "$target")
     dev=$loop
+    bootloader=(--bootloader none)
 else
     dev=$target
 fi
@@ -931,11 +940,22 @@ podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
     bootc install to-filesystem \
         --source-imgref "containers-storage:@TAG@" \
         --skip-finalize \
+        "${bootloader[@]}" \
         --root-mount-spec "LABEL=root" \
         --boot-mount-spec "UUID=$boot_uuid" \
         --karg "rootflags=subvol=@SUBVOL@" \
 @LUKSKARG@@SWAPKARG@@KEYKARG@        --target-imgref "$updates" \
         "$mnt"
+
+# The bootloader for a file. Only the EFI half, and never the firmware.
+if [ -n "$loop" ]; then
+    podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
+        --storage-opt additionalimagestore=/var/lib/containers/storage \
+        run --rm --privileged --pid=host --security-opt label=disable \
+        -v /dev:/dev -v "$mnt:$mnt" \
+        @TAG@ \
+        bootupctl backend install --component EFI --write-uuid --device "$loop" "$mnt"
+fi
 
 @SWAPFSTAB@@SETTINGS@# What --skip-finalize skipped, minus the part that cannot work here.
 # Finalizing ends by remounting the target read-only, and the target is
@@ -953,6 +973,30 @@ mod tests {
     /// Most of these tests are about the disk, not the settings.
     fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -> String {
         super::install_script(plan, encrypt, swap_mib, &Settings::default())
+    }
+
+    /// bootc tells bootupd to update the firmware, which deletes any entry
+    /// with the image's name. Right for a disk in this machine, and never
+    /// for a file.
+    #[test]
+    fn installing_to_a_file_leaves_this_machines_firmware_alone() {
+        let layout = plan(64 << 30, false, &Sizes::DEFAULT).unwrap();
+        let script = install_script(&layout, false, None);
+        let none = script.find("bootloader=(--bootloader none)").unwrap();
+        let file = script[..none].rfind(r#"if [ -f "$target" ]; then"#).unwrap();
+        let disk = file + script[file..].find("else\n").unwrap();
+        assert!(none < disk, "a real disk needs bootc's own bootloader step");
+        assert_eq!(script.matches("--bootloader none").count(), 1);
+
+        let install = script.rfind("bootc install to-filesystem").unwrap();
+        let given = install + script[install..].find(r#""${bootloader[@]}""#).unwrap();
+        let ours = script.find("bootupctl backend install").unwrap();
+        assert!(install < given && given < ours);
+        let guard = script[..ours].rfind("\nif [").unwrap();
+        assert!(script[guard..].starts_with("\nif [ -n \"$loop\" ]; then"));
+        let line = script[ours..].lines().next().unwrap();
+        assert!(line.contains("--component EFI --write-uuid"), "{line}");
+        assert!(!line.contains("--update-firmware"), "{line}");
     }
 
     /// The layout has to reach the boot prompt as well as the desktop,
@@ -1397,8 +1441,8 @@ mod tests {
         // machine's firmware. It installs *every* bootloader, including
         // BIOS grub, and this layout has no BIOS Boot Partition, so
         // grub2-install refuses ("will not proceed with blocklists")
-        // after the disk has been partitioned and the image built. The
-        // firmware entry is reported instead; see install::new_efi_entries.
+        // after the disk has been partitioned and the image built. A file
+        // gets `--bootloader none` and kuma's own bootupd step instead.
         assert!(!script.contains("--generic-image"));
     }
 

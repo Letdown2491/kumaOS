@@ -68,6 +68,12 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Installing
 
+- **Installing to a disk image file no longer changes this computer's
+  firmware.** `kuma install` to a file, and building a disk with `kuma
+  vm`, could delete the boot entry your computer uses if it was called
+  `kumaOS`, then put one that could not start first in the list. If you
+  have used either, run `efibootmgr` and check the entry for your own
+  disk. Installing to a real disk still adds its entry.
 - **`kuma install` works on real disks again.** From 44.2.0 to 45.8.0 it
   stopped with "0.0G is too small" on every one. Nothing was written.
 - **A disk that is part of something else is refused** before any

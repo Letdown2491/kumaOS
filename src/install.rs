@@ -898,7 +898,7 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
 /// EFI boot entries that appeared while installing, as `efibootmgr`
 /// numbers them.
 ///
-/// Installing writes a boot entry into the firmware of the machine doing
+/// Installing wrote a boot entry into the firmware of the machine doing
 /// the installing, because `bootupctl` names the ESP it just wrote and
 /// asks the firmware to remember it. That is exactly right for a disk
 /// and useless for a file: the entry points at a partition inside an
@@ -908,8 +908,10 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
 /// bootc has no flag for this. `--generic-image` skips the firmware but
 /// also installs every bootloader type, and this layout has no BIOS Boot
 /// Partition, so it fails at `grub2-install` after the disk is already
-/// written. So kuma does not prevent the entry; it notices it and says
-/// which one it is.
+/// written. It also deleted any entry that had the image's name, so on a
+/// kumaOS machine it could delete the one that machine boots from. For a
+/// file, the install script now runs bootupd itself, without the
+/// firmware step. This stays to say so if an entry gets through anyway.
 ///
 /// A diff of two `efibootmgr` listings rather than a search for kuma's
 /// own name: the entry is named by the image's os-release, an install of
