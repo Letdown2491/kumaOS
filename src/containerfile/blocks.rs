@@ -1486,9 +1486,12 @@ pub(crate) const RESTORE_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
 request=/var/lib/kuma/restore-request
 secret=/var/lib/kuma/secrets/restore.env
-# The snapshot an attempt has started writing. From then on the files
-# here may be somebody's work, not only what the install left.
+# The snapshot an attempt has started writing.
 begun=/var/lib/kuma/restore-begun
+# There once any attempt has been made, even one that never reached the
+# repository. The login screen comes up after it, so from then on the
+# files here may be somebody's work, not only what the install left.
+tried=/var/lib/kuma/restore-tried
 # There only while restic is writing. Its time is when that started.
 running=/var/lib/kuma/restore-running
 
@@ -1534,6 +1537,14 @@ if [ -z "${RESTIC_REPOSITORY:-}" ]; then
     exit 1
 fi
 
+# Written down before anything below can fail and let somebody log in.
+overwrite=if-newer
+if [ ! -e "$tried" ] && [ ! -s "$begun" ]; then
+    overwrite=always
+fi
+: > "$tried"
+sync "$tried" /var/lib/kuma
+
 # With no network at all, restic retries for a quarter of an hour, and
 # the login screen waits for this. Somebody who has to log in to join
 # their Wi-Fi would wait that long to be allowed to. So this waits under
@@ -1573,16 +1584,14 @@ install -d -m 0700 /var/cache/restic
 # machine a snapshot kuma never made.
 #
 # The first attempt replaces what is there, which is what the install
-# left. Once one has started writing, a retry keeps anything newer than
-# the backup: somebody may have been working here since. Replacing it
-# put a day's work back to the backup's copy, on every boot where restic
-# restored everything and still failed.
+# left. Any later one keeps anything newer than the backup: somebody may
+# have been working here since. Replacing it put a day's work back to
+# the backup's copy, after a first boot with no network, and on every
+# boot where restic restored everything and still failed.
 #
-# A retry also uses the same snapshot. By then, the latest one could be
-# a backup of this half restored home.
-overwrite=if-newer
+# Once one has started writing, a retry also uses the same snapshot. By
+# then, the latest one could be a backup of this half restored home.
 if [ ! -s "$begun" ]; then
-    overwrite=always
     snapshot=$(restic snapshots latest --tag kuma --json \
         | grep -oE '"id":"[0-9a-f]{64}"' | tail -1 | cut -d'"' -f4) || true
     if [ -z "$snapshot" ]; then
@@ -1602,7 +1611,7 @@ restic restore "$snapshot" --target / --overwrite "$overwrite" \
 # Only now. Everything above can fail on a bad day (a repository that is
 # briefly unreachable, a link that drops), and a bad day must cost a
 # retry at the next boot rather than the data.
-rm -f "$request" "$running" "$begun"
+rm -f "$request" "$running" "$begun" "$tried"
 echo "restore finished"
 "#;
 
@@ -5277,6 +5286,11 @@ fn locale(e: &mut Emitter<'_>) {
 /// would pay the dracut minute twice per keyed build.
 /// The session/greeter stanza of the same value rides in desktop_niri,
 /// where the include that reads it is validated.
+///
+/// `KEYMAP` and nothing else. Plymouth takes an `XKBLAYOUT` here over
+/// `rd.vconsole.keymap`, which is how `kuma install` sets the layout the
+/// passphrase was typed in. Adding one would lock people out. Measured
+/// at the real prompt: with `KEYMAP` alone, the argument wins.
 fn keymap(e: &mut Emitter<'_>) {
     let config = e.config;
     let Some(keymap) = &config.system.keymap else {

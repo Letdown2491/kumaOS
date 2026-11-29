@@ -799,8 +799,11 @@ and the credential onto the new machine. The first boot does the work,
 after the unit that gives `/var/home` its own subvolume has run and
 after your account exists. The login screen waits for it. With no
 network, it gives up in under a minute and tries again at the next boot.
-Connect, then restart **before you start working**: the first attempt
-that reaches the backup replaces files of the same name. That ordering is forced: `/var/home` does
+Connect, then restart. Only the first attempt replaces what is there.
+Any later one keeps a file that is newer than the backup's copy, so work
+you did in between stays. That includes settings the desktop and apps wrote
+in between, so restart before you open anything if you want the backup's
+settings. The backup still has every file. That ordering is forced: `/var/home` does
 not exist at install time at all.
 
 If the repository cannot be reached on that first boot, the request
@@ -884,8 +887,9 @@ still beats the machine. `kuma keymap apply` moves it on a running
 machine; declaring `[system] keymap` bakes it into the image too, the
 part no runtime verb can reach. A layout chosen in `kuma install` also
 sets the disk passphrase prompt, with the `rd.vconsole.keymap` kernel
-argument. That argument wins over the image, and nothing kuma does later
-moves it, because the passphrase was typed in that layout.
+argument. That argument wins over `[system] keymap`, though not over an
+`XKBLAYOUT` line you add to the image's `/etc/vconsole.conf` yourself.
+Nothing kuma does later moves it, because the passphrase was typed in that layout.
 
 **Everything else in `/etc` the image never shipped.** `kuma doctor`
 watches the files this image owns and says nothing about the rest. A

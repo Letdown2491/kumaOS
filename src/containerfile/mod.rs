@@ -894,6 +894,20 @@ mod tests {
         std::fs::write(out.join("hibernate-off.sh"), crate::hibernate::disable_script()).unwrap();
     }
 
+    /// Plymouth takes an XKBLAYOUT in the image over the layout
+    /// `kuma install` sets for the passphrase prompt, so one here would
+    /// refuse a passphrase typed in any other layout.
+    #[test]
+    fn an_image_keymap_leaves_the_boot_prompt_to_the_installer() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/containerfile/goldens/keymap.Containerfile"),
+        )
+        .unwrap();
+        assert!(text.contains("RUN echo 'KEYMAP=de' > /etc/vconsole.conf"));
+        assert!(!text.contains("XKBLAYOUT"));
+    }
+
     /// The keymap include's bytes live in readers that must not drift:
     /// the session config ships the include line `kuma keymap status`
     /// greps for, and the greeter wrapper assembles the stanza file the
@@ -3176,9 +3190,14 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // not finish look newer too, so they are made old, even when
         // the script was killed.
         assert!(RESTORE_SCRIPT.contains(r#"--overwrite "$overwrite""#));
-        let first = RESTORE_SCRIPT.find(r#"if [ ! -s "$begun" ]"#).unwrap();
-        assert!(first < RESTORE_SCRIPT.find("overwrite=always").unwrap());
-        assert!(RESTORE_SCRIPT.find("overwrite=if-newer").unwrap() < first);
+        // An attempt that never found a network counts as one. It used
+        // not to, and the next boot replaced a day's work.
+        let at = |text| RESTORE_SCRIPT.find(text).unwrap();
+        let first = at(r#"if [ ! -e "$tried" ] && [ ! -s "$begun" ]"#);
+        assert!(at("overwrite=if-newer") < first && first < at("overwrite=always"));
+        let noted = at(r#"sync "$tried""#);
+        assert!(at("overwrite=always") < noted, "decided before this attempt is noted");
+        assert!(noted < at("no network, so nothing") && noted < at("restic snapshots"));
         assert!(RESTORE_SERVICE.contains("ExecStopPost=/usr/libexec/kuma-restore --settle"));
         // Except the one request nothing can ever satisfy.
         let no_secret = RESTORE_SCRIPT.find("is not there").unwrap();
