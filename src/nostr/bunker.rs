@@ -935,6 +935,21 @@ impl Bunker {
         params: &[String],
         decision: Decision,
     ) -> Option<Event> {
+        // The ask may have waited through a destroy and a new setup. A
+        // request is answered by the identity it was sent to or by
+        // nobody: this key never agreed to run it.
+        let self_pubkey = self.public_key();
+        if !request.tags.public_keys().any(|p| p == self_pubkey) {
+            return None;
+        }
+        // And through a logout or a delete.
+        if matches!(decision, Decision::Allow)
+            && !self.revoked.contains(&request.pubkey)
+            && !self.is_paired(&request.pubkey)
+        {
+            let response = NostrConnectResponse::with_error("this app is no longer paired");
+            return self.response_event(request, id, response);
+        }
         if matches!(decision, Decision::Allow) && self.revoked.contains(&request.pubkey) {
             let response = NostrConnectResponse::with_error("this app is revoked");
             return self.response_event(request, id, response);

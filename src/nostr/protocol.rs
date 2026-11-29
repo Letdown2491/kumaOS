@@ -1080,8 +1080,41 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// it before beat two and takes it again for
     /// [`Daemon::execute_bunker_event`]. `None` is the quiet path: a
     /// locked bunker, or noise.
+    ///
+    /// A pairing or a logout is recorded here, under the same lock that
+    /// changed the live session. Recorded later, a destroy could land
+    /// in between, and an app that paired with the old identity would
+    /// be written into the new one's list.
     pub fn plan_bunker_event(&mut self, event: &Event) -> Option<super::bunker::Plan> {
-        Some(self.bunker.as_mut()?.plan(event))
+        use super::bunker::Plan;
+        let plan = self.bunker.as_mut()?.plan(event);
+        match &plan {
+            Plan::Paired { app, metadata, burned, perms, .. } => {
+                // The name is the person's word first — a label minted
+                // onto the URI outranks the client's own metadata claim
+                // — and the client's self-report second. Neither is an
+                // authorization input; both are what the ask cards
+                // show. The url is stored, not derived here: the views
+                // derive the display name from it, so a real name
+                // arriving later still wins.
+                let name = burned
+                    .as_ref()
+                    .and_then(|o| o.label.clone())
+                    .or_else(|| metadata.as_ref().and_then(|m| m.name.clone()));
+                self.engine.pair_with_metadata(
+                    app,
+                    name,
+                    metadata.as_ref().and_then(|m| m.image.clone()),
+                    perms.clone(),
+                    metadata.as_ref().and_then(|m| m.url.clone()),
+                );
+            }
+            Plan::Ended { app, .. } => {
+                self.engine.logout(&app.to_string());
+            }
+            _ => {}
+        }
+        Some(plan)
     }
 
     /// The connect's other half: the secret the bunker burned live
@@ -1356,6 +1389,113 @@ mod tests {
             Some(crate::nostr::bunker::Plan::Ask { .. }) => {}
             other => panic!("a paired app reaches the gate after re-arming: {other:?}"),
         }
+    }
+
+    /// A request an app signed, dated now.
+    fn request_from(
+        app: &Keys,
+        bunker: &PublicKey,
+        method: nostr::nips::nip46::NostrConnectMethod,
+        params: Vec<String>,
+    ) -> Event {
+        use nostr::nips::nip44::Nip44;
+        let message = nostr::nips::nip46::NostrConnectMessage::Request {
+            id: "request".into(),
+            method,
+            params,
+        };
+        let content = app.nip44_encrypt(bunker, &message.as_json()).unwrap();
+        EventBuilder::new(Kind::NostrConnect, content)
+            .tag(Tag::public_key(*bunker))
+            .finalize(app)
+            .unwrap()
+    }
+
+    /// What an answer says to the app it was sent to: result, error.
+    fn read_answer(app: &Keys, answer: &Event) -> (Option<String>, Option<String>) {
+        use nostr::nips::nip44::Nip44;
+        use nostr::nips::nip46::NostrConnectMessage;
+        let plain = app.nip44_decrypt(&answer.pubkey, &answer.content).unwrap();
+        match NostrConnectMessage::from_json(&plain).unwrap() {
+            NostrConnectMessage::Response { result, error, .. } => (result, error),
+            other => panic!("a response came back: {other:?}"),
+        }
+    }
+
+    /// A daemon with one app connected through its pairing secret, the
+    /// way a real one pairs: nothing but the plan has run.
+    async fn daemon_with_a_connected_app() -> (Daemon<MemoryStore>, Keys, PublicKey) {
+        use nostr::nips::nip46::NostrConnectMethod;
+        let mut daemon = daemon().await;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        let bunker = daemon.bunker.as_ref().expect("armed").public_key();
+        let secret = daemon.vault.outstanding()[0].secret.clone();
+        let app = Keys::generate();
+        let connect = request_from(
+            &app,
+            &bunker,
+            NostrConnectMethod::Connect,
+            vec![bunker.to_string(), secret],
+        );
+        assert!(matches!(
+            daemon.plan_bunker_event(&connect),
+            Some(crate::nostr::bunker::Plan::Paired { .. })
+        ));
+        (daemon, app, bunker)
+    }
+
+    #[tokio::test]
+    async fn a_pairing_and_a_logout_are_recorded_by_their_own_plan() {
+        use crate::nostr::bunker::Plan;
+        let (mut daemon, app, bunker) = daemon_with_a_connected_app().await;
+        // No window between the session and the record for a destroy
+        // to land in.
+        let hex = app.public_key().to_string();
+        assert!(daemon.engine.apps().iter().any(|a| a.pubkey == hex), "the pairing is recorded");
+
+        use nostr::nips::nip44::Nip44;
+        let content =
+            app.nip44_encrypt(&bunker, r#"{"id":"bye","method":"logout","params":[]}"#).unwrap();
+        let logout = EventBuilder::new(Kind::NostrConnect, content)
+            .tag(Tag::public_key(bunker))
+            .finalize(&app)
+            .unwrap();
+        assert!(matches!(daemon.plan_bunker_event(&logout), Some(Plan::Ended { .. })));
+        assert!(daemon.engine.apps().is_empty(), "the logout is recorded");
+    }
+
+    #[tokio::test]
+    async fn an_approved_ask_does_not_run_for_an_app_that_has_gone() {
+        use crate::nostr::bunker::Decision;
+        use nostr::nips::nip46::NostrConnectMethod;
+        let (mut daemon, app, bunker) = daemon_with_a_connected_app().await;
+        let request = request_from(&app, &bunker, NostrConnectMethod::GetPublicKey, vec![]);
+        let ask = daemon.plan_bunker_event(&request).unwrap();
+        let delete = format!(r#"{{"cmd":"delete","app":"{}"}}"#, app.public_key());
+        daemon.handle(decode(&delete).unwrap()).await;
+
+        let answer = daemon.execute_bunker_event(ask, Decision::Allow).expect("a refusal");
+        let (result, error) = read_answer(&app, &answer);
+        assert_eq!(result, None, "the method ran for a deleted app");
+        assert!(error.is_some());
+    }
+
+    #[tokio::test]
+    async fn an_ask_made_to_one_identity_is_never_run_by_another() {
+        use crate::nostr::bunker::Decision;
+        use nostr::nips::nip46::NostrConnectMethod;
+        let (mut daemon, app, bunker) = daemon_with_a_connected_app().await;
+        let request = request_from(&app, &bunker, NostrConnectMethod::GetPublicKey, vec![]);
+        let ask = daemon.plan_bunker_event(&request).unwrap();
+
+        daemon.handle(decode(r#"{"cmd":"destroy","confirm":true}"#).unwrap()).await;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        // Even if the app has paired with the new identity since.
+        daemon.bunker.as_mut().unwrap().seed([app.public_key()]);
+        assert!(
+            daemon.execute_bunker_event(ask, Decision::Allow).is_none(),
+            "the new identity answered a request made to the old one"
+        );
     }
 
     /// A relay that accepts connections and never says a word, so the

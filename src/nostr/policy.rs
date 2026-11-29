@@ -517,9 +517,7 @@ impl Engine {
             // A fill-in is a change to the persisted record: without
             // the flag, a reconnect that taught the pairing its name
             // wrote it to memory only and a restart forgot it. The
-            // unchanged path (every decide() pairs first) persists
-            // nothing — per-decision file rewrites are exactly what
-            // the flusher exists to avoid.
+            // unchanged path persists nothing.
             let mut filled = false;
             if paired.name.is_none() {
                 filled |= name.is_some();
@@ -570,6 +568,7 @@ impl Engine {
         self.persist_apps(&mut inner);
     }
 
+    #[cfg(test)]
     fn pair(&self, app: &PublicKey) {
         self.pair_with_metadata(app, None, None, None, None);
     }
@@ -878,21 +877,27 @@ impl super::bunker::Gate for Engine {
         method: &NostrConnectMethod,
         params: &[String],
     ) -> Decision {
-        self.pair(app);
         let summary = summarize(method, params);
         let sensitive = is_sensitive(method, params);
 
-        {
+        // One lock from reading the app's record to queueing its
+        // prompt. The ask was planned while the app was paired, but
+        // this runs on its own thread, and a logout, delete or revoke
+        // can land first. An ask never pairs an app: only a connect
+        // does.
+        let (id, rx) = {
             let mut inner = self.inner.lock().expect("the policy lock");
             // The ask is a use of the app's pairing, whatever the level
             // answers: the count and the last-used stamp are the list's
             // second line, and they ride the same lock as the level
             // read so they cannot disagree with a decision made here.
-            let paired = inner
+            let Some(paired) = inner
                 .apps
                 .iter_mut()
-                .find(|p| p.pubkey == app.to_string())
-                .expect("the pairing the pair above just made");
+                .find(|p| p.pubkey == app.to_string() && p.revoked_at.is_none())
+            else {
+                return Decision::Deny("this app is no longer paired".into());
+            };
             paired.request_count += 1;
             paired.last_used_at = Some(unix_now());
             let level = paired.level;
@@ -935,22 +940,19 @@ impl super::bunker::Gate for Engine {
                 self.flush_wake.notify_all();
                 return Decision::Allow;
             }
-        }
 
-        // The ask: an id, a channel, and the lock released the moment
-        // the prompt is registered — the answer comes back through the
-        // oneshot whenever it comes. An identical ask that arrives
-        // while this one waits joins it instead of stacking a second
-        // card: one decision answers every waiter, each through its
-        // own response id.
-        let (tx, rx) = oneshot::channel();
-        let id = {
-            let mut inner = self.inner.lock().expect("the policy lock");
+            // The ask: an id, a channel, and the lock released the
+            // moment the prompt is registered — the answer comes back
+            // through the oneshot whenever it comes. An identical ask
+            // that arrives while this one waits joins it instead of
+            // stacking a second card: one decision answers every
+            // waiter, each through its own response id.
+            let (tx, rx) = oneshot::channel();
             let joined = inner
                 .prompts
                 .iter_mut()
                 .find(|(_, p)| p.app == *app && p.method == *method && p.params == params);
-            match joined {
+            let id = match joined {
                 Some((existing_id, existing)) => {
                     // The joining ask borrows the card's id for its
                     // expiry bookkeeping; its own response id lives in
@@ -979,7 +981,8 @@ impl super::bunker::Gate for Engine {
                     }
                     id
                 }
-            }
+            };
+            (id, rx)
         };
         eprintln!("kuma-nostrd: asking {id}: {summary}");
         // The window: a prompt that waited forever was a signature
@@ -1016,14 +1019,15 @@ impl super::bunker::Gate for Engine {
         }
     }
 }
-/// The logout's body: the record and its standing answers go
-/// together — the app's own goodbye is a deletion, not a tombstone,
+/// The logout's body: the record, its standing answers and its waiting
+/// prompts go together (a dropped prompt denies its asks) — the app's own goodbye is a deletion, not a tombstone,
 /// because re-pairing is a fresh URI either way. Does not persist;
 /// the caller does, and logs what it removed.
 fn remove_app(inner: &mut Inner, app: &str) -> bool {
     let before = inner.apps.len();
     inner.apps.retain(|p| p.pubkey != app);
     inner.remembered.retain(|key, _| !key.starts_with(&format!("{app}:")));
+    inner.prompts.retain(|(_, prompt)| prompt.app.to_string() != app);
     inner.apps.len() < before
 }
 
@@ -1330,6 +1334,7 @@ mod tests {
     async fn a_newly_paired_app_defaults_to_ask_everything() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         // The ask runs apart from the answer, the way the worker and
         // the socket verb do: an inline await here would wait on a
         // prompt nobody has answered yet.
@@ -1350,6 +1355,7 @@ mod tests {
     async fn ask_blocks_until_the_answer_arrives() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_answer = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_answer.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1371,6 +1377,7 @@ mod tests {
     async fn an_approval_cannot_outlive_its_own_apps_revocation() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let app_for_ask = app;
         let ask = tokio::spawn(async move {
@@ -1388,9 +1395,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_ask_from_an_app_that_is_gone_is_denied_and_pairs_nothing() {
+        let engine = engine();
+        let app = app();
+        engine.pair(&app);
+        engine.set_level(&app.to_string(), Level::Trust).unwrap();
+        // Planned while paired, decided after the goodbye.
+        engine.logout(&app.to_string());
+        let decision = tokio::time::timeout(
+            Duration::from_secs(2),
+            engine.decide(&app, &NostrConnectMethod::GetPublicKey, &[]),
+        )
+        .await
+        .expect("a missing app is refused, not asked about");
+        assert!(matches!(decision, Decision::Deny(_)), "{decision:?}");
+        assert!(engine.apps().is_empty(), "the ask paired the app again");
+
+        // Revoked between the plan and the decision, at Trust.
+        engine.pair(&app);
+        engine.set_level(&app.to_string(), Level::Trust).unwrap();
+        engine.revoke(&app.to_string());
+        let decision = engine.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await;
+        assert!(matches!(decision, Decision::Deny(_)), "{decision:?}");
+    }
+
+    #[tokio::test]
+    async fn removing_an_app_takes_its_waiting_prompts_with_it() {
+        for remove in [Engine::delete, Engine::logout] {
+            let engine = engine();
+            let (gone, stays) = (app(), app());
+            let mut asks = Vec::new();
+            for app in [gone, stays] {
+                engine.pair(&app);
+                let engine = engine.clone();
+                asks.push(tokio::spawn(async move {
+                    engine.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
+                }));
+            }
+            while engine.prompts().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(remove(&engine, &gone.to_string()));
+            let left = engine.prompts();
+            assert_eq!(left.len(), 1, "only the removed app's prompt goes");
+            assert_eq!(left[0].app, stays.to_string());
+            let decision = tokio::time::timeout(Duration::from_secs(2), asks.remove(0))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(decision, Decision::Deny(_)), "{decision:?}");
+            asks.remove(0).abort();
+        }
+    }
+
+    #[tokio::test]
     async fn the_prompts_queue_sheds_its_oldest_under_a_flood() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         // Distinct params so no two asks join one card: the flood the
         // cap exists for is distinct payloads, not one ask repeated.
         let mut asks = Vec::new();
@@ -1443,6 +1505,7 @@ mod tests {
     async fn deny_denies_and_the_reason_travels() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_answer = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_answer.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1461,6 +1524,7 @@ mod tests {
     async fn remember_answers_the_next_one_without_asking() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1481,6 +1545,7 @@ mod tests {
     async fn remember_sign_event_is_scoped_to_event_kind_and_blossom_verb() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
 
         // Approve a harmless kind-1 note with --remember.
         let note = vec![r#"{"kind":1,"content":"hello"}"#.to_string()];
@@ -1555,6 +1620,7 @@ mod tests {
     async fn sensitive_methods_ask_at_basic_and_the_kind_is_what_makes_them_so() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::SignEvent, &profile_write()).await
@@ -1592,6 +1658,7 @@ mod tests {
     async fn trust_is_the_standing_grant_the_doctor_warns_about() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         // Pair by asking once, then escalate to Trust the way the panel
         // will: through the engine's own state.
         let engine_for_ask = engine.clone();
@@ -1619,6 +1686,7 @@ mod tests {
     async fn at_basic_nip44_encrypt_runs_unattended_and_nip04_encrypt_asks() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         // Pair by asking once, then relax to Basic the way the panel will.
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
@@ -1653,6 +1721,7 @@ mod tests {
     async fn at_basic_only_explicitly_safe_kinds_sign_unattended() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         // Pair by asking once, then relax to Basic.
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
@@ -1683,6 +1752,7 @@ mod tests {
     async fn a_blossom_delete_authorization_asks_at_basic() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1731,6 +1801,7 @@ mod tests {
     async fn the_newly_sensitive_kinds_ask_at_basic() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1759,6 +1830,7 @@ mod tests {
     async fn an_unreadable_sign_event_asks_even_at_basic() {
         let engine = engine();
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1784,6 +1856,7 @@ mod tests {
     async fn an_unanswered_prompt_times_out_into_a_denial() {
         let engine = Engine::with_prompt_ttl(None, Duration::from_millis(50));
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1807,6 +1880,7 @@ mod tests {
     async fn approving_an_expired_prompt_is_an_honest_error() {
         let engine = Engine::with_prompt_ttl(None, Duration::from_millis(50));
         let app = app();
+        engine.pair(&app);
         let engine_for_ask = engine.clone();
         let ask = tokio::spawn(async move {
             engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
@@ -1827,6 +1901,7 @@ mod tests {
         let app = app();
         {
             let engine = Engine::new(Some(dir.path().to_path_buf()));
+            engine.pair(&app);
             let engine_for_ask = engine.clone();
             let ask = tokio::spawn(async move {
                 engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await

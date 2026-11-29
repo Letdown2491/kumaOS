@@ -53,6 +53,9 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<()> {
+    // First, so it covers every thread the daemon starts.
+    kuma::exit_on_panic();
+
     // The relay roads are wss:// in the real world, and rustls 0.23
     // refuses to pick a crypto provider when the dependency graph
     // carries two — ring here, aws-lc-rs through another door — so the
@@ -154,27 +157,8 @@ fn main() -> anyhow::Result<()> {
             let Some(plan) = plan else { continue };
             match plan {
                 kuma::nostr::bunker::Plan::Ignore => continue,
-                kuma::nostr::bunker::Plan::Paired { answer, app, metadata, burned, perms } => {
-                    // The name is the person's word first — a label
-                    // minted onto the URI outranks the client's own
-                    // metadata claim — and the client's self-report
-                    // second. Neither is an authorization input; both
-                    // are what the ask cards show. The url is stored,
-                    // not derived here: the views derive the display
-                    // name from it, so a real name arriving later
-                    // still wins.
-                    let name = burned
-                        .as_ref()
-                        .and_then(|o| o.label.clone())
-                        .or_else(|| metadata.as_ref().and_then(|m| m.name.clone()));
-                    let image = metadata.as_ref().and_then(|m| m.image.clone());
-                    engine.pair_with_metadata(
-                        &app,
-                        name,
-                        image,
-                        perms,
-                        metadata.as_ref().and_then(|m| m.url.clone()),
-                    );
+                // plan_bunker_event already recorded the pairing.
+                kuma::nostr::bunker::Plan::Paired { answer, burned, .. } => {
                     match burned {
                         Some(burned) => {
                             // The burn is a keyring write — D-Bus, and
@@ -213,8 +197,8 @@ fn main() -> anyhow::Result<()> {
                 kuma::nostr::bunker::Plan::Shed { app } => {
                     engine.noted(&app.to_string(), "rate_limit", "over its rate".into(), "shed");
                 }
-                kuma::nostr::bunker::Plan::Ended { answer, app } => {
-                    engine.logout(&app.to_string());
+                // And the logout.
+                kuma::nostr::bunker::Plan::Ended { answer, .. } => {
                     if let Err(e) = worker.lock().expect("the daemon lock").publish(&answer) {
                         eprintln!("kuma-nostrd: the answer was not published: {e:#}");
                     }

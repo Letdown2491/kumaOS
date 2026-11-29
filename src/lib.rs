@@ -69,3 +69,51 @@ pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     }
     result
 }
+
+/// What a daemon that panicked exits with: sysexits' EX_SOFTWARE.
+pub const PANIC_EXIT: i32 = 70;
+
+/// Make a panic on any thread end the process, after the usual report.
+///
+/// A panic otherwise ends only its own thread. One that held a lock
+/// poisons it, every thread that needs that lock panics in turn, and
+/// the process stays up answering nothing, where systemd sees nothing
+/// to restart. An exit code and not an abort: an abort can leave a
+/// core dump, and this process holds a signing key.
+pub fn exit_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::exit(PANIC_EXIT);
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    /// The hook ends the process it is set in, so the test runs itself
+    /// again as a child and reads how the child ended.
+    #[test]
+    fn a_panic_on_any_thread_ends_the_process() {
+        const CHILD: &str = "KUMA_TEST_PANIC_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            super::exit_on_panic();
+            let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+            let held = lock.clone();
+            let _ = std::thread::spawn(move || {
+                let _guard = held.lock().unwrap();
+                panic!("holding the lock");
+            })
+            .join();
+            // Only reached if the panic stayed on its thread.
+            std::process::exit(0);
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_panic_on_any_thread_ends_the_process", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(super::PANIC_EXIT), "{child:?}");
+        let said = String::from_utf8_lossy(&child.stderr);
+        assert!(said.contains("holding the lock"), "the panic is still reported: {said}");
+    }
+}
