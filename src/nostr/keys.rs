@@ -17,7 +17,9 @@ use nostr::nips::nip49::{EncryptedSecretKey, KeySecurity};
 
 /// The scrypt strength NIP-49 wraps at: 2^18, Opal's measured default.
 /// Higher costs seconds per unlock on the machines this runs on; lower
-/// spends the format's protection faster than it needs to.
+/// spends the format's protection faster than it needs to. It also
+/// costs 256 MiB of memory for as long as it runs, so raising it means
+/// raising the daemon unit's MemoryMax.
 pub const WRAP_LOG_N: u8 = 18;
 
 /// The three-word-per-12/24-word split a mnemonic import accepts. NIP-06
@@ -148,6 +150,21 @@ mod tests {
         assert_eq!(decrypt_ncryptsec(&bech32, "a passphrase of substance").unwrap(), key);
         assert!(decrypt_ncryptsec(&bech32, "wrong").is_err());
         assert!(decrypt_ncryptsec("ncryptsec1nonsense", "x").is_err());
+    }
+
+    #[test]
+    fn an_ncryptsec_that_would_outgrow_the_daemon_is_refused_before_it_is_opened() {
+        // The cost is one byte in front of the ciphertext, so a file
+        // can name any. Its NIP-49 layout is version, then cost.
+        let wrapped = to_ncryptsec(&SecretKey::generate(), "a passphrase").unwrap();
+        let mut bytes = wrapped.as_vec();
+        assert_eq!(bytes[1], WRAP_LOG_N);
+        bytes[1] = WRAP_LOG_N + 1;
+        let costly = EncryptedSecretKey::from_slice(&bytes).unwrap().to_bech32().unwrap();
+        // The refusal is the nostr crate's. The unit's MemoryMax counts
+        // on it: one step more is 512 MiB, all the daemon may have.
+        let refused = decrypt_ncryptsec(&costly, "a passphrase").unwrap_err().to_string();
+        assert!(refused.contains("exceeds maximum 18"), "{refused}");
     }
 
     #[test]

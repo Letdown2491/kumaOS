@@ -5378,10 +5378,12 @@ RestartSec=5
 # The ceiling on the one process whose leak would grow without bound
 # beside a signing key: the daemon runs for weeks, and the audit that
 # bounded its channels also bounds what its own bugs can take from the
-# session. 256M is generosity itself for what the daemon does — the
-# cap is there to fail a broken daemon loudly, not to shape a healthy
-# one.
-MemoryMax=256M
+# session. It idles near 12M, but opening the vault runs scrypt at
+# 2^18, which takes 256M by itself: a 256M cap killed the daemon there
+# on a machine without swap, and with swap it could push key material
+# to disk. 512M leaves room beside it. Only one runs at a time, and a
+# costlier ncryptsec is refused before it starts.
+MemoryMax=512M
 Slice=session.slice
 
 # The sandbox. A bunker holds a signing key; the unit is the reason an

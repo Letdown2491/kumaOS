@@ -908,7 +908,7 @@ mod tests {
             "SystemCallErrorNumber=EPERM",
             "CapabilityBoundingSet=",
             "SystemCallArchitectures=native",
-            "MemoryMax=256M",
+            "MemoryMax=512M",
         ] {
             assert!(unit.contains(line), "the sandbox is the point: {unit} lacks {line}");
         }
