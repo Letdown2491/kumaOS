@@ -2,233 +2,118 @@
 
 [![ci](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml/badge.svg)](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml)
 
-**Your system is one file.**
+kumaOS is a Linux system you set up with one file. The file lists your
+apps and settings, and `kuma` uses it to build and update your computer.
+It's based on Fedora and comes with its own desktop.
 
-kumaOS is a Linux distribution you describe in a single TOML file. The
-file says what the machine should have: a desktop, some applications, a
-few command line tools, its services, snapshots and backups. `kuma`
-turns that description into a complete system image, and installing a
-machine means applying the file. So does every update after it.
+![The kumaOS desktop, with a bar across the top and a list of keyboard shortcuts open](docs/screenshots/niri.png)
 
-kumaOS is a layer over
-[Fedora bootc](https://docs.fedoraproject.org/en-US/bootc/). Fedora
-supplies the packages and the kernel. kuma decides what goes into the
-image and keeps the running machine matching your file. New to the
-vocabulary? [The glossary](docs/glossary.md) defines each term in a line.
+- **One file describes your computer.** Keep a copy, and you can set up
+  another computer the same way.
+- **System updates wait for a restart.** They don't change the system
+  while you're using it.
+- **You can go back.** kumaOS keeps the previous system. If an update
+  can't start properly after three tries, it goes back by itself.
+- **You can still install apps normally.** kumaOS leaves them alone, and
+  `kuma capture` can add them to your file.
 
-## Principles
+kumaOS is still young, and not many people have tested it. Back up
+anything you can't lose before you install it.
 
-1. **Simple.** The schema stays small and boring. Every field is a
-   promise kept forever, so new ones have to earn their place.
-2. **Atomic.** Applying a declaration never mutates the running system:
-   build, switch, reboot. An update lands completely or not at all.
-   Rollback is always available, and automatic when the new image can't
-   boot to a healthy system.
-3. **Local-first.** `kuma build` needs nothing but podman. No forge
-   account, no CI, no registry. All optional, later.
-4. **Self-describing.** Every command ends at the legal next commands,
-   and the image carries the declaration it was built from. Agents get
-   the same surface in `--json`, promised permanent in
-   [the contract](docs/contract.md).
+## Install it
 
-![kumaOS running the niri desktop: the shell's bar across the top of a wallpapered screen, with niri's Important Hotkeys overlay open in the middle listing the session's binds](docs/screenshots/niri.png)
+Download the installer (about 2 GB):
 
-## The desktop
+```console
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso
+```
 
-`desktop = "niri"` installs the [niri](https://github.com/YaLTeu/niri)
-compositor and **kumaUI**, a shell written for it: a top bar, an app
-launcher, drawer panels, a lock screen, and the desktop's own file
-manager, terminal and system monitor. The shell knows about kuma. Its
-Kuma Updates chip highlights security updates as they wait, stages an
-update from the panel, and offers the reboot once the image is ready.
+Then follow the **[install guide](docs/install.md)**. You can try the
+desktop from a USB stick before you install anything. The guide also
+covers moving from another Linux system.
 
-kumaUI lives in [its own repository](https://github.com/Letdown2491/kumaUI)
-and runs on other distributions too: niri is the primary target and sway
-works end to end. `desktop = "cosmic"` is deprecated, and a
-declaration with no desktop key builds a headless image.
-[What a desktop contains](docs/desktops.md) lists what you get that you
-didn't name.
-
-## The declaration
+## What the file looks like
 
 ```toml
 schema_version = 1
 
 [system]
-desktop = "niri"   # "niri", "cosmic" (deprecated), or omit for headless
+desktop = "niri"
 
 [user]
 name = "me"
 shell = "fish"
 
 [packages]
-rpm = ["fish", "distrobox", "tailscale"]   # in the image; lands at next boot
-flatpak = ["app.zen_browser.zen"]          # applications, installed live
-brew = ["ripgrep", "gh"]                   # CLI tools, no reboot needed
-
-[services]
-enable = ["tailscaled.service"]
+rpm = ["fish", "distrobox"]        # part of the system, needs a restart
+flatpak = ["app.zen_browser.zen"]  # desktop apps
+brew = ["ripgrep", "gh"]           # command line tools
 
 [snapshots]
-enable = true   # hourly read-only btrfs snapshots of /var/home
-
-[overrides."app.zen_browser.zen"]
-sockets = ["wayland", "!x11"]   # what an app may touch; "!" takes it away
-
-[backup]
-enable = true
-repo = "s3:https://minio.example:9000/kuma"
-secret = "backup"   # names the credential; the value lives on the machine
+enable = true                      # hourly copies of your home folder
 ```
 
-Three package lists, because the three behave differently. `rpm`
-packages are baked into the image: change one, and the change lands at
-the next boot. Flatpaks and brew formulae install on the running machine
-and land immediately.
-
-The commented version in [`examples/`](examples/niri.toml) explains
-every key, and a test keeps it valid against the current schema.
-
-Some things stay out of the file on purpose. You never name a base:
-with `system.base` unset, kuma composes one from Fedora's
-repositories, and any bootc image can stand in if you prefer one.
-Hostname, timezone, disk encryption and the keyboard layout belong to
-the machine, not the file, so two machines built from one file can
-differ on all four.
-
-## Status
-
-kumaOS builds, boots, and updates real hardware, and it has not been run
-widely. `bootc` rolls a bad image back, but try a declaration in
-`kuma vm` before a machine you depend on.
-
-CI boots and hibernates a machine every day, and a release's own laps
-install the published image and upgrade from the release before it, so
-the artifact that ships is what gets tested, not only the commit that
-built it.
-
-kumaOS 44.0 is the first release under
-[the contract](docs/contract.md), which makes schema version 1, the
-verbs, the flags, the `--json` documents agents read, and every
-published image permanent. The major version names the Fedora base it
-ships; a promise ends only in a release that announced the ending.
-Changes that do affect you are announced in
-[`CHANGELOG.md`](CHANGELOG.md), with what to do differently.
-
-## Getting a machine
-
-Installer media, which becomes a machine:
-
-```console
-$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso
-```
-
-Or the `kuma` binary, for building images on a machine you already
-have. One self-contained file: the wallpaper, the greeter configuration
-and every desktop asset are compiled in.
-
-```console
-$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
-$ chmod +x kuma-x86_64-unknown-linux-musl
-$ sudo mv kuma-x86_64-unknown-linux-musl /usr/local/bin/kuma
-```
-
-Both downloads are signed. [`SECURITY.md`](SECURITY.md) carries the
-`cosign verify-blob` command, what a declaration trusts, and where to
-report a vulnerability. A machine already running kumaOS has kuma at
-`/usr/bin/kuma`; a copy in `/usr/local/bin` would shadow it.
-
-**[Getting started →](docs/getting-started.md)** walks the path once,
-from downloaded media to a machine you declared.
-
-## Everyday use
-
-The loop is three commands. Edit the file, then:
+It's called `kuma.toml`. To change the system, edit the file, then build
+the new version and choose it for your next restart:
 
 ```console
 $ kuma check
 $ kuma build
-$ kuma switch
+$ kuma switch --yes
 ```
 
-Nothing about the running system changes until you reboot, and the
-deployment you were on is still on the disk.
+[Getting started](docs/getting-started.md) goes through this step by
+step, and the [example file](examples/niri.toml) has more settings.
 
-A machine moves on two axes. The release axis: `kuma upgrade` moves to
-a newer published kumaOS release and `kuma rollback` returns to the
-previous one. A machine you build locally keeps your declaration; one
-that follows the published image gets that image's. The file axis:
-`kuma sync` converges the running machine now, `kuma diff` shows what
-it has that the file does not, and `kuma capture` writes that drift
-back as a proposal instead of an error to erase.
+## The desktop
 
-The package lists have their own shortcuts: `kuma add tailscale --rpm`
-writes the line you would have typed, and `kuma remove tailscale` drops
-a package from whichever list has it — the file stays the one place the
-machine is described. `kuma clean` reclaims a builder's leftovers:
-dangling images, abandoned build containers, stale composed bases.
-`kuma keymap apply de` writes one keyboard layout across the session,
-the greeter and the TTYs at once. The disk passphrase prompt keeps the
-layout chosen in `kuma install`, or the image's if none was. And `kuma completions fish` teaches
-your shell the verbs, so the ones you have not memorized finish
-themselves. Everything else — snapshots, backups, hibernate, doctor —
-is `kuma --help` away, and every command ends by naming the legal next
-ones.
+kumaOS uses the [niri](https://github.com/niri-wm/niri) window manager,
+which puts windows side by side in a row you can scroll.
+[kumaUI](https://github.com/Letdown2491/kumaUI) adds the top bar, app
+menu, settings and lock screen. It also has its own file manager,
+terminal and system monitor. Press `Super + Shift + /` to see the
+keyboard shortcuts.
 
-## How it compares
+COSMIC (`desktop = "cosmic"`) is deprecated, and a later version will
+remove it. Leave out `desktop` if you don't want one.
 
-|  | file defines the machine | atomic | converges after install | base |
-|---|:---:|:---:|:---:|---|
-| **kumaOS** | ✓ | ✓ | ✓, drift captured | Fedora bootc, release-pinned |
-| NixOS, Guix | ✓ | ✓ | ✓ | their own package universe |
-| blendOS | ✓ | ✓ | ✓, on command | Arch, rolling |
-| Bluefin, Bazzite | — | ✓ | — | Fedora bootc |
-| secureblue | — | ✓ | — | Fedora bootc, hardened |
-| BlueBuild | ✓, build-time | ✓ | — | your recipe, stops at the image |
+## Build it on another Linux system
 
-NixOS and Guix are the origin of the idea, and the purity guarantees,
-at the price of an ecosystem no other package can join. **blendOS** is
-the closest sibling: declarative and atomic on a normal distribution.
-It gives up the pinned base and the automatic convergence; kuma
-converges at boot and on a daily timer, and drift is a proposal rather
-than a surprise. **Universal Blue** images ship the same three layers
-as kumaOS, and the unit of configuration is which image you picked.
-[Moving over](docs/moving.md) is the short path from either.
+You don't need kumaOS to build it. The `kuma` command also runs on other
+64-bit Intel and AMD Linux systems. You'll need
+[podman](https://podman.io/) to build:
 
-The hardening floor every kumaOS image ships borrows secureblue's
-audited set: ptrace restricted, kernel pointers hidden, coredumps
-dropped, a firewall that opens nothing to the network, authenticated
-time, account lockout after failed sign-ins. What kuma leaves out is
-the part with a price the owner should choose: `io_uring`, kernel
-lockdown, hyperthreading off.
-[How kuma behaves](docs/concepts.md#the-hardening-floor) has the floor
-and its reasons.
+```console
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
+```
 
-## The nostr layer
+Every build also needs the `kuma-nostrd`, `kuma-nostr` and `nip46-relay`
+programs from the same release.
+[Getting started](docs/getting-started.md#5-describe-the-machine) shows
+how to install all four. The niri desktop also needs
+[kumaUI](https://github.com/Letdown2491/kumaUI), which isn't in the
+release downloads. Build the version your copy of kuma asks for. Its
+programs, launchers and icons must be in the same folder as `kuma`.
 
-Optional, and switched on by the declaration: `[nostr] enable = true`
-runs a **bunker**, a small daemon that holds a nostr signing key in
-your login keyring and signs for the apps you pair with it. Every
-consequential request arrives as a prompt you answer in the shell's own
-panel. [The nostr layer](docs/nostr.md) covers setup, the trust levels,
-and where the key lives.
+Don't put another copy of `kuma` on a kumaOS computer. It already has one.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): media to a machine you
-  declared.
-- [Moving over](docs/moving.md): rebase a machine that boots an image,
-  or back up and install one that doesn't.
-- [How kuma behaves](docs/concepts.md): drift, the two axes, what
-  `kuma.lock` pins, how `/etc` is merged, how a bad update rolls itself
-  back, the hardening floor.
-- [What a desktop contains](docs/desktops.md): what `desktop = "niri"`
-  installs that you didn't name, and what you can change.
-- [The nostr layer](docs/nostr.md): the bunker, pairing, policy levels.
-- [The contract](docs/contract.md): the compatibility promises in full,
-  and the rules every later release follows.
-- [For agents](docs/agents.md): the JSON surface, and why every
-  response ends at the legal next commands.
-- [Glossary](docs/glossary.md): every term, one line each.
-- [Contributing](CONTRIBUTING.md): smoke tests, the development
-  container, what CI checks, and how a release is cut.
+**Using kumaOS**
+
+- [Install kumaOS](docs/install.md)
+- [Getting started](docs/getting-started.md): change your system, update
+  it, and recover from problems
+- [The desktop](docs/desktops.md)
+- [Nostr](docs/nostr.md): keep a Nostr key on your computer and use it to
+  sign in to apps
+
+**More detail**
+
+- [How kumaOS works](docs/concepts.md)
+- [Glossary](docs/glossary.md)
+- [Security](SECURITY.md): report a problem or check a download
+- [Compatibility promises](docs/contract.md)
+- [Using kuma from scripts and AI tools](docs/agents.md)
+- [Contributing](CONTRIBUTING.md)
+- [What's changed](CHANGELOG.md)

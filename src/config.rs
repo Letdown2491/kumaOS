@@ -1757,7 +1757,7 @@ pub(crate) mod tests {
         );
 
         let url = format!("releases/latest/download/{asset}");
-        for doc in ["README.md", "docs/getting-started.md"] {
+        for doc in ["README.md", "docs/install.md", "docs/getting-started.md"] {
             let text =
                 std::fs::read_to_string(format!("{}/{doc}", env!("CARGO_MANIFEST_DIR"))).unwrap();
             assert!(text.contains(&url), "{doc} should download {asset} from the latest release");

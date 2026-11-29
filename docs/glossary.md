@@ -128,7 +128,8 @@ dependency.
 
 **Rebase.** Pointing a bootc machine at a different image, so the next boot
 runs that image's system while everything in `/var` stays; the way an
-existing machine moves to kuma. See [moving over](moving.md).
+existing machine moves to kuma. See
+[Moving from another Linux system](install.md#moving-from-another-linux-system).
 
 **Release.** A published kumaOS version — the thing a git tag cuts and a
 machine runs. The release axis is what `kuma upgrade` moves; the

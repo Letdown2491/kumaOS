@@ -368,6 +368,14 @@ goes straight to the newer published image, without your own changes to
 the declaration. A machine you build locally takes the delta lane, which
 builds your declaration onto the new release.
 
+**Shortcuts for your file.** `kuma add` adds packages to `kuma.toml`,
+and `kuma remove` takes them out. `kuma sync` applies Flatpak and brew
+changes now, if your system was built from that file. If it wasn't,
+build it and switch to it. `kuma diff` shows how the computer differs
+from the file. `kuma keymap apply` changes the keyboard layout.
+`kuma clean` removes leftovers from builds, and `kuma completions` helps
+your shell fill in commands.
+
 **Hibernate, if you did not ask for it at install:**
 
 ```console
@@ -441,9 +449,8 @@ one computer backs up there, it also asks for the old computer's name.
   works, and what a declaration deliberately does not reproduce.
 - [The nostr layer](nostr.md) covers the bunker, pairing, and where the
   key lives.
-- [Moving over](moving.md) is the path for a machine that already runs
-  something: rebase if it boots an image, back up and install if it
-  doesn't.
+- [Install kumaOS](install.md#moving-from-another-linux-system) covers
+  moving from another Linux system.
 - [What a desktop contains](desktops.md) lists what `desktop = "niri"`
   or `"cosmic"` installed that you never named.
 - [Glossary](glossary.md) for any word above that was new.
