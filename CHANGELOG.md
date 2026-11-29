@@ -7,10 +7,11 @@ disks again, restores that pick the right backup, and a smaller image.
 
 **Before you update:**
 
-- **The desktop's Update button does not install this release.** It
-  updates Fedora's packages and keeps the kuma and the bunker you have.
-  Run `kuma upgrade --yes` in a terminal, without `sudo`, and restart.
-  Then `kuma --version` should say 45.9.0. Later releases need the same
+- **The desktop's Update button does not install this release.** From
+  44.6.0 to 45.8.0 it fails on an installed niri machine (see Fixed).
+  Where it works, it keeps the kuma and the bunker you have. Run `kuma
+  upgrade --yes` in a terminal, without `sudo`, and restart. Then `kuma
+  --version` should say 45.9.0. Later releases need the same
   command, so `kuma upgrade --check` says when there is one. `kuma
   upgrade` only works where an image is published, and only niri's is.
   On COSMIC or without a desktop, build with the new kuma instead.
@@ -168,6 +169,11 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Fixed
 
+- **`kuma build`, `kuma update` and the Update button work on an
+  installed niri machine.** From 44.6.0 to 45.8.0 they stopped at
+  "staging kuma-files.desktop: it is not beside the running kuma". The
+  file was in `/usr/share`, where kuma didn't look. `kuma upgrade` was
+  not affected, so use it to get this fix.
 - **kuma no longer removes your own Tailscale mappings.** Since 44.12.0,
   a machine that enabled `tailscaled.service` but not `nostr.serve` ran
   `tailscale serve off` at every boot. That removed everything served on

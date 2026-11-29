@@ -5,7 +5,7 @@ use crate::config::{Config, Desktop};
 use crate::seam;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // The feature data and its render helpers live in `blocks`, beside the
 // spans that emit them; re-exported here so the crate's paths stay as
@@ -223,6 +223,25 @@ fn stamp_matches_pin(stamp: &str, sha: &str, version: Option<&str>) -> bool {
     sha.starts_with(built) || built.starts_with(sha)
 }
 
+/// Where a build reads an app's launcher entry or icon. A release or a
+/// checkout keeps them beside kuma. An image installs them under
+/// /usr/share, so its own kuma reads them there. Looking only beside
+/// kuma made every niri build on an installed machine fail.
+///
+/// The stamp check reads the launcher entries through this too, so what
+/// it checks is what the build copies. Only for /usr/bin: icons have no
+/// stamp, so a kuma anywhere else must not use the machine's copies.
+fn desktop_asset(parent: &Path, name: &str) -> PathBuf {
+    if parent != Path::new("/usr/bin") {
+        return parent.join(name);
+    }
+    if name.ends_with(".desktop") {
+        Path::new("/usr/share/applications").join(name)
+    } else {
+        Path::new("/usr/share/icons/hicolor/256x256/apps").join(name)
+    }
+}
+
 /// What a sibling binary says about itself. Both streams are read:
 /// clap writes `--version` to stdout and the kumaui binaries print their
 /// line there too, but a binary that answers on stderr still answered.
@@ -374,7 +393,7 @@ fn verify_sibling_stamps_loud(parent: &Path, config: &Config, loud: bool) -> Res
     // `(gunknown)`: a stamp from a tree with no git is not a stamp.
     if let Some(pin_sha) = pin_sha {
         for name in ["kuma-files", "kuma-term", "kuma-monitor"] {
-            let path = parent.join(format!("{name}.desktop"));
+            let path = desktop_asset(parent, &format!("{name}.desktop"));
             let text = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {} for its ride stamp", path.display()))?;
             let stamp = text.lines().find_map(|l| l.strip_prefix("X-Kumaui-Stamp=")).map(str::trim);
@@ -488,7 +507,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let files_desktop = parent.join("kuma-files.desktop");
+        let files_desktop = desktop_asset(parent, "kuma-files.desktop");
         std::fs::copy(&files_desktop, dir.join("kuma-files.desktop")).with_context(|| {
             format!(
                 "staging kuma-files.desktop: it is not beside the running kuma ({}) — \
@@ -496,7 +515,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let files_icon = parent.join("kuma-files.png");
+        let files_icon = desktop_asset(parent, "kuma-files.png");
         std::fs::copy(&files_icon, dir.join("kuma-files.png")).with_context(|| {
             format!(
                 "staging kuma-files.png: it is not beside the running kuma ({}) — \
@@ -515,7 +534,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let term_desktop = parent.join("kuma-term.desktop");
+        let term_desktop = desktop_asset(parent, "kuma-term.desktop");
         std::fs::copy(&term_desktop, dir.join("kuma-term.desktop")).with_context(|| {
             format!(
                 "staging kuma-term.desktop: it is not beside the running kuma ({}) — \
@@ -523,7 +542,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let term_icon = parent.join("kuma-term.png");
+        let term_icon = desktop_asset(parent, "kuma-term.png");
         std::fs::copy(&term_icon, dir.join("kuma-term.png")).with_context(|| {
             format!(
                 "staging kuma-term.png: it is not beside the running kuma ({}) — \
@@ -543,7 +562,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let monitor_desktop = parent.join("kuma-monitor.desktop");
+        let monitor_desktop = desktop_asset(parent, "kuma-monitor.desktop");
         std::fs::copy(&monitor_desktop, dir.join("kuma-monitor.desktop")).with_context(|| {
             format!(
                 "staging kuma-monitor.desktop: it is not beside the running kuma ({}) — \
@@ -551,7 +570,7 @@ pub fn write_context(
                 kuma_binary.display()
             )
         })?;
-        let monitor_icon = parent.join("kuma-monitor.png");
+        let monitor_icon = desktop_asset(parent, "kuma-monitor.png");
         std::fs::copy(&monitor_icon, dir.join("kuma-monitor.png")).with_context(|| {
             format!(
                 "staging kuma-monitor.png: it is not beside the running kuma ({}) — \
@@ -639,6 +658,40 @@ mod tests {
             std::fs::write(bin_home.path().join(format!("{name}.png")), "not really\n").unwrap();
         }
         write_context(&cfg, toml, &stub, dir).unwrap();
+    }
+
+    /// An installed kuma builds from the files its image installed, so
+    /// each one has to be where that image's build put it.
+    #[test]
+    fn an_installed_kuma_finds_every_file_the_image_installed() {
+        let cfg: Config =
+            toml::from_str("schema_version = 1\n[system]\ndesktop = \"niri\"\n").unwrap();
+        let text = generate(&cfg);
+        for app in ["files", "term", "monitor"] {
+            for ext in ["desktop", "png"] {
+                let name = format!("kuma-{app}.{ext}");
+                let installed = desktop_asset(Path::new("/usr/bin"), &name);
+                let copy = format!("COPY {name} {}", installed.display());
+                assert!(text.contains(&copy), "the image does not have: {copy}");
+                for elsewhere in ["/home/user/.local/bin", "/usr/local/bin"] {
+                    let parent = Path::new(elsewhere);
+                    assert_eq!(desktop_asset(parent, &name), parent.join(&name));
+                }
+            }
+        }
+        for name in [
+            "kuma-nostrd",
+            "kuma-nostr",
+            "nip46-relay",
+            "kuma-shell",
+            "kuma-greeter",
+            "kuma-files",
+            "kuma-term",
+            "kuma-monitor",
+        ] {
+            let copy = format!("COPY --chmod=755 {name} /usr/bin/{name}\n");
+            assert!(text.contains(&copy), "the image does not have: {copy}");
+        }
     }
 
     #[test]
