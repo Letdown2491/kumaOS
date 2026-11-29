@@ -421,12 +421,14 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             && self.inactivity.is_some_and(|window| self.last_activity.elapsed() > window)
     }
 
-    /// The lock's body, shared by the verb and the watchdog: a bunker
-    /// that is being locked stops being armed first, so there is no
-    /// moment where the keys are gone and the bunker still answers.
+    /// The lock's body, shared by the verb and the watchdog. The
+    /// bunker and its keys go first, so nothing can answer with a key
+    /// the vault no longer holds, then the vault's key, and the relay
+    /// roads last: no relay gets a say in when the keys are gone.
     fn lock_switch(&mut self) {
-        self.teardown_bunker();
+        self.disarm();
         self.vault.lock();
+        self.drop_roads();
     }
 
     /// The switch's state for `status`: the window and what remains.
@@ -1044,19 +1046,30 @@ impl<S: super::vault::SecretStore> Daemon<S> {
         Ok(keys::to_ncryptsec(&key, passphrase)?.to_bech32()?)
     }
 
-    /// Disarm: pool down, bunker dropped. A locked bunker holds no
+    /// Bunker dropped, roads told to stop. A locked bunker holds no
     /// secret and no subscription; the apps see silence, which is what
     /// locked means.
     fn teardown_bunker(&mut self) {
+        self.disarm();
+        self.drop_roads();
+    }
+
+    /// Drop the bunker and its keys, keeping its replay memory.
+    fn disarm(&mut self) {
         if let Some(bunker) = self.bunker.take() {
             self.replay = bunker.into_replay();
         }
-        if let Some(pool) = self.pool.take() {
-            pool.shutdown();
-        }
-        // No roads exist, so no road state is true: the map describes
-        // live connections, and the teardown ended them all. The next
-        // arm repopulates it from the new roads' own reports.
+    }
+
+    /// Signal every road to stop and forget what they reported. This
+    /// runs under the daemon lock, so it never waits for a road, and an
+    /// old road may still be finishing after the next arm. It keeps the
+    /// old status channel, and the new roads report on a fresh one, so
+    /// nothing it says can be taken for theirs. What it still hands the
+    /// worker meets the same checks as any other event.
+    fn drop_roads(&mut self) {
+        self.pool = None;
+        (self.status_tx, self.status_rx) = sync_channel(crate::nostr::pool::STATUS_CAP);
         self.relay_states.clear();
     }
 
@@ -1343,6 +1356,95 @@ mod tests {
             Some(crate::nostr::bunker::Plan::Ask { .. }) => {}
             other => panic!("a paired app reaches the gate after re-arming: {other:?}"),
         }
+    }
+
+    /// A relay that accepts connections and never says a word, so the
+    /// road's WebSocket handshake has nothing to finish on. It hangs
+    /// up after `quiet`, so a daemon that waits for the road fails the
+    /// test instead of hanging it. Returns its URL and the count of
+    /// connections it has taken.
+    fn mute_relay(quiet: Duration) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = taken.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    std::thread::sleep(quiet);
+                    drop(stream);
+                });
+            }
+        });
+        (url, taken)
+    }
+
+    #[tokio::test]
+    async fn a_silent_relay_cannot_hold_up_any_verb_that_stops_the_bunker() {
+        for verbs in [
+            vec![r#"{"cmd":"lock"}"#],
+            vec![r#"{"cmd":"unlock"}"#],
+            vec![r#"{"cmd":"destroy","confirm":true}"#],
+            vec!["rotate"],
+        ] {
+            let (url, taken) = mute_relay(Duration::from_secs(4));
+            let mut daemon = Daemon::new(Vault::new(MemoryStore::default()), vec![url], None).0;
+            daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+            for _ in 0..100 {
+                if taken.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(taken.load(std::sync::atomic::Ordering::SeqCst) > 0, "the road connected");
+
+            // Unlock and rotate wrap nothing here that takes a second,
+            // but unlock does derive a key: measure it against a
+            // daemon with no relay rather than against a guess.
+            let mut bare = Daemon::new(Vault::new(MemoryStore::default()), vec![], None).0;
+            bare.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+            for verb in &verbs {
+                let mut took = Vec::new();
+                for d in [&mut bare, &mut daemon] {
+                    let start = std::time::Instant::now();
+                    match *verb {
+                        "rotate" => {
+                            d.rotate().await.unwrap();
+                        }
+                        line => {
+                            let answer = encode(&d.handle(decode(line).unwrap()).await);
+                            assert!(answer.contains("\"ok\":true"), "{verb}: {answer}");
+                        }
+                    }
+                    took.push(start.elapsed());
+                }
+                assert!(
+                    took[1] < took[0] + Duration::from_secs(2),
+                    "{verb} took {:?} with a silent relay, {:?} with none",
+                    took[1],
+                    took[0]
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_road_from_before_a_re_arm_cannot_report_on_the_new_one() {
+        let url = "wss://relay.example".to_string();
+        let mut daemon = daemon().await;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        daemon.relays = vec![url.clone()];
+        // What a road from the first arming still holds.
+        let old_road = daemon.status_tx.clone();
+        daemon.handle(decode(r#"{"cmd":"lock"}"#).unwrap()).await;
+        let _ = old_road.try_send(RelayStatus { url: url.clone(), state: RelayState::Connected });
+        daemon.handle(decode(r#"{"cmd":"status"}"#).unwrap()).await;
+        assert!(
+            !daemon.relay_states.contains_key(&url),
+            "a stopped road's report reached the status"
+        );
     }
 
     /// A ping an app signed, dated as the test asks.

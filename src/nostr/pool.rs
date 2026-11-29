@@ -17,6 +17,8 @@
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
+use std::net::{TcpStream, ToSocketAddrs as _};
+use std::os::fd::AsRawFd as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
@@ -25,6 +27,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use nostr::prelude::*;
 use tungstenite::client::IntoClientRequest;
+use tungstenite::handshake::HandshakeError;
 use tungstenite::Bytes;
 use tungstenite::Message;
 
@@ -50,6 +53,19 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 /// takes.
 const WRITE_PACE: Duration = Duration::from_secs(10);
 
+/// How long one connection attempt may take from the name lookup's
+/// answer to the finished WebSocket handshake, redirects included. A
+/// socket timeout cannot stand in for it: that starts over with every
+/// byte, so a relay that trickles its answer would never meet it.
+const CONNECT_BUDGET: Duration = Duration::from_secs(30);
+/// One address's share of that budget. Connecting is the one step a
+/// stop cannot interrupt, so a dead address must not hold it long.
+const TCP_CONNECT_MAX: Duration = Duration::from_secs(10);
+/// The longest the handshake sleeps before it tries again. It waits for
+/// the relay to speak; this covers the rare wait to write.
+const HANDSHAKE_RETRY: Duration = Duration::from_millis(250);
+const MAX_REDIRECTS: u8 = 3;
+
 /// The inbound frame cap, matching the relay's own MAX_FRAME_BYTES: a
 /// bunker's honest traffic is kind-24133 wrappers, and tungstenite's
 /// default (64 MiB) is an invitation a hostile relay should not be
@@ -73,6 +89,7 @@ const FRAME_SAMPLE: Duration = Duration::from_secs(10);
 struct Timing {
     ping_every: Duration,
     max_unanswered: u32,
+    connect_budget: Duration,
 }
 
 impl Default for Timing {
@@ -83,7 +100,11 @@ impl Default for Timing {
         // guarantees did not move; only the wakes did (86,400 a day
         // per road down to 2,880, and the pipe makes every enqueue
         // instant where the beat made it wait a second).
-        Self { ping_every: Duration::from_secs(30), max_unanswered: 2 }
+        Self {
+            ping_every: Duration::from_secs(30),
+            max_unanswered: 2,
+            connect_budget: CONNECT_BUDGET,
+        }
     }
 }
 
@@ -134,6 +155,9 @@ struct Road {
     /// Wakes the road's poll out of its sleep: after every enqueue
     /// (the frame leaves instantly, not on a beat) and every stop.
     wake: WakeSink,
+    /// Only the tests wait for a road. Everything else signals it and
+    /// moves on.
+    #[cfg_attr(not(test), allow(dead_code))]
     handle: std::thread::JoinHandle<()>,
 }
 
@@ -320,11 +344,7 @@ impl RelayPool {
         self.roads.retain(|(road, _)| {
             let stays = road.app.as_ref() != Some(app);
             if !stays {
-                road.stop.store(true, Ordering::SeqCst);
-                // The thread is asleep in poll, not spinning: stop has
-                // to ring the bell or the teardown waits for the next
-                // ping deadline.
-                road.wake.wake();
+                road.stop();
             }
             stays
         });
@@ -401,14 +421,36 @@ impl RelayPool {
         Ok(())
     }
 
-    /// Stop the threads and wait for them.
-    pub fn shutdown(self) {
-        for (road, _) in &self.roads {
-            road.stop.store(true, Ordering::SeqCst);
-            road.wake.wake();
+    /// Stop the threads and wait for them. Tests only: a road can be
+    /// inside a name lookup nothing can interrupt, and the daemon drops
+    /// its pool while holding the lock every verb needs.
+    #[cfg(test)]
+    fn shutdown(mut self) {
+        let roads = std::mem::take(&mut self.roads);
+        for (road, _) in &roads {
+            road.stop();
         }
-        for (road, _) in self.roads {
+        for (road, _) in roads {
             let _ = road.handle.join();
+        }
+    }
+}
+
+impl Road {
+    /// Tell the thread to finish. The flag goes first: a thread woken
+    /// by the bell has to find it set.
+    fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.wake.wake();
+    }
+}
+
+/// Dropping the pool stops every road without waiting for one. The
+/// threads hold no keys, and each finishes at its next check.
+impl Drop for RelayPool {
+    fn drop(&mut self) {
+        for (road, _) in &self.roads {
+            road.stop();
         }
     }
 }
@@ -432,6 +474,146 @@ struct RelayWiring {
     shed: Arc<AtomicU64>,
 }
 
+impl RelayWiring {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// Sleep for `pause`, or until a stop. Every enqueue rings the same
+/// bell, so a ring without a stop goes back to sleep. Draining it here
+/// strands nothing: the next connection empties its queue before it
+/// first sleeps.
+fn rest(wake: &WakeSource, stop: &AtomicBool, pause: Duration) {
+    let until = std::time::Instant::now() + pause;
+    let mut fds = [libc::pollfd { fd: wake.fd(), events: libc::POLLIN, revents: 0 }];
+    while !stop.load(Ordering::SeqCst) {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        if poll_wait(&mut fds, left.as_millis().clamp(1, 60_000) as i32).is_err() {
+            // No poll to sleep in: nap instead of spinning.
+            std::thread::sleep(left.min(Duration::from_secs(1)));
+        }
+        wake.drain();
+    }
+}
+
+type RelaySocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// What one connection attempt came to, short of an error.
+enum Attempt {
+    Open(Box<RelaySocket>),
+    Redirect(String),
+}
+
+/// Connect to the relay inside one deadline. This is tungstenite's own
+/// blocking connect, redirects included, on a nonblocking socket: that
+/// one waits without limit and cannot be told to stop. The name lookup
+/// still blocks, which is why nothing waits for a road.
+fn connect(w: &RelayWiring) -> Result<RelaySocket> {
+    let deadline = std::time::Instant::now() + w.timing.connect_budget;
+    let mut target = w.url.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        match connect_once(w, &target, deadline)? {
+            Attempt::Open(socket) => return Ok(*socket),
+            Attempt::Redirect(location) => target = location,
+        }
+    }
+    Err(anyhow!("the relay redirected more than {MAX_REDIRECTS} times"))
+}
+
+fn connect_once(w: &RelayWiring, url: &str, deadline: std::time::Instant) -> Result<Attempt> {
+    let request = url.into_client_request().context("the relay URL is not a request")?;
+    let default_port = match tungstenite::client::uri_mode(request.uri())? {
+        tungstenite::stream::Mode::Plain => 80,
+        tungstenite::stream::Mode::Tls => 443,
+    };
+    let host = request.uri().host().ok_or_else(|| anyhow!("the relay URL names no host"))?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = request.uri().port_u16().unwrap_or(default_port);
+    let addrs = (host, port).to_socket_addrs().context("looking up the relay")?;
+    let stream = connect_tcp(w, addrs, deadline)?;
+    stream.set_nodelay(true)?;
+    // Nonblocking from here on. The handshake pauses when the relay has
+    // sent nothing, and the serving loop polls the same way.
+    stream.set_nonblocking(true).context("setting the relay socket nonblocking")?;
+    let fd = stream.as_raw_fd();
+
+    // The frame cap the relay's own listener already enforces: a
+    // bunker's honest traffic is kind-24133 wrappers, and tungstenite's
+    // 64 MiB default is, in the tree's own relay-side words, an
+    // invitation. The client reads from relays it chose, but a hostile
+    // relay is still a relay — the cap is one MiB here too.
+    let mut config = tungstenite::protocol::WebSocketConfig::default();
+    config.max_message_size = Some(MAX_INBOUND_BYTES);
+    config.max_frame_size = Some(MAX_INBOUND_BYTES);
+
+    let mut attempt = tungstenite::client_tls_with_config(request, stream, Some(config), None);
+    loop {
+        match attempt {
+            Ok((socket, _response)) => return Ok(Attempt::Open(Box::new(socket))),
+            Err(HandshakeError::Interrupted(paused)) => {
+                // `paused` owns the stream, so `fd` is open here.
+                await_handshake(w, fd, deadline)?;
+                attempt = paused.handshake();
+            }
+            Err(HandshakeError::Failure(tungstenite::Error::Http(response)))
+                if response.status().is_redirection() =>
+            {
+                let location = response
+                    .headers()
+                    .get("Location")
+                    .ok_or_else(|| anyhow!("the relay redirected to nowhere"))?;
+                return Ok(Attempt::Redirect(location.to_str()?.to_string()));
+            }
+            Err(HandshakeError::Failure(e)) => return Err(e.into()),
+        }
+    }
+}
+
+fn connect_tcp(
+    w: &RelayWiring,
+    addrs: impl Iterator<Item = std::net::SocketAddr>,
+    deadline: std::time::Instant,
+) -> Result<TcpStream> {
+    let mut last = anyhow!("the relay's name has no address");
+    for addr in addrs {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if w.stopped() || left.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(&addr, left.min(TCP_CONNECT_MAX)) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = e.into(),
+        }
+    }
+    Err(last)
+}
+
+/// Wait for the handshake to have something to do. The deadline is
+/// checked on every call, so a relay that keeps sending one more byte
+/// still runs out of time.
+fn await_handshake(w: &RelayWiring, fd: i32, deadline: std::time::Instant) -> Result<()> {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    if left.is_zero() {
+        return Err(anyhow!("the relay did not finish connecting in time"));
+    }
+    let mut fds = [
+        libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: w.wake.fd(), events: libc::POLLIN, revents: 0 },
+    ];
+    poll_wait(&mut fds, left.min(HANDSHAKE_RETRY).as_millis().max(1) as i32)?;
+    if poll_readable(&fds[1]) {
+        w.wake.drain();
+    }
+    if w.stopped() {
+        return Err(anyhow!("stopped while connecting"));
+    }
+    Ok(())
+}
+
 /// One relay's whole life: connect, subscribe, serve, die, retry. Never
 /// panics and never gives up until `stop` — a relay that comes back has
 /// to find the bunker waiting.
@@ -445,12 +627,14 @@ fn one_relay(w: RelayWiring) {
         match connect_and_serve(&w) {
             Ok(()) => return,
             Err(e) => {
+                // A stopped road has nothing to report: whoever stopped
+                // it already dropped its state.
+                if w.stopped() {
+                    return;
+                }
                 let _ = w
                     .status
                     .try_send(RelayStatus { url: w.url.clone(), state: RelayState::Disconnected });
-                if w.stop.load(Ordering::SeqCst) {
-                    return;
-                }
                 // The reason goes to stderr, where the unit's journal
                 // holds it; the status channel is what surfaces read.
                 eprintln!("kuma-nostrd: {}: {e:#}", w.url);
@@ -459,7 +643,7 @@ fn one_relay(w: RelayWiring) {
                 // one: its next reconnect goes from the floor again.
                 // Without the reset, one flap to the max costs every
                 // later recovery a full minute, forever.
-                std::thread::sleep(backoff);
+                rest(&w.wake, &w.stop, backoff);
                 if connected.elapsed() > BACKOFF_MAX {
                     backoff = BACKOFF_START;
                 } else {
@@ -472,28 +656,18 @@ fn one_relay(w: RelayWiring) {
 
 fn connect_and_serve(w: &RelayWiring) -> Result<()> {
     let url = &w.url;
-    // The frame cap the relay's own listener already enforces: a
-    // bunker's honest traffic is kind-24133 wrappers, and tungstenite's
-    // 64 MiB default is, in the tree's own relay-side words, an
-    // invitation. The client reads from relays it chose, but a hostile
-    // relay is still a relay — the cap is one MiB here too.
-    let mut config = tungstenite::protocol::WebSocketConfig::default();
-    config.max_message_size = Some(MAX_INBOUND_BYTES);
-    config.max_frame_size = Some(MAX_INBOUND_BYTES);
-    let (mut socket, _response) = tungstenite::client::connect_with_config(
-        url.as_str().into_client_request().context("the relay URL is not a request")?,
-        Some(config),
-        3,
-    )
-    .with_context(|| format!("connecting to {url}"))?;
-    // The poll-based loop needs a nonblocking socket: the thread
+    // The poll-based loop needs a nonblocking socket, which `connect`
+    // already made it: the thread
     // sleeps in poll(2) and reads only when the wire is readable, so
     // a read never waits and an idle road wakes only at the ping
     // deadline (the one-second read-timeout spin woke it 86,400 times
     // a day to learn nothing). Sends pace through send_paced, the
     // blocking write's ten-second budget spelled for a nonblocking
     // socket.
-    socket.get_ref().set_raw_nonblocking(true).context("setting the relay socket nonblocking")?;
+    let mut socket = connect(w).with_context(|| format!("connecting to {url}"))?;
+    if w.stopped() {
+        return Ok(());
+    }
     let Some(sock_fd) = socket.get_ref().raw_fd() else {
         return Err(anyhow!("unsupported relay transport"));
     };
@@ -545,6 +719,11 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
                 drained.push(event);
             }
             for event in drained {
+                // Each send may wait out its own pace, and a full queue
+                // holds a thousand of them.
+                if w.stopped() {
+                    return Ok(());
+                }
                 send_paced(
                     &mut socket,
                     Message::text(serde_json::json!(["EVENT", event]).to_string()),
@@ -596,6 +775,12 @@ fn connect_and_serve(w: &RelayWiring) -> Result<()> {
             continue;
         }
         loop {
+            // A relay that never stops sending never lets this loop
+            // reach the check at the top.
+            if w.stopped() {
+                let _ = socket.close(None);
+                return Ok(());
+            }
             match socket.read() {
                 Ok(Message::Text(text)) => {
                     unanswered = 0;
@@ -924,7 +1109,11 @@ mod tests {
             bunker_pubkey,
             inbound_tx,
             status_tx,
-            Timing { ping_every: Duration::from_millis(300), max_unanswered: 2 },
+            Timing {
+                ping_every: Duration::from_millis(300),
+                max_unanswered: 2,
+                ..Timing::default()
+            },
         );
 
         // The first connection lands — the road came up — and after
@@ -936,5 +1125,152 @@ mod tests {
         });
         let _ = status_rx;
         pool.shutdown();
+    }
+
+    #[test]
+    fn a_rest_ends_at_a_stop_and_not_at_an_enqueue() {
+        let (source, sink) = wakeup_pair().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        sink.wake();
+        let start = std::time::Instant::now();
+        rest(&source, &stop, Duration::from_millis(200));
+        assert!(start.elapsed() >= Duration::from_millis(200), "an enqueue ended the rest");
+
+        let flag = stop.clone();
+        let ringer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::SeqCst);
+            sink.wake();
+            sink
+        });
+        let start = std::time::Instant::now();
+        rest(&source, &stop, Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(5), "a stop did not end the rest");
+        ringer.join().unwrap();
+    }
+
+    /// A relay that answers the handshake one header byte at a time,
+    /// forever.
+    fn trickling_relay() -> (String, Arc<AtomicUsize>) {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let taken = Arc::new(AtomicUsize::new(0));
+        let count = taken.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let _ = stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nX-Slow: ");
+                    while stream.write_all(b"a").is_ok() {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                });
+            }
+        });
+        (url, taken)
+    }
+
+    fn road_to(url: String, connect_budget: Duration) -> RelayPool {
+        let (inbound, _) = sync_channel::<Event>(INBOUND_CAP);
+        let (status, _) = sync_channel::<RelayStatus>(STATUS_CAP);
+        RelayPool::spawn_with_timing(
+            vec![url],
+            Keys::generate().public_key(),
+            inbound,
+            status,
+            Timing { connect_budget, ..Timing::default() },
+        )
+    }
+
+    fn shuts_down_promptly(pool: RelayPool, what: &str) {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            pool.shutdown();
+            let _ = done.send(());
+        });
+        assert!(finished.recv_timeout(Duration::from_secs(3)).is_ok(), "{what} held the road");
+    }
+
+    #[test]
+    fn a_trickled_handshake_runs_out_of_time() {
+        let (url, taken) = trickling_relay();
+        let pool = road_to(url, Duration::from_millis(500));
+        // A second connection means the first was given up on.
+        wait_for("the road to give up and retry", 200, || taken.load(Ordering::SeqCst) >= 2);
+        shuts_down_promptly(pool, "a trickled handshake");
+    }
+
+    #[test]
+    fn a_stop_interrupts_a_handshake() {
+        let (url, taken) = trickling_relay();
+        let pool = road_to(url, Duration::from_secs(30));
+        wait_for("the connection", 100, || taken.load(Ordering::SeqCst) >= 1);
+        // An enqueue rings the same bell and must not end the attempt.
+        let event =
+            EventBuilder::new(Kind::TextNote, "queued").finalize(&Keys::generate()).unwrap();
+        pool.publish(&event).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(taken.load(Ordering::SeqCst), 1, "an enqueue ended the handshake");
+        shuts_down_promptly(pool, "a handshake in progress");
+    }
+
+    #[test]
+    fn a_stop_reaches_a_road_whose_relay_never_stops_sending() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let count = sent.clone();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let Ok(mut socket) = tungstenite::accept(stream) else { return };
+            while socket.send(Message::text("[\"NOTICE\",\"noise\"]")).is_ok() {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let pool = road_to(url, Duration::from_secs(30));
+        wait_for("the flood", 100, || sent.load(Ordering::SeqCst) > 1000);
+        shuts_down_promptly(pool, "a relay that never stops sending");
+    }
+
+    #[test]
+    fn a_redirect_is_followed_and_a_loop_of_them_is_not() {
+        use std::io::{Read as _, Write as _};
+        let stub = StubRelay::start(vec![]);
+        // Redirects everything to `to`, or to itself.
+        let redirector = |to: Option<String>| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("ws://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+            let to = to.unwrap_or_else(|| url.clone());
+            let taken = Arc::new(AtomicUsize::new(0));
+            let count = taken.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { return };
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.read(&mut [0u8; 4096]);
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    );
+                }
+            });
+            (url, taken)
+        };
+
+        let (url, _) = redirector(Some(stub.url.clone()));
+        let pool = road_to(url, Duration::from_secs(5));
+        wait_for("the subscribe past the redirect", 100, || !stub.received().is_empty());
+        shuts_down_promptly(pool, "a redirected road");
+
+        let (url, taken) = redirector(None);
+        let pool = road_to(url, Duration::from_secs(5));
+        wait_for("the redirects", 100, || taken.load(Ordering::SeqCst) >= 4);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(taken.load(Ordering::SeqCst), 4, "one try and three redirects, then backoff");
+        shuts_down_promptly(pool, "a redirect loop");
     }
 }
