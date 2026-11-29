@@ -99,7 +99,7 @@ schemars = { version = "1.2.2", features = ["derive"] }
 # nip46, nip49 — deliberately not nostr-sdk, whose relay pool drags an async
 # stack the transport does not use (notes/44.4.0-plan.md, item 1). os-rng is
 # what key generation uses; the default feature set is `std` alone.
-nostr = { version = "0.45.5", features = ["nip06", "nip44", "nip46", "nip49", "os-rng"] }
+nostr = { version = "0.45.8", features = ["nip06", "nip44", "nip46", "nip49", "os-rng"] }
 # The Secret Service, spoken directly: the vault's client is this tree's
 # own zbus 6 module (src/nostr/secrets.rs, #51) rather than the oo7
 # crate, whose zvariant 5.x dependency family RustSec has declared
