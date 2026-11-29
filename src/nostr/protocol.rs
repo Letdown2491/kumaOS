@@ -325,6 +325,9 @@ pub struct Daemon<S: super::vault::SecretStore> {
     vault: Vault<S>,
     relays: Vec<String>,
     bunker: Option<Bunker>,
+    /// The replay memory while no bunker is armed. Arming hands it to
+    /// the new bunker and teardown takes it back.
+    replay: super::bunker::Replay,
     pool: Option<RelayPool>,
     engine: super::policy::Engine,
     /// The sender every spawned pool gets a clone of, and the receiver
@@ -381,6 +384,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             vault,
             relays,
             bunker: None,
+            replay: super::bunker::Replay::starting_now(),
             pool: None,
             engine: super::policy::Engine::new(state_dir),
             inbound,
@@ -965,6 +969,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             self.status_tx.clone(),
         ));
         let mut bunker = Bunker::new(keys, self.vault.outstanding());
+        bunker.with_replay(std::mem::take(&mut self.replay));
         // The persisted pairings ride in: a fresh session set is not
         // a forgetting, and the restart is invisible to a paired app.
         // One source of truth answers "paired" — the engine's record,
@@ -1043,7 +1048,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// secret and no subscription; the apps see silence, which is what
     /// locked means.
     fn teardown_bunker(&mut self) {
-        self.bunker = None;
+        if let Some(bunker) = self.bunker.take() {
+            self.replay = bunker.into_replay();
+        }
         if let Some(pool) = self.pool.take() {
             pool.shutdown();
         }
@@ -1336,6 +1343,65 @@ mod tests {
             Some(crate::nostr::bunker::Plan::Ask { .. }) => {}
             other => panic!("a paired app reaches the gate after re-arming: {other:?}"),
         }
+    }
+
+    /// A ping an app signed, dated as the test asks.
+    fn ping_dated(app: &Keys, bunker: &PublicKey, created_at: u64) -> Event {
+        use nostr::nips::nip44::Nip44;
+        use nostr::nips::nip46::{NostrConnectMessage, NostrConnectMethod};
+        let message = NostrConnectMessage::Request {
+            id: "ping".into(),
+            method: NostrConnectMethod::Ping,
+            params: vec![],
+        };
+        let content = app.nip44_encrypt(bunker, &message.as_json()).unwrap();
+        EventBuilder::new(Kind::NostrConnect, content)
+            .custom_created_at(nostr::types::Timestamp::from(created_at))
+            .tag(Tag::public_key(*bunker))
+            .finalize(app)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_request_stays_answered_across_every_re_arm() {
+        use crate::nostr::bunker::Plan;
+        let mut daemon = daemon().await;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        let bunker_pubkey = daemon.bunker.as_ref().expect("armed").public_key();
+        let request =
+            ping_dated(&Keys::generate(), &bunker_pubkey, super::super::policy::unix_now());
+        assert!(matches!(daemon.plan_bunker_event(&request), Some(Plan::Answer(_))));
+
+        // Lock and unlock, twice: the history has to survive being
+        // handed on more than once, and an unlock of an open vault.
+        for verb in ["lock", "unlock", "unlock", "lock", "unlock"] {
+            daemon.handle(decode(&format!(r#"{{"cmd":"{verb}"}}"#)).unwrap()).await;
+            assert!(
+                !matches!(daemon.plan_bunker_event(&request), Some(Plan::Answer(_))),
+                "answered again after {verb}"
+            );
+        }
+        daemon.rotate().await.unwrap();
+        assert!(matches!(daemon.plan_bunker_event(&request), Some(Plan::Ignore)));
+    }
+
+    #[tokio::test]
+    async fn a_request_from_before_the_daemon_started_is_dropped() {
+        use crate::nostr::bunker::Plan;
+        let store = std::sync::Arc::new(MemoryStore::default());
+        let mut daemon = Daemon::new(Vault::new(store.clone()), Vec::new(), None).0;
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        drop(daemon);
+
+        let mut daemon = Daemon::new(Vault::new(store), Vec::new(), None).0;
+        daemon.startup_unlock().await.unwrap();
+        let bunker_pubkey = daemon.bunker.as_ref().expect("armed").public_key();
+        let now = super::super::policy::unix_now();
+        // Fresh by the window, but the last process may have answered it.
+        let before = ping_dated(&Keys::generate(), &bunker_pubkey, now - 30);
+        assert!(matches!(daemon.plan_bunker_event(&before), Some(Plan::Ignore)));
+        let after = ping_dated(&Keys::generate(), &bunker_pubkey, now + 1);
+        assert!(matches!(daemon.plan_bunker_event(&after), Some(Plan::Answer(_))));
     }
 
     #[tokio::test]

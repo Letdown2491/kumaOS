@@ -373,7 +373,6 @@ struct Bucket {
 /// a forged event cannot spend anything of the sender it names, and it
 /// happens before dispatch, so a redelivery while an Ask is pending
 /// cannot queue a second prompt.
-const DEDUP_TTL_SECS: u64 = 600;
 /// The freshness window is also the residual replay exposure: a
 /// request older than this is refused even by an empty dedup cache,
 /// so a cache eviction under flood opens no long-lived door.
@@ -386,8 +385,12 @@ const WATERMARK_SLACK_SECS: u64 = 60;
 /// of heavy use; the shed keeps the bound honest under a flood.
 const REPLAY_CACHE_MAX: usize = 5000;
 
+/// The gates' memory. It belongs to the daemon rather than to one
+/// bunker: a lock, an unlock or a rotation builds a new bunker, and a
+/// request the last one answered must stay answered. Only a restart
+/// loses it, and `started` covers that.
 #[derive(Default)]
-struct Replay {
+pub(crate) struct Replay {
     /// Event id → expiry. What a relay redelivering its backlog hits.
     seen: HashMap<String, u64>,
     /// Sender → (its newest created_at, expiry). What a replay survives
@@ -395,9 +398,45 @@ struct Replay {
     /// backwards, and the mark is keyed by the verified pubkey, so a
     /// flood cannot abuse it across senders.
     watermark: HashMap<PublicKey, (u64, u64)>,
+    /// When the daemon started, on the boot clock. A request dated
+    /// before that may have been answered by the process before this
+    /// one, whose memory is gone, so it is refused. `None` sets no
+    /// floor.
+    started: Option<Duration>,
+}
+
+/// Time since boot, suspend included. `Instant` stops while the machine
+/// sleeps, which would move the floor forward by every nap.
+fn boot_clock() -> Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid timespec for the call to write, and
+    // CLOCK_BOOTTIME exists on every kernel this daemon runs on.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) };
+    assert_eq!(rc, 0, "reading the boot clock");
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+/// The daemon's start on the wall clock as it reads now. Worked out at
+/// each check, never stored: a clock that was ahead at boot and then
+/// corrected would leave a stored start in the future, and the bunker
+/// deaf until the clock caught up.
+fn startup_floor(wall: Duration, running: Duration) -> u64 {
+    wall.saturating_sub(running).as_secs()
+}
+
+/// When a request recorded now can be forgotten: one second after the
+/// freshness window has closed on its date. Counting from arrival
+/// alone forgets a future-dated request while it is still fresh.
+fn forget_at(created_at: u64, now: u64) -> u64 {
+    created_at.max(now) + FRESHNESS_WINDOW_SECS + 1
 }
 
 impl Replay {
+    /// An empty memory that refuses what came before it.
+    pub(crate) fn starting_now() -> Self {
+        Self { started: Some(boot_clock()), ..Self::default() }
+    }
+
     /// Whether this would be a first, fresh sighting of the event.
     /// Anything else (duplicate, stale, future, or backwards in its
     /// sender's time) is false, and the caller answers it with
@@ -409,31 +448,39 @@ impl Replay {
             return false;
         }
         let created_at = event.created_at.as_secs();
-        if created_at + FRESHNESS_WINDOW_SECS < now || created_at > now + FUTURE_DRIFT_SECS {
+        // The future side goes first: created_at is the sender's
+        // number, and only a bounded one is safe to add to.
+        if created_at > now + FUTURE_DRIFT_SECS || created_at + FRESHNESS_WINDOW_SECS < now {
             return false;
         }
-        match self.watermark.get(&event.pubkey) {
-            Some(&(newest, expires))
-                if expires > now && created_at + WATERMARK_SLACK_SECS < newest =>
-            {
-                false
+        if let Some(started) = self.started {
+            let wall = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            if created_at < startup_floor(wall, boot_clock().saturating_sub(started)) {
+                return false;
             }
-            _ => true,
         }
+        !matches!(
+            self.watermark.get(&event.pubkey),
+            Some(&(newest, expires))
+                if expires > now && created_at + WATERMARK_SLACK_SECS < newest
+        )
     }
 
     /// Remember an admitted event. Only for an event whose signature
     /// verified: the marks are keyed by the pubkey it names.
     fn record(&mut self, event: &Event, now: u64) {
         let created_at = event.created_at.as_secs();
+        let expires = forget_at(created_at, now);
         self.make_room(now);
-        self.seen.insert(event.id.to_string(), now + DEDUP_TTL_SECS);
+        self.seen.insert(event.id.to_string(), expires);
         match self.watermark.get_mut(&event.pubkey) {
             // Still alive and not behind this event: the mark stays.
             Some(entry) if entry.1 > now && created_at < entry.0 => {}
-            Some(entry) => *entry = (created_at, now + DEDUP_TTL_SECS),
+            Some(entry) => *entry = (created_at, expires),
             None => {
-                self.watermark.insert(event.pubkey, (created_at, now + DEDUP_TTL_SECS));
+                self.watermark.insert(event.pubkey, (created_at, expires));
             }
         }
     }
@@ -523,6 +570,16 @@ impl Bunker {
     /// empty list, which is the truth it holds.
     pub fn with_relays(&mut self, relays: Vec<String>) {
         self.relays = relays;
+    }
+
+    /// The replay memory the daemon carries from the last bunker.
+    pub(crate) fn with_replay(&mut self, replay: Replay) {
+        self.replay = replay;
+    }
+
+    /// Disarm, keeping only the replay memory. The keys drop here.
+    pub(crate) fn into_replay(self) -> Replay {
+        self.replay
     }
 
     /// Begin a `nostrconnect://` pairing: the person's paste is the
@@ -2121,13 +2178,53 @@ mod tests {
     }
 
     #[test]
+    fn an_admitted_request_is_remembered_for_as_long_as_it_is_fresh() {
+        let app = App::new();
+        let bunker = Keys::generate().public_key();
+        let now = unix_now();
+        for ahead in [0, FUTURE_DRIFT_SECS] {
+            let mut replay = Replay::default();
+            let request =
+                app.request_event_at(&bunker, "once", NostrConnectMethod::Ping, &[], now + ahead);
+            assert!(replay.would_admit(&request, now));
+            replay.record(&request, now);
+            for later in 0..=(FRESHNESS_WINDOW_SECS + FUTURE_DRIFT_SECS + 5) {
+                assert!(
+                    !replay.would_admit(&request, now + later),
+                    "dated {ahead}s ahead, admitted again {later}s later"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_startup_floor_follows_a_corrected_clock() {
+        let secs = Duration::from_secs;
+        // Started at 10_000 and running for a minute.
+        assert_eq!(startup_floor(secs(10_060), secs(60)), 10_000);
+        // The clock was two hours ahead at boot and has been set back:
+        // the floor goes back with it, so new requests still pass.
+        assert_eq!(startup_floor(secs(10_060 - 7200), secs(60)), 10_000 - 7200);
+        // A clock before the epoch's first minute is no floor at all.
+        assert_eq!(startup_floor(secs(5), secs(60)), 0);
+    }
+
+    #[test]
+    fn a_date_at_the_end_of_time_is_refused_without_overflow() {
+        let app = App::new();
+        let bunker = Keys::generate().public_key();
+        let event = app.request_event_at(&bunker, "max", NostrConnectMethod::Ping, &[], u64::MAX);
+        assert!(!Replay::default().would_admit(&event, unix_now()));
+    }
+
+    #[test]
     fn the_replay_cache_sheds_to_its_bound_under_a_flood() {
         let mut replay = Replay::default();
         let now = unix_now();
         // Twice the bound in fresh first sightings, room made after
         // each: the shed keeps the map under its ceiling.
         for i in 0..(REPLAY_CACHE_MAX as u64 * 2) {
-            replay.seen.insert(format!("{i:064x}"), now + DEDUP_TTL_SECS);
+            replay.seen.insert(format!("{i:064x}"), forget_at(now, now));
             replay.make_room(now);
             assert!(replay.seen.len() <= REPLAY_CACHE_MAX, "the bound broke at {i}");
         }
