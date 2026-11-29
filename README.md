@@ -44,7 +44,7 @@ update from the panel, and offers the reboot once the image is ready.
 
 kumaUI lives in [its own repository](https://github.com/Letdown2491/kumaUI)
 and runs on other distributions too: niri is the primary target and sway
-works end to end. `desktop = "cosmic"` is experimental, and a
+works end to end. `desktop = "cosmic"` is deprecated, and a
 declaration with no desktop key builds a headless image.
 [What a desktop contains](docs/desktops.md) lists what you get that you
 didn't name.
@@ -55,7 +55,7 @@ didn't name.
 schema_version = 1
 
 [system]
-desktop = "niri"   # "niri", "cosmic" (experimental), or omit for headless
+desktop = "niri"   # "niri", "cosmic" (deprecated), or omit for headless
 
 [user]
 name = "me"

@@ -1,5 +1,7 @@
 # A Kuma system definition for the COSMIC desktop. See niri.toml for
 # every field the schema accepts.
+#
+# COSMIC is deprecated: a later release will remove it. Use niri.toml.
 schema_version = 1
 
 [system]

@@ -1073,6 +1073,9 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
                     config.packages.flatpak.len(),
                     config.packages.brew.len()
                 );
+                if let Some(warning) = config.system.desktop.deprecation() {
+                    println!("{warning}");
+                }
                 print_convergence_prose(config_path);
                 print_actions(&next);
             }
@@ -1579,6 +1582,9 @@ enum Pin {
 
 fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<lock::Lock>> {
     let mut config = Config::load(config_path)?;
+    if let Some(warning) = config.system.desktop.deprecation() {
+        note(warning);
+    }
     let config_text = std::fs::read_to_string(config_path)
         .with_context(|| format!("cannot read {}", config_path.display()))?;
     // For a declared image this is that reference; for kuma's own

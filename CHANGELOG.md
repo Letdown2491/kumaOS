@@ -24,6 +24,9 @@ disks again, restores that pick the right backup, and a smaller image.
 - **The first unlock ties your pairings to the key it finds.** If you
   ever destroyed or replaced your identity, run `kuma-nostr apps`
   first. Revoke any app you no longer want.
+- **COSMIC is deprecated.** `desktop = "cosmic"` still works, but a
+  later release will remove it. Use `desktop = "niri"` instead. `kuma
+  check` and image builds say so.
 - **Building an image now needs GitHub**, for htree. So does building a
   live ISO with a desktop, for Zen.
 

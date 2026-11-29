@@ -483,6 +483,18 @@ pub enum Desktop {
 /// the mapping). None for a headless machine: no release tier exists to
 /// fetch, and upgrade refuses there.
 impl Desktop {
+    /// What to say about a desktop whose removal has been announced. It
+    /// keeps working until a later release removes it (docs/contract.md).
+    pub fn deprecation(&self) -> Option<&'static str> {
+        match self {
+            Desktop::Cosmic => Some(
+                "note: COSMIC support is deprecated and will be removed in a later \
+                 release. It still works for now. Use desktop = \"niri\" instead.",
+            ),
+            Desktop::None | Desktop::Niri => None,
+        }
+    }
+
     pub fn release_tag(&self) -> Option<&'static str> {
         match self {
             Desktop::None => None,
@@ -1195,6 +1207,13 @@ pub(crate) mod tests {
     /// system tool does not link the nostr layer, and twins drift.
     /// This table is the anti-drift: every case is accepted or refused
     /// by BOTH, the URI's through the percent-encoding its paste rides.
+    #[test]
+    fn only_cosmic_is_deprecated_and_it_names_niri() {
+        assert!(Desktop::Cosmic.deprecation().unwrap().contains("desktop = \"niri\""));
+        assert!(Desktop::Niri.deprecation().is_none());
+        assert!(Desktop::None.deprecation().is_none());
+    }
+
     #[test]
     fn the_declaration_and_the_uri_refuse_the_same_relays() {
         use kuma::nostr::bunker::parse_nostrconnect_uri;

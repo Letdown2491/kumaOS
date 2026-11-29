@@ -105,6 +105,10 @@ See [kuma in your launcher](concepts.md#kuma-in-your-launcher).
 
 ## COSMIC
 
+**COSMIC is deprecated.** It still works, but a later release will remove
+it ([#139](https://github.com/Letdown2491/kumaOS/issues/139)). Use
+`desktop = "niri"` instead.
+
 COSMIC is experimental. It is built on every push like every other
 example, so it compiles and its build-time checks run, and it does boot.
 What it does not get is niri's verification: the checks that install
