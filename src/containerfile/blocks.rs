@@ -5926,19 +5926,32 @@ SystemCallArchitectures=native
 WantedBy=multi-user.target
 "#;
 
-/// The off-ramp script, the on script's mirror image: tailscaled's
-/// serve state is its own and persists across rebuilds, so a machine
-/// that stopped arming serve keeps the tailnet mapping live until
-/// something removes it. This is that thing, and the convergence is
-/// the same re-run the on state gets. `off` with no mount point takes
-/// the default mount — exactly the mapping `serve --bg 127.0.0.1:7777`
-/// sets — so a serve mapping the owner made at another mount is not
-/// kuma's to remove. A machine with nothing served (logged out of the
-/// tailnet, or the mapping already gone) gets a no-op: the exit-0 is
-/// the converged state this unit exists for.
+/// The off-ramp script: tailscaled's serve state is its own and persists
+/// across rebuilds, so a machine that stopped arming serve keeps the
+/// relay on the tailnet until something removes it.
+///
+/// It removes only the mapping the on script makes: port 443, path `/`,
+/// to the relay. A bare `tailscale serve off` removes every path on
+/// port 443, the owner's included. With more than one it asks first,
+/// and with no terminal it takes the answer as yes (read in Tailscale
+/// 1.104.7's source). So the mapping is looked up, and the path named.
+///
+/// The JSON is read by its indentation, as not every image has a JSON
+/// tool. If Tailscale isn't answering, or its output changes shape,
+/// nothing is removed: doctor still reports a relay left on the
+/// tailnet, and the next boot tries again. A mapping that is found and
+/// can't be removed fails the unit.
 pub(crate) const NOSTR_SERVE_OFF_SCRIPT: &str = r#"#!/usr/bin/bash
 set -euo pipefail
-tailscale serve off || true
+status=$(tailscale serve status --json) || exit 0
+awk '
+    /^  "/ { web = ($0 == "  \"Web\": {") }
+    /^    "/ { port = ($0 ~ /:443": [{]$/) }
+    /^        "/ { root = ($0 == "        \"/\": {") }
+    web && port && root && /^          "Proxy": "http:[/][/]127[.]0[.]0[.]1:7777[/]?",?$/ { found = 1 }
+    END { exit !found }
+' <<<"$status" || exit 0
+exec tailscale serve --https=443 --set-path=/ off
 "#;
 
 /// The off unit: the on unit's else-branch made physical. Ships —

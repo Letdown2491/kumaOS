@@ -3666,6 +3666,64 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         }
     }
 
+    /// A bare `tailscale serve off` also removed what the owner served
+    /// on port 443, at every boot.
+    #[test]
+    fn turning_relay_sharing_off_leaves_the_owners_mappings_alone() {
+        use serde_json::json;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        write(
+            "tailscale",
+            "#!/usr/bin/bash\ncd \"$(dirname \"$0\")\"\n\
+             if [ \"$*\" = 'serve status --json' ]; then cat status; else echo \"$*\" >> calls; fi\n",
+        );
+        let script = write("off", blocks::NOSTR_SERVE_OFF_SCRIPT);
+        let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap());
+        // Tailscale prints this with Go's MarshalIndent: two spaces and
+        // sorted keys, which is what serde_json's pretty printer does.
+        let run = |status: Option<serde_json::Value>| {
+            let _ = std::fs::remove_file(dir.path().join("calls"));
+            let _ = std::fs::remove_file(dir.path().join("status"));
+            if let Some(status) = status {
+                let text = serde_json::to_string_pretty(&status).unwrap();
+                std::fs::write(dir.path().join("status"), text + "\n").unwrap();
+            }
+            let out = std::process::Command::new("bash")
+                .arg(&script)
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default()
+        };
+        let web = |port: &str, handlers: serde_json::Value| {
+            let mut hosts = serde_json::Map::new();
+            hosts.insert(format!("host.example.ts.net:{port}"), json!({ "Handlers": handlers }));
+            json!({ "TCP": { "443": { "HTTPS": true } }, "Web": hosts })
+        };
+        let relay = json!({ "Proxy": "http://127.0.0.1:7777" });
+        let other = json!({ "Proxy": "http://127.0.0.1:3000" });
+        let removed = "serve --https=443 --set-path=/ off\n";
+
+        assert_eq!(run(Some(web("443", json!({ "/": relay })))), removed);
+        assert_eq!(run(Some(web("443", json!({ "/": relay, "/app": other })))), removed);
+
+        assert_eq!(run(Some(web("443", json!({ "/": other })))), "");
+        assert_eq!(run(Some(web("443", json!({ "/": other, "/relay": relay })))), "");
+        assert_eq!(run(Some(web("8443", json!({ "/": relay })))), "");
+        let nested = json!({ "Foreground": { "a": web("443", json!({ "/": relay })) } });
+        assert_eq!(run(Some(nested)), "");
+        assert_eq!(run(Some(json!({}))), "");
+        assert_eq!(run(None), "", "Tailscale isn't answering");
+    }
+
     #[test]
     fn no_desktop_pulls_in_packagekit_or_the_file_indexer() {
         for desktop in ["niri", "cosmic"] {
