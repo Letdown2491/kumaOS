@@ -261,8 +261,10 @@ enum Cmd {
     },
     /// Build an installer ISO from the image
     ///
-    /// Use `--live`. Without it kuma builds the older Anaconda installer,
-    /// which is deprecated.
+    /// To install your own build, leave `--live` off: the ISO carries the
+    /// image. That is the older Anaconda installer, and it needs sudo.
+    /// Live media downloads what it installs, so it can only install your
+    /// image if you pushed it to a registry and named it with `--tag`.
     Iso {
         /// Image tag to build the installer from
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -272,7 +274,8 @@ enum Cmd {
         output: PathBuf,
         /// Build live media: it boots to a desktop you can try before
         /// installing, and is about a gigabyte smaller. Installing from
-        /// it downloads the image.
+        /// it downloads the image, or kuma's published one if this image
+        /// is only on this machine.
         #[arg(long)]
         live: bool,
     },
@@ -3769,20 +3772,16 @@ fn run_install(
 /// meant for hardware gets no baked-in test user and no disk-wiping
 /// kickstart; Anaconda runs interactively.
 ///
-/// Deprecated as the default. Releases attach the live ISO, which is
-/// kuma's own installer media; the bib Anaconda image is the default
-/// only for history's sake, and its manual-partitioning value is nil
-/// against kuma's fixed three-partition model. Announced here and in
-/// the changelog; the default flips to `--live` in 45.0.0, never the
-/// release that named the removal (the contract's rule). The one real
-/// trade-off is stated in the warning: a live install pulls the image
-/// over the network by design.
+/// The default because media made from somebody's own build has to
+/// install that build, and this is the kind that carries the image. Live
+/// media downloads what it installs, and cannot download an image that
+/// exists only here. 44.2.0 said the default would become `--live` in
+/// 45.0.0. It must not until live media can carry the image too.
 fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     println!(
-        "WARNING: `kuma iso` without --live builds the legacy Anaconda image; it is deprecated. \
-         Use --live instead: the live ISO is what \
-         releases attach, and it installs with kuma's own installer. The trade: a live install \
-         pulls the image over the network by design.\n"
+        "note: this builds the older Anaconda installer, which carries {tag} and installs it.\n\
+         `kuma iso --live` makes media you can try first, but it downloads what it installs, so\n\
+         it can't install an image that is only on this machine.\n"
     );
     let config = Config::load(config_path)?;
     print_media_identity(&config);
@@ -5145,7 +5144,9 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
         println!(
             "\nnote: {tag} exists only on this machine, so by default this media installs\n\
              {installs} instead, not the system it boots. To install\n\
-             your own, push it to a registry and build the media with that --tag."
+             your own build, make the media without --live:\n\n  kuma iso{}\n\n\
+             Or push it to a registry and build live media with that --tag.",
+            state::tag_flag(tag)
         );
     } else {
         println!("By default it installs {installs}.");

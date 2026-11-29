@@ -1834,6 +1834,7 @@ pub(crate) mod tests {
         // covers, and that half is what the walkthrough is selling.
         ("kuma vm", Proof::Unexecuted("smoke.sh runs vm --no-run to build a disk and boots it with qemu directly")),
         ("kuma vm --apply", Proof::Unexecuted("smoke.sh runs vm --no-run; nothing exercises --apply")),
+        ("kuma iso", Proof::Unexecuted("the smoke test builds only live media")),
         ("kuma iso --live", Proof::Runs("scripts/smoke.sh", "iso --live --tag")),
         (
             "kuma install --image ghcr.io/<owner>/kuma:<tag>",

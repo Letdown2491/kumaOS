@@ -282,29 +282,35 @@ you are testing the thing you will later do to a real machine.
 
 ## 8. Media carrying your own declaration
 
-The media in step 1 installs this project's published image. To hand
-somebody a stick that installs *yours*:
+The media in step 1 installs this project's published image. To make a
+stick that installs *yours*, build the image and then the ISO:
+
+```console
+$ kuma iso
+```
+
+Out comes `iso/bootiso/install.iso`, written the same way as step 1. It
+carries your image, so installing does not download it. It uses
+Fedora's Anaconda installer instead of `kuma install`, has no desktop to
+try first, is about a gigabyte larger than live media, and needs sudo to
+build.
+
+Live media, like step 1's, downloads the image it installs:
 
 ```console
 $ kuma iso --live
 ```
 
-Out comes `iso/KUMA.iso`, around 1.8 GB, written the same way as step 1.
-
-One thing decides whether it installs what you meant. Installing pulls
-an image from a registry, so media built from a local `kuma build`
-cannot install that build: `localhost/kuma` means nothing to the machine
-being installed, and kuma installs its published image instead, saying
-so before it starts. Push your image to a registry first and the media
-installs yours, or name it at install time:
+Out comes `iso/KUMA.iso`, around 1.8 GB. **Built from a local image, it
+boots your system but installs this project's published one.** The new
+machine cannot download an image that is only on yours. kuma says so
+when it builds the media and again before it installs. For live media
+that installs your image, push the image to a registry and build the
+media with its name there as `--tag`, or name it at install time:
 
 ```console
 $ kuma install --image ghcr.io/<owner>/kuma:<tag>
 ```
-
-`kuma iso` without `--live` builds traditional Anaconda installer media
-instead. That is deprecated. It is about a gigabyte larger, and it needs sudo. Use it if you
-want Fedora's familiar installer screens.
 
 A `[user]` in the declaration rides into the media as a real account and
 password hash, so build shareable media from a declaration without one.

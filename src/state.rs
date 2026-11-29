@@ -1012,8 +1012,9 @@ fn classify(obs: &Observed) -> Snapshot {
                 actions.push(Action::new("vm", "kuma vm", "boot the image in a QEMU VM"));
                 actions.push(Action::new(
                     "iso",
-                    "kuma iso --live",
-                    "build an installer ISO for real hardware",
+                    // Not --live: that cannot install a local build.
+                    "kuma iso",
+                    "build an ISO that installs this image on real hardware",
                 ));
             }
             MachineFact::Kuma { .. } => {}
