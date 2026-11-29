@@ -7,6 +7,13 @@ disks again, restores that pick the right backup, and a smaller image.
 
 **Before you update:**
 
+- **The desktop's Update button does not install this release.** It
+  updates Fedora's packages and keeps the kuma and the bunker you have.
+  Run `kuma upgrade --yes` in a terminal, without `sudo`, and restart.
+  Then `kuma --version` should say 45.9.0. Later releases need the same
+  command, so `kuma upgrade --check` says when there is one. `kuma
+  upgrade` doesn't cover machines without a desktop: build the image
+  with the new kuma instead.
 - **Tailscale, Trayscale and `git-core-doc` leave the niri example.** A
   machine that follows the published niri image without its own
   declaration loses all three. The COSMIC example drops Trayscale and
@@ -115,6 +122,11 @@ disks again, restores that pick the right backup, and a smaller image.
   `unknown`. `current` is unchanged.
 - **Under `sudo`, kuma finds your declaration** when root has none, and
   says so. It is now used before `./kuma.toml`. `--config` still wins.
+- **The desktop's Update button uses your declaration too**, if you are
+  an admin. It used to build the image's copy and leave out your
+  changes. Clicking it now applies the ones you have saved, as `kuma
+  update --yes` does. Nobody else's declaration is used, even if an
+  admin types the password.
 - **`add`, `remove` and `capture` replace `kuma.toml` in one step** where
   they can, and keep its owner and mode. `remove` takes a name out of
   every list.

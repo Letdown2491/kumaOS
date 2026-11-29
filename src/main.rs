@@ -1316,9 +1316,10 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|base| base.join("kuma/kuma.toml"));
     let implicit = explicit.is_none();
-    // Under sudo that is root's home, and the declaration is in the home
-    // of whoever ran it. `sudo kuma backup` is how the docs say to run
-    // it, and it read the image's copy instead of the one being edited.
+    // Under sudo or pkexec that is root's home, and the declaration is
+    // in the home of whoever ran it. `sudo kuma backup` is how the docs
+    // say to run it, and the desktop's update button uses pkexec. Both
+    // read the image's copy instead of the one being edited.
     let theirs = match &xdg {
         _ if !implicit => None,
         Some(path) if present(path) => None,
@@ -1327,7 +1328,7 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
     let theirs = theirs.filter(|path| present(path));
     let (resolved, shadowed) = resolve_config_against(explicit, &cwd, theirs.clone().or(xdg));
     if theirs.as_ref() == Some(&resolved) {
-        eprintln!("note: running under sudo, using {}", resolved.display());
+        eprintln!("note: running as root, using {}", resolved.display());
     }
     if let Some(shadowed) = shadowed {
         eprintln!(
@@ -1363,14 +1364,51 @@ fn resolve_config(explicit: Option<PathBuf>) -> PathBuf {
     resolved
 }
 
-/// The home of whoever ran sudo. None when this is not root under sudo,
-/// where HOME already answers.
+/// Who ran kuma as root, by what sudo or pkexec left in the environment.
+#[derive(Debug, PartialEq)]
+enum Caller {
+    Sudo(String),
+    Pkexec(String),
+}
+
+fn caller(sudo_user: Option<String>, pkexec_uid: Option<String>) -> Option<Caller> {
+    if let Some(name) = sudo_user.filter(|name| !name.is_empty() && name != "root") {
+        return Some(Caller::Sudo(name));
+    }
+    let uid: u32 = pkexec_uid?.parse().ok()?;
+    (uid != 0).then(|| Caller::Pkexec(uid.to_string()))
+}
+
+/// Whether `id -nG` lists the group polkit and sudo take as admins.
+fn lists_wheel(groups: &str) -> bool {
+    groups.split_whitespace().any(|group| group == "wheel")
+}
+
+/// The home of whoever ran kuma through sudo or pkexec. None when this
+/// is not root, where HOME already answers.
+///
+/// sudo only runs for somebody trusted to be root. pkexec names whoever
+/// asked, and an admin may be the one who typed the password. A
+/// declaration decides what runs as root, so through pkexec only an
+/// admin's is used. For anybody else this is None, and root's
+/// declaration or the image's stands.
+///
+/// This is only for finding the declaration. `invoking_user_env` is
+/// about which podman store holds a build, and under pkexec that is
+/// root's.
 fn invoking_home() -> Option<PathBuf> {
     if unsafe { libc::geteuid() } != 0 {
         return None;
     }
-    let user = std::env::var("SUDO_USER").ok().filter(|name| !name.is_empty() && name != "root")?;
-    let record = host_output(&["getent", "passwd", "--", &user]).ok()?;
+    let who = caller(std::env::var("SUDO_USER").ok(), std::env::var("PKEXEC_UID").ok())?;
+    let (Caller::Sudo(key) | Caller::Pkexec(key)) = &who;
+    let record = host_output(&["getent", "passwd", "--", key]).ok()?;
+    if matches!(who, Caller::Pkexec(_)) {
+        let name = record.split(':').next().filter(|name| !name.is_empty())?;
+        if !lists_wheel(&host_output(&["id", "-nG", "--", name]).ok()?) {
+            return None;
+        }
+    }
     let (home, _) = passwd_home_uid(&record).ok()?;
     Some(PathBuf::from(home))
 }
@@ -2404,8 +2442,8 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
                      desktop: {inferred}.\n\n\
                      Run `kuma upgrade --check` to ask the registry (no pull, no build), or \
                      `kuma upgrade --yes` to delta-build this declaration onto the release and \
-                     stage it. Fields the delta compiler cannot carry (an account, a backup, a \
-                     timezone) refuse loudly and say `kuma update`.\n"
+                     stage it. If the declaration changes something a delta can't carry, \
+                     all of it is rebuilt onto the release.\n"
                 );
                 upgrade_preview_response(&inferred, &actions, "delta").print(json, &prose);
                 Ok(())
@@ -6224,6 +6262,24 @@ mod tests {
         assert!(!sudo_note_warrants(true, false, true, true));
         // And everything off stays off.
         assert!(!sudo_note_warrants(false, false, false, false));
+    }
+
+    /// pkexec names who clicked, not who typed the admin password.
+    #[test]
+    fn root_knows_who_ran_it_and_whether_they_are_an_admin() {
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(caller(None, None), None);
+        assert_eq!(caller(some("user"), None), Some(Caller::Sudo("user".into())));
+        assert_eq!(caller(some("user"), some("1001")), Some(Caller::Sudo("user".into())));
+        assert_eq!(caller(None, some("1000")), Some(Caller::Pkexec("1000".into())));
+        assert_eq!(caller(some("root"), some("1000")), Some(Caller::Pkexec("1000".into())));
+        for uid in ["0", "00", "", "user", "-1", "1000:x"] {
+            assert_eq!(caller(None, some(uid)), None, "{uid:?}");
+        }
+
+        assert!(lists_wheel("user wheel\n"));
+        assert!(!lists_wheel("user wheelchair not-wheel\n"));
+        assert!(!lists_wheel(""));
     }
 
     #[test]

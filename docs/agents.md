@@ -173,8 +173,10 @@ to discard, no rollback slot. What an agent needs to know:
 
 Without `--config`, kuma reads `~/.config/kuma/kuma.toml`, falling back
 to `./kuma.toml`. When both exist it uses the first and says so on
-stderr. Under `sudo`, when root has no declaration of its own, the first
-means the one in the home of whoever ran it, and kuma names it on stderr. Neither is ever created implicitly. With no
+stderr. Under `sudo` or `pkexec`, when root has no declaration of its own,
+the first means the one in the home of whoever ran it, and kuma names it
+on stderr. Through `pkexec`, only an admin's (`wheel`) is used: the person
+who asked may not be the one who typed the password. Neither is ever created implicitly. With no
 working copy at all, read-only commands fall back to the machine's baked
 declaration, so an ISO-installed machine can `kuma update --yes` without
 ever creating a file; editing is what requires one.
