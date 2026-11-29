@@ -625,8 +625,8 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 if !confirm {
                     return Response::Ok(OkResponse::DestroyDryRun {
                         ok: true,
-                        would: "delete the vault from the keyring; the key is \
-                                unrecoverable afterwards"
+                        would: "delete the vault from the keyring and unpair every \
+                                app; the key is unrecoverable afterwards"
                             .into(),
                     });
                 }
@@ -635,7 +635,13 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 // deleted is answering with a dead identity.
                 self.teardown_bunker();
                 match self.vault.destroy().await {
-                    Ok(()) => Response::Ok(OkResponse::Destroy { ok: true }),
+                    Ok(()) => {
+                        self.engine.forget_pairings();
+                        Response::Ok(OkResponse::Destroy { ok: true })
+                    }
+                    // The vault may still be there, and the pairings
+                    // are still its. If it did go, the next identity
+                    // is a new one and binding forgets them.
                     Err(e) => err_response(e),
                 }
             }
@@ -970,6 +976,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             self.inbound.clone(),
             self.status_tx.clone(),
         ));
+        // Before the list is read below: another identity's pairings
+        // must not be seeded into this one.
+        self.engine.bind_identity(&pubkey);
         let mut bunker = Bunker::new(keys, self.vault.outstanding());
         bunker.with_replay(std::mem::take(&mut self.replay));
         // The persisted pairings ride in: a fresh session set is not
@@ -1496,6 +1505,180 @@ mod tests {
             daemon.execute_bunker_event(ask, Decision::Allow).is_none(),
             "the new identity answered a request made to the old one"
         );
+    }
+
+    const SETUP: &str = r#"{"cmd":"setup","mode":{"how":"generate"}}"#;
+    const DESTROY: &str = r#"{"cmd":"destroy","confirm":true}"#;
+
+    async fn say(daemon: &mut Daemon<std::sync::Arc<MemoryStore>>, line: &str) {
+        let answer = encode(&daemon.handle(decode(line).unwrap()).await);
+        assert!(answer.contains("\"ok\":true"), "{line}: {answer}");
+    }
+
+    fn import_of(key: &SecretKey) -> String {
+        format!(r#"{{"cmd":"setup","mode":{{"how":"import","secret":"{}"}}}}"#, key.to_secret_hex())
+    }
+
+    /// A daemon over a real state dir, and a trusted app paired to it.
+    fn daemon_over(
+        store: &std::sync::Arc<MemoryStore>,
+        dir: &std::path::Path,
+    ) -> Daemon<std::sync::Arc<MemoryStore>> {
+        Daemon::new(Vault::new(store.clone()), Vec::new(), Some(dir.to_path_buf())).0
+    }
+
+    fn pair_trusted(daemon: &Daemon<std::sync::Arc<MemoryStore>>) -> PublicKey {
+        let app = Keys::generate().public_key();
+        daemon.engine.pair_with_metadata(&app, None, None, None, None);
+        daemon.engine.set_level(&app.to_string(), super::super::policy::Level::Trust).unwrap();
+        app
+    }
+
+    #[tokio::test]
+    async fn destroy_takes_the_pairings_even_when_the_same_key_returns() {
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let key = SecretKey::generate();
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, &import_of(&key)).await;
+        let app = pair_trusted(&daemon);
+        say(&mut daemon, DESTROY).await;
+        assert!(daemon.engine.apps().is_empty(), "destroy kept a pairing");
+
+        say(&mut daemon, &import_of(&key)).await;
+        assert!(!daemon.bunker.as_ref().unwrap().is_paired(&app));
+        // And on disk: a restart must not bring it back.
+        drop(daemon);
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(daemon.engine.apps().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_new_identity_after_a_lost_keyring_inherits_no_pairing() {
+        for restart in [true, false] {
+            let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+            let mut daemon = daemon_over(&store, dir.path());
+            say(&mut daemon, SETUP).await;
+            let app = pair_trusted(&daemon);
+            let revoked = pair_trusted(&daemon);
+            daemon.engine.revoke(&revoked.to_string());
+
+            // The keyring is reset under the daemon: no destroy ran.
+            store.remove().await.unwrap();
+            if restart {
+                daemon = daemon_over(&store, dir.path());
+            } else {
+                daemon.vault = Vault::new(store.clone());
+            }
+            say(&mut daemon, SETUP).await;
+
+            let bunker = daemon.bunker.as_ref().unwrap();
+            assert!(!bunker.is_paired(&app) && !bunker.is_paired(&revoked));
+            let apps = daemon.engine.apps();
+            assert_eq!(apps.len(), 1, "only the revoked app stays");
+            assert_eq!(apps[0].pubkey, revoked.to_string());
+            assert!(apps[0].revoked_at.is_some(), "and it stays revoked");
+            // Un-revoking must not hand back what it held before.
+            assert_eq!(apps[0].level, super::super::policy::Level::Ask);
+            assert!(daemon.engine.log().iter().any(|e| e.app == app.to_string()
+                && e.method == "identity"
+                && e.verdict == "removed"));
+
+            // The next start finds the same identity and changes nothing.
+            let kept = pair_trusted(&daemon);
+            drop(daemon);
+            let mut daemon = daemon_over(&store, dir.path());
+            daemon.startup_unlock().await.unwrap();
+            assert!(daemon.bunker.as_ref().unwrap().is_paired(&kept));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_same_key_after_a_lost_keyring_keeps_its_pairings() {
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let key = SecretKey::generate();
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, &import_of(&key)).await;
+        let app = pair_trusted(&daemon);
+        store.remove().await.unwrap();
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, &import_of(&key)).await;
+        assert!(daemon.bunker.as_ref().unwrap().is_paired(&app));
+    }
+
+    #[tokio::test]
+    async fn an_upgrade_ties_the_pairings_to_the_key_it_finds() {
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, SETUP).await;
+        let app = pair_trusted(&daemon);
+        drop(daemon);
+        // What an older version leaves: pairings, and no identity file.
+        // It must also be able to read what this one writes.
+        std::fs::remove_file(dir.path().join("identity")).expect("the identity is recorded");
+        let text = std::fs::read_to_string(dir.path().join("apps.json")).unwrap();
+        serde_json::from_str::<Vec<super::super::policy::Paired>>(&text).expect("a plain list");
+
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(daemon.bunker.as_ref().unwrap().is_paired(&app), "the upgrade kept the app");
+        assert!(dir.path().join("identity").exists(), "and recorded the identity");
+        drop(daemon);
+
+        // A file that names no key cannot vouch for anyone.
+        std::fs::write(dir.path().join("identity"), "garbage").unwrap();
+        let mut daemon = daemon_over(&store, dir.path());
+        daemon.startup_unlock().await.unwrap();
+        assert!(!daemon.bunker.as_ref().unwrap().is_paired(&app));
+    }
+
+    #[tokio::test]
+    async fn a_destroyed_identity_takes_its_approvals_and_prompts_with_it() {
+        use super::super::bunker::{Decision, Gate};
+        use nostr::nips::nip46::NostrConnectMethod;
+        let (dir, store) = (tempfile::tempdir().unwrap(), Default::default());
+        let key = SecretKey::generate();
+        let mut daemon = daemon_over(&store, dir.path());
+        say(&mut daemon, &import_of(&key)).await;
+        let app = Keys::generate().public_key();
+        let pair = |daemon: &Daemon<_>| {
+            daemon.engine.pair_with_metadata(&app, None, None, None, None);
+        };
+        let ask = |daemon: &Daemon<_>, method: NostrConnectMethod| {
+            let engine = daemon.engine.clone();
+            tokio::spawn(async move { engine.decide(&app, &method, &[]).await })
+        };
+        let prompted = |daemon: &Daemon<_>| {
+            let engine = daemon.engine.clone();
+            async move {
+                for _ in 0..200 {
+                    if let Some(prompt) = engine.prompts().first() {
+                        return prompt.id.clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                panic!("no prompt was queued");
+            }
+        };
+
+        pair(&daemon);
+        let first = ask(&daemon, NostrConnectMethod::GetPublicKey);
+        let id = prompted(&daemon).await;
+        daemon.engine.approve(&id, Some(Duration::from_secs(3600))).unwrap();
+        assert!(matches!(first.await.unwrap(), Decision::Allow));
+        let waiting = ask(&daemon, NostrConnectMethod::Ping);
+        prompted(&daemon).await;
+
+        say(&mut daemon, DESTROY).await;
+        assert!(daemon.engine.prompts().is_empty(), "a prompt outlived its identity");
+        assert!(matches!(waiting.await.unwrap(), Decision::Deny(_)));
+
+        // The same key and the same app, and still it has to ask.
+        say(&mut daemon, &import_of(&key)).await;
+        pair(&daemon);
+        let again = ask(&daemon, NostrConnectMethod::GetPublicKey);
+        prompted(&daemon).await;
+        again.abort();
     }
 
     /// A relay that accepts connections and never says a word, so the

@@ -228,6 +228,10 @@ pub struct LogEntry {
 #[derive(Default)]
 struct Inner {
     apps: Vec<Paired>,
+    /// The identity `apps` was paired to, as its file had it. `None`
+    /// when there is no file: a new machine, or one whose pairings an
+    /// older version wrote.
+    identity: Option<String>,
     prompts: Vec<(String, Prompt)>,
     /// `{pubkey}:{method}` until unix-seconds — the remembered answers,
     /// an hour at most by construction of the verb.
@@ -338,6 +342,7 @@ impl Engine {
             flush_wake: Arc::new(std::sync::Condvar::new()),
         };
         engine.load_apps();
+        engine.load_identity();
         engine.load_log();
         engine.tighten_legacy_state();
         // The batched writes' clock. Spawned only when there is a state
@@ -495,6 +500,99 @@ impl Engine {
 
     fn persist_apps(&self, inner: &mut Inner) {
         persist_apps_at(&self.state_path, inner);
+    }
+
+    /// The identity's file. Not a field in apps.json: an older version
+    /// after a rollback reads that as a plain list, and would take any
+    /// other shape for no pairings and write over it.
+    fn identity_file(&self) -> Option<PathBuf> {
+        self.state_path.as_ref().map(|dir| dir.join("identity"))
+    }
+
+    fn load_identity(&self) {
+        let Some(file) = self.identity_file() else { return };
+        let identity = match std::fs::read_to_string(&file) {
+            Ok(text) => Some(text.trim().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // A file that cannot be read vouches for nobody. The empty
+            // name matches no key, so the pairings are not trusted.
+            Err(e) => {
+                eprintln!("kuma-nostrd: cannot read {file:?}: {e}");
+                Some(String::new())
+            }
+        };
+        self.inner.lock().expect("the policy lock").identity = identity;
+    }
+
+    /// Tie the pairings to the identity being armed. They were a
+    /// person's decisions about one key, so a different key starts
+    /// without them, however the old one went: a destroy, or a keyring
+    /// that was reset. With no identity recorded they are taken as this
+    /// key's, which is what an upgrade finds.
+    pub fn bind_identity(&self, identity: &PublicKey) {
+        let mut inner = self.inner.lock().expect("the policy lock");
+        let hex = identity.to_string();
+        if inner.identity.as_deref() == Some(hex.as_str()) {
+            return;
+        }
+        let saved = match inner.identity {
+            Some(_) => self.forget_locked(&mut inner, "the bunker has a new identity"),
+            None => true,
+        };
+        inner.identity = Some(hex.clone());
+        // The list goes to disk first. Were the new name there beside
+        // the old list, the next start would trust it, so if the list
+        // did not save, the old name stays and that start forgets it.
+        let Some(file) = self.identity_file().filter(|_| saved) else { return };
+        if let Err(e) = write_private(&file, &hex) {
+            eprintln!("kuma-nostrd: cannot write {file:?}: {e}");
+        }
+    }
+
+    /// The destroy verb's half: everything decided about the identity
+    /// goes with it, so even the same key imported again starts clean.
+    pub fn forget_pairings(&self) {
+        let mut inner = self.inner.lock().expect("the policy lock");
+        self.forget_locked(&mut inner, "the bunker's identity was destroyed");
+    }
+
+    /// Unpair every app, and drop the remembered answers and waiting
+    /// prompts (a dropped prompt denies its asks). A revoked app stays
+    /// revoked, because that was the person's word about the app, but
+    /// at Ask: un-revoking it must not bring back its old level. The
+    /// log stays. Answers whether the list reached the disk.
+    fn forget_locked(&self, inner: &mut Inner, why: &str) -> bool {
+        let gone: Vec<String> = inner
+            .apps
+            .iter()
+            .filter(|p| p.revoked_at.is_none())
+            .map(|p| p.pubkey.clone())
+            .collect();
+        inner.apps.retain(|p| p.revoked_at.is_some());
+        for revoked in &mut inner.apps {
+            revoked.level = Level::Ask;
+        }
+        inner.remembered.clear();
+        inner.prompts.clear();
+        for app in gone {
+            self.record_log(
+                inner,
+                LogEntry {
+                    at: unix_now(),
+                    app,
+                    method: "identity".into(),
+                    summary: why.into(),
+                    verdict: "removed".into(),
+                    note: false,
+                },
+            );
+        }
+        // Dirty first: a write that fails leaves it set, and the
+        // flusher tries again.
+        inner.apps_dirty = true;
+        self.persist_apps(inner);
+        self.flush_wake.notify_all();
+        self.state_path.is_none() || !inner.apps_dirty
     }
 
     /// Pair an app, or find it already paired. The default level is

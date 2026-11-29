@@ -82,7 +82,8 @@ enum Command {
         #[arg(long = "for")]
         for_app: Option<String>,
     },
-    /// Delete the vault. The key is unrecoverable afterwards.
+    /// Delete the vault and unpair every app. The key is unrecoverable
+    /// afterwards.
     Destroy {
         /// Carry the flag; without it this is a dry run.
         #[arg(long)]
