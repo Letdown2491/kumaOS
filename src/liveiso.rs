@@ -96,9 +96,9 @@ mount_program = \"/usr/bin/fuse-overlayfs\"
 /// The Zen that live desktops carry. Nothing updates it on the media,
 /// so move both lines before every release that publishes an ISO. Check
 /// the digest against the one GitHub lists for the release asset.
-pub const ZEN_PIN_VERSION: &str = "1.24.3b";
+pub const ZEN_PIN_VERSION: &str = "1.25b";
 pub const ZEN_TARBALL_SHA256: &str =
-    "dde4b4e44002128c2ff3efc56074e671c24effe56fd192ab2eee3972541e1a2d";
+    "22190b923a53ef564d2372eb03855f327c73612b827dfa9f0a2f958611efaefd";
 
 pub const LIVE_ZEN_DESKTOP: &str = "\
 [Desktop Entry]
@@ -412,7 +412,8 @@ kver="$(ls "$rootfs/usr/lib/modules")"
 # the ISO from 1.80 GB to 2.11 GB and over the release-asset budget;
 # measured, not estimated, on the niri image of 2026-08-27.
 # zstd at 19 because this number is the ISO's size: the whole point of
-# the exercise is fitting under a 2 GB release asset cap.
+# the exercise is fitting under a 2 GB release asset cap. 1M blocks,
+# because the default 128K came out 85 MB bigger on the 45.9.0 image.
 #
 # -e goes LAST and takes every pattern, because mksquashfs treats every
 # remaining argument as an exclude pattern once it sees -e. Writing it
@@ -431,7 +432,7 @@ kver="$(ls "$rootfs/usr/lib/modules")"
 # live media gets away with -all-root because it creates its liveuser at
 # boot on the writable overlay rather than baking one into the image.
 mksquashfs "$rootfs" "$work/iso-root/LiveOS/squashfs.img" \
-    -noappend -comp zstd -Xcompression-level 19 \
+    -noappend -comp zstd -Xcompression-level 19 -b 1M \
     -e sysroot ostree \
        "usr/lib/modules/$kver/initramfs.img" \
        "usr/lib/modules/$kver/vmlinuz"
@@ -874,7 +875,7 @@ mod tests {
     fn the_squashfs_excludes_the_deployment_machinery() {
         let script = super::BUILD_ISO_SCRIPT;
         assert!(script.contains("-e sysroot ostree"));
-        assert!(script.contains("-comp zstd -Xcompression-level 19"));
+        assert!(script.contains("-comp zstd -Xcompression-level 19 -b 1M"));
         let comp = script.find("-comp zstd").unwrap();
         let exclude = script.find("-e sysroot").unwrap();
         assert!(comp < exclude, "-e must come last or it eats the compressor flags");
