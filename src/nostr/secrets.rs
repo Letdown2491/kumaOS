@@ -13,15 +13,18 @@
 //! file descriptor for the hardened unit to justify.
 //!
 //! PAM unlocks the login collection at greetd with the typed password. A
-//! fingerprint sign-in has none to give it, so [`wait_for_unlock`] can ask
+//! fingerprint sign-in has none to give it, so [`UnlockWait`] can ask
 //! for it, with the keyring's own prompt: the password never passes through
 //! here. Nothing else prompts. Any other reply that arrives as a prompt path
 //! instead of a real object is an error.
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
+use zbus::export::futures_core::Stream;
+use zbus::proxy::SignalStream;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
 const SERVICE: &str = "org.freedesktop.secrets";
@@ -205,43 +208,95 @@ pub(crate) async fn collection_locked() -> Result<bool> {
     default_collection_locked(&conn).await
 }
 
-/// Show the keyring's own password prompt for the default collection.
-/// It belongs to this connection.
-async fn ask_to_unlock(conn: &Connection) -> Result<()> {
-    let collection = default_collection(conn).await?;
-    let service = service_proxy(conn).await?;
-    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service
-        .call("Unlock", &(vec![collection],))
-        .await
-        .context("cannot ask the keyring to unlock")?;
-    // "/" here means it needed no prompt.
-    if prompt.as_str() != "/" {
-        let proxy = Proxy::new(conn, SERVICE, prompt.as_ref(), PROMPT_IFACE)
-            .await
-            .context("cannot address the keyring's prompt")?;
-        let () = proxy.call("Prompt", &("",)).await.context("cannot show the keyring's prompt")?;
-    }
-    Ok(())
+/// A wait for the default collection to be unlocked, by anything. It has
+/// one connection throughout, so a long wait does not keep opening new
+/// ones, and because a prompt needs the one that showed it.
+pub(crate) struct UnlockWait {
+    conn: Connection,
+    prompt: Option<ShownPrompt>,
 }
 
-/// Wait until the default collection is unlocked, by anything. Answers
-/// false once `wanted` does. With `ask`, the password prompt shows once.
-/// Canceling it only leaves the wait. One connection throughout, both
-/// for the prompt and so a long wait does not keep opening new ones.
-pub(crate) async fn wait_for_unlock(ask: bool, wanted: impl Fn() -> bool) -> Result<bool> {
-    let conn = connect().await?;
-    if ask && wanted() && default_collection_locked(&conn).await? {
-        if let Err(e) = ask_to_unlock(&conn).await {
-            eprintln!("kuma-nostrd: {e:#}");
+/// A prompt on the screen: its `Completed` signal, and the unique bus name
+/// of the keyring that is showing it.
+struct ShownPrompt {
+    completed: SignalStream<'static>,
+    keyring: String,
+}
+
+impl UnlockWait {
+    pub(crate) async fn start() -> Result<Self> {
+        Ok(Self { conn: connect().await?, prompt: None })
+    }
+
+    /// Answers true when the collection is unlocked, and false once
+    /// `wanted` does. A locked one shows the password prompt if `may_ask`
+    /// says so, and that is asked only then. Canceling the prompt only
+    /// leaves the wait.
+    pub(crate) async fn unlocked(
+        &mut self,
+        may_ask: impl FnOnce() -> bool,
+        wanted: impl Fn() -> bool,
+    ) -> Result<bool> {
+        if wanted() && default_collection_locked(&self.conn).await? && may_ask() {
+            if let Err(e) = self.ask().await {
+                eprintln!("kuma-nostrd: {e:#}");
+            }
+        }
+        while wanted() {
+            if !default_collection_locked(&self.conn).await? {
+                return Ok(true);
+            }
+            tokio::time::sleep(UNLOCK_BEAT).await;
+        }
+        Ok(false)
+    }
+
+    /// Show the keyring's own password prompt.
+    async fn ask(&mut self) -> Result<()> {
+        let collection = default_collection(&self.conn).await?;
+        let service = service_proxy(&self.conn).await?;
+        let (_, path): (Vec<OwnedObjectPath>, OwnedObjectPath) = service
+            .call("Unlock", &(vec![collection],))
+            .await
+            .context("cannot ask the keyring to unlock")?;
+        // "/" here means it needed no prompt.
+        if path.as_str() == "/" {
+            return Ok(());
+        }
+        let keyring = keyring_owner(&self.conn).await?;
+        let prompt = Proxy::new(&self.conn, SERVICE, path, PROMPT_IFACE)
+            .await
+            .context("cannot address the keyring's prompt")?;
+        let completed =
+            prompt.receive_signal("Completed").await.context("cannot follow the prompt")?;
+        // Kept even if the call fails: the prompt may be up anyway.
+        self.prompt = Some(ShownPrompt { completed, keyring });
+        prompt.call("Prompt", &("",)).await.context("cannot show the keyring's prompt")
+    }
+
+    /// Stay connected until the prompt is answered or canceled. When its
+    /// caller is gone, gnome-keyring 51 finishes a prompt with objects it
+    /// has already freed. Its `Dismiss` is no way out: it leaves the
+    /// window up. A keyring that stopped took its prompt with it.
+    pub(crate) async fn finish(mut self) {
+        let Some(mut prompt) = self.prompt.take() else { return };
+        loop {
+            let completed =
+                std::future::poll_fn(|cx| Pin::new(&mut prompt.completed).poll_next(cx));
+            if tokio::time::timeout(UNLOCK_BEAT, completed).await.is_ok()
+                || keyring_owner(&self.conn).await.ok().as_ref() != Some(&prompt.keyring)
+            {
+                return;
+            }
         }
     }
-    while wanted() {
-        if !default_collection_locked(&conn).await? {
-            return Ok(true);
-        }
-        tokio::time::sleep(UNLOCK_BEAT).await;
-    }
-    Ok(false)
+}
+
+/// The unique bus name of the running keyring.
+async fn keyring_owner(conn: &Connection) -> Result<String> {
+    let bus = zbus::fdo::DBusProxy::new(conn).await.context("cannot address the session bus")?;
+    let name = SERVICE.try_into().context("naming the Secret Service")?;
+    Ok(bus.get_name_owner(name).await.context("the keyring is not running")?.to_string())
 }
 
 /// Write the payload, replacing whatever was there.

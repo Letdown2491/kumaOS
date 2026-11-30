@@ -403,8 +403,8 @@ pub struct Daemon<S: super::vault::SecretStore> {
     /// keep-alive. Requests do not reset it: the switch's question is
     /// whether a person is present, not whether an app is talking.
     last_activity: std::time::Instant,
-    /// Started locked because the keyring was, so the signer unlocks when
-    /// the keyring does. Any unlock ends the wait, and so does any lock:
+    /// Started locked, and the keyring was not known to be open, so the
+    /// signer unlocks when the keyring does. Any unlock ends the wait, and so does any lock:
     /// opening the keyring later must not undo one.
     waiting: bool,
 }
@@ -1055,8 +1055,9 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             }
         }
         // A fingerprint sign-in gives the keyring no password, so it
-        // stays locked until somebody types one.
-        self.waiting = self.vault.keyring_locked().await == Some(true);
+        // stays locked until somebody types one. No answer is worth the
+        // wait too: a keyring that crashed comes back locked.
+        self.waiting = self.vault.keyring_locked().await != Some(false);
         Err(last.expect("the loop runs at least once"))
     }
 
@@ -1089,7 +1090,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             daemon.engine.has_identity()
         };
         let session = std::env::var("NIRI_SOCKET").unwrap_or_default();
-        let mut ask = has_identity && first_ask(asked, &session);
+        let asked = asked.to_path_buf();
         let daemon = std::sync::Arc::clone(daemon);
         Some(std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -1102,28 +1103,29 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             let wanted = || daemon.lock().expect("the daemon lock").waiting;
             let mut failures = 0;
             while wanted() && failures < 3 {
-                let waited = runtime.block_on(super::secrets::wait_for_unlock(ask, wanted));
-                ask = false;
-                match waited {
-                    Ok(false) => return,
-                    Ok(true) => {
+                // A keyring that cannot be reached may be restarting.
+                if let Ok(mut wait) = runtime.block_on(super::secrets::UnlockWait::start()) {
+                    let may_ask = || has_identity && first_ask(&asked, &session);
+                    if let Ok(true) = runtime.block_on(wait.unlocked(may_ask, wanted)) {
                         let mut daemon = daemon.lock().expect("the daemon lock");
                         match runtime.block_on(daemon.late_unlock()) {
                             Ok(Some(npub)) => {
-                                eprintln!("kuma-nostrd: the keyring opened, bunker live as {npub}");
-                                return;
+                                eprintln!("kuma-nostrd: the keyring opened, bunker live as {npub}")
                             }
-                            Ok(None) => return,
+                            Ok(None) => {}
                             Err(e) => {
                                 failures += 1;
                                 eprintln!("kuma-nostrd: still locked: {e:#}");
                             }
                         }
                     }
-                    // The keyring's daemon may be restarting.
-                    Err(_) => {}
+                    // After the daemon's lock is dropped: this can wait on
+                    // a person.
+                    runtime.block_on(wait.finish());
                 }
-                std::thread::sleep(super::secrets::UNLOCK_BEAT);
+                if wanted() {
+                    std::thread::sleep(super::secrets::UNLOCK_BEAT);
+                }
             }
         }))
     }
@@ -2589,6 +2591,7 @@ mod tests {
     struct Keyring {
         store: std::sync::Arc<MemoryStore>,
         locked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        crashed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Keyring {
@@ -2614,7 +2617,8 @@ mod tests {
             self.store.remove().await
         }
         async fn keyring_locked(&self) -> Option<bool> {
-            Some(self.is_locked())
+            let crashed = self.crashed.load(std::sync::atomic::Ordering::SeqCst);
+            (!crashed).then(|| self.is_locked())
         }
     }
 
@@ -2672,7 +2676,17 @@ mod tests {
         assert!(!daemon.waiting);
     }
 
-    /// Only a locked keyring is worth waiting for. An account with no
+    #[tokio::test]
+    async fn a_keyring_that_cannot_answer_is_waited_for() {
+        let keyring = Keyring::default();
+        keyring.set_locked(true);
+        keyring.crashed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut daemon = Daemon::new(Vault::new(keyring), vec![], None).0;
+        daemon.startup_unlock_with_retries(1, Duration::ZERO).await.unwrap_err();
+        assert!(daemon.waiting);
+    }
+
+    /// An open keyring is not worth waiting for. An account with no
     /// vault, behind an open one, has nothing to unlock.
     #[tokio::test]
     async fn an_open_keyring_with_no_vault_is_not_waited_for() {
