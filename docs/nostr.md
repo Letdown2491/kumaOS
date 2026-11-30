@@ -200,8 +200,19 @@ $ kuma-nostr destroy --yes
 
 ### If it won't unlock
 
-Run `kuma doctor`. If it says that **the session's keyring itself came up
-locked**, save your work, sign out, and sign in with your password.
+**If you sign in with your fingerprint, type your password when "Unlock
+Login Keyring" appears.** Your key is in your login keyring. Only your
+password can open the keyring, so a fingerprint can't. The signer unlocks
+a few seconds after the keyring opens.
+
+It asks once each time you sign in, and only if you've set up a key. If
+you canceled, you can still open the keyring when another app asks for
+it, and the signer unlocks then too. **If you lock the signer yourself,
+it stays locked.** Opening the keyring doesn't unlock it.
+
+If it still won't unlock, run `kuma doctor`. If it says that **the
+session's keyring itself came up locked**, save your work, sign out, and
+sign in with your password.
 
 If that doesn't work, you can restart the keyring yourself. This can
 interrupt other apps that use saved passwords, so close them first:

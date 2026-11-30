@@ -232,6 +232,12 @@ disks again, restores that pick the right backup, and a smaller image.
   port 443, though 44.12.0's notes said mappings at other paths were
   safe. Now only the one kuma makes is removed: `/` on port 443, to its
   relay. Mappings that were removed have to be added again.
+- **The bunker no longer stays locked after a fingerprint sign-in.** A
+  fingerprint can't open the login keyring, which holds the key. If you
+  have set up a key, you are now asked for your password once each time
+  you sign in. The bunker unlocks when the keyring opens, even if you
+  canceled and another app opens it later. If you lock the bunker, or
+  it locks for inactivity, opening the keyring does not unlock it.
 - **The bunker has enough memory to open its vault.** Its limit is now
   512M. At 256M it could be killed, or swap while it held the key.
 - **A pairing list the bunker can't read is kept.** It used to be

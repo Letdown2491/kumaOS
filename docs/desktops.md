@@ -104,8 +104,10 @@ The localsearch file indexer isn't included because nothing uses it.
 
 It isn't obvious why the desktop needs some of these packages:
 
-- **`gnome-keyring-pam`** opens your saved passwords when you sign in.
-  Without it, apps would keep asking you to unlock them.
+- **`gnome-keyring-pam`** opens your saved passwords when you sign in
+  with your password. Without it, apps would keep asking you to unlock
+  them. A fingerprint can't open them, so you may be asked for your
+  password after you sign in with one.
 - **`fprintd` and `fprintd-pam`** are for fingerprint readers. Fedora's
   sign-in settings also expect them, and log errors if they're missing.
 - **`avahi` and `nss-mdns`** find printers and other devices on your
