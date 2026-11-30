@@ -181,10 +181,6 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
     "slurp",
     // Mod+Print: annotate before sharing (satty is COPR-only)
     "swappy",
-    // the XF86Audio sed that makes room for the shell's media binds also
-    // drops niri's stock playerctl binds; kuma re-adds them, and nothing
-    // else pulls playerctl in now that waybar has left the set
-    "playerctl",
     // automount: the file manager does not own it — udiskie mounts
     // removable media on click and at login, through gvfs, with no
     // per-desktop daemon behind it
@@ -3368,13 +3364,10 @@ read -r _
 /// merge (niri rejects a second binds node) while the stock
 /// wpctl/brightnessctl lines are sed-stripped.
 ///
-/// Two binds left with noctalia and did not come back: `Mod+Ctrl+V`
-/// (clipboard history) and `Mod+Ctrl+W` (wallpaper) opened panels the
-/// kuma-shell does not have. A bind that advertises a dead panel is the
-/// bug `no_bind_names_a_program_the_image_excludes` exists for, so they
-/// are dropped outright — kuma-clipboard-bridge stays for the apps that
-/// use it, the image ships one static wallpaper, and a shell panel for
-/// either is new work, not part of the switch.
+/// `Mod+Ctrl+V` (clipboard history) left with noctalia and did not come
+/// back, because kuma-shell has no such panel. A bind that advertises a
+/// dead panel is the bug `no_bind_names_a_program_the_image_excludes`
+/// exists for. kuma-clipboard-bridge stays for the apps that use it.
 pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when-locked=true hotkey-overlay-title=null { spawn "kuma-shell" "msg" "volume-up"; }
 
     XF86AudioLowerVolume allow-when-locked=true hotkey-overlay-title=null { spawn "kuma-shell" "msg" "volume-down"; }
@@ -3399,7 +3392,9 @@ pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when
 
     Mod+Print hotkey-overlay-title="Screenshot a Region, then Annotate" { spawn "sh" "-c" "grim -g \"$(slurp)\" - | swappy -f -"; }
 
-    Mod+S hotkey-overlay-title="Toggle Kuma Settings menu" { spawn "kuma-shell" "msg" "settings"; }
+    Mod+S hotkey-overlay-title="Toggle Kuma Quick Settings" { spawn "kuma-shell" "msg" "quick-settings"; }
+
+    Mod+Shift+W hotkey-overlay-title="Toggle Kuma Wallpapers" { spawn "kuma-shell" "msg" "settings" "wallpapers"; }
 "#;
 
 /// System-wide default apps: without associations, opening a PDF or a
@@ -3441,8 +3436,9 @@ pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when
 /// image entries follow. video/ogg and the audio types stay
 /// Celluloid's on purpose — the pane plays sound inside a video, but
 /// there is no pane for a bare audio file, and a claim traded for a
-/// no-preview card is a regression, not a flip. What it can play is up
-/// to the image's own FFmpeg: see [`ffmpeg_libs`].
+/// no-preview card is a regression, not a flip. Koguma plays only the
+/// formats on its own list, with the image's FFmpeg: see
+/// [`ffmpeg_libs`].
 ///
 /// text/plain has no entry on purpose: nothing in the image claims it,
 /// so a declared editor wins unopposed, and an entry would only pin an

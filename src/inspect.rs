@@ -2756,7 +2756,7 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
                         "read",
                         "journalctl --user -b -u kuma-shell.service | grep -i idle",
                         "the watcher's failures name their cause; the timeouts themselves \
-                         live in the settings panel (Mod+S) or \
+                         live in Settings (`kuma-shell msg settings`) or \
                          ~/.config/kuma-shell/config.toml's [idle] keys",
                     )),
                 ),

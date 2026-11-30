@@ -19,7 +19,8 @@ your screen may call it `Mod`.
 |---|---|
 | `Super + D` | open the app menu |
 | `Super + T` | open a terminal |
-| `Super + S` | open settings |
+| `Super + S` | open quick settings |
+| `Super + Shift + W` | choose a wallpaper |
 | `Super + Q` | close a window |
 | `Super + Left` or `Right` | go to the window on the left or right |
 | `Super + Ctrl + Left` or `Right` | move the window left or right |
@@ -43,8 +44,9 @@ too.
 
 ## Settings
 
-Press `Super + S` for settings. You can change Wi-Fi, Bluetooth, sound
-and brightness from the top bar.
+Press `Super + S` for quick settings, such as Wi-Fi, Bluetooth, sound
+and brightness. To see every setting, click **All settings** there, or
+run `kuma-shell msg settings` in a terminal.
 
 There are also separate apps for:
 
@@ -144,7 +146,6 @@ It isn't obvious why the desktop needs some of these packages:
 - **`ddcutil`** can control settings on external monitors, such as
   brightness.
 - **`upower`** reports battery levels.
-- **`playerctl`** controls music and videos.
 - **`libnotify`** lets scripts show notifications.
 - **`poppler-utils`** lets Koguma show PDFs.
 - **`spice-vdagent`** lets some virtual machines share the clipboard with

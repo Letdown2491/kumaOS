@@ -670,7 +670,7 @@ mod tests {
         // same deal the goldens are on.
         assert_eq!(
             kumaui_pin(),
-            Some(("7088b9dc690c6bb171c9dfde6de5a14b0cd0e75b".to_string(), "0.11.0".to_string()))
+            Some(("c020a55992654f19c46e0fd8136186534bedd6f8".to_string(), "0.12.0".to_string()))
         );
     }
 
@@ -4098,6 +4098,16 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(NIRI_MEDIA_BINDS.contains("spawn \"kuma-shell\" \"msg\" \"volume-up\""));
         assert!(NIRI_MEDIA_BINDS.contains("spawn \"kuma-shell\" \"msg\" \"brightness-up\""));
         assert!(!NIRI_MEDIA_BINDS.contains("playerctl"));
+        assert!(!NIRI_PACKAGES.contains(&"playerctl"), "the shell controls players itself");
+        // Both need kumaUI 0.12.0, and each is a toggle.
+        for bind in [
+            "Mod+S hotkey-overlay-title=\"Toggle Kuma Quick Settings\" \
+             { spawn \"kuma-shell\" \"msg\" \"quick-settings\"; }",
+            "Mod+Shift+W hotkey-overlay-title=\"Toggle Kuma Wallpapers\" \
+             { spawn \"kuma-shell\" \"msg\" \"settings\" \"wallpapers\"; }",
+        ] {
+            assert!(NIRI_MEDIA_BINDS.contains(bind), "{bind}");
+        }
         assert!(!NIRI_MEDIA_BINDS.contains("kuma-osd"));
         let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
         assert!(out.contains("-e '/XF86Audio/d'"));
@@ -4307,7 +4317,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // do-not-disturb left with mako; the control centre owns it.
         assert!(!NIRI_MEDIA_BINDS.contains("makoctl"), "no daemon behind that key");
         assert!(NIRI_MEDIA_BINDS.contains("kuma-record"));
-        // the XF86Audio sed deletes niri's stock playerctl binds; these
+        // the XF86Audio sed deletes niri's stock media binds; these
         // re-additions ride the bind-splice file, immune to that sed
         assert!(NIRI_MEDIA_BINDS.contains("play-pause"));
         assert!(NIRI_MEDIA_BINDS.contains("swappy"));

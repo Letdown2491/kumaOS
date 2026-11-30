@@ -296,6 +296,17 @@ the image is smaller.
 
 ### Image
 
+- **kumaUI is now 0.12.0.** It adds a quick settings panel and more dock
+  options. The lock screen, notifications and Settings have new looks.
+  Its release notes list everything:
+  https://github.com/Letdown2491/kumaUI/releases/tag/v0.12.0
+- **`Super + S` opens quick settings**, and the new `Super + Shift + W`
+  opens Wallpapers. To see every setting, click **All settings** in quick
+  settings, or run `kuma-shell msg settings`. If `Super + Shift + W`
+  already does something in your `~/.config/niri/local.kdl`, your
+  shortcut still wins.
+- **`playerctl` is gone from niri.** The media keys don't use it. If
+  your own scripts do, add `playerctl` to `rpm`.
 - **The file manager blocks some video formats.** These include ProRes,
   MPEG-1, MPEG-2, WMV and Theora. Videos with TrueHD or WMA sound play
   silently if their video format is allowed. Open these files in another
