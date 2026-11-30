@@ -4393,7 +4393,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         let root = host::for_root()?;
         let script = root.file("enable", &hibernate::enable_script())?;
         let out = root
-            .output(&script, &[&device, &size_mib.to_string(), "/etc/fstab"])
+            .output(&script, &[device.as_str(), &size_mib.to_string(), "/etc/fstab"])
             .context("cannot create the swapfile")?;
         // The script prints the offset on its last line and nothing else
         // on stdout, so this is the offset the kernel has to be told.
