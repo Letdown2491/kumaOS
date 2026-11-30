@@ -148,6 +148,9 @@ packages:
                     # it today — named so the flip is kuma's dependency,
                     # not that luck's.
   - passwd          # password management
+  - cracklib-dicts  # the word list pam_pwquality checks new passwords
+                    # against. libpwquality only recommends it, and
+                    # without it passwd refuses every password.
   - ncurses         # clear, tput, reset: ncurses-base ships terminfo and
                     # ncurses-libs the library, but the commands every
                     # interactive shell assumes live in neither
@@ -495,6 +498,14 @@ mod tests {
         ] {
             assert!(out.contains(&format!("- {pkg}")), "{pkg} left the default firmware set");
         }
+    }
+
+    /// Only root can set a password without the word list. For everyone
+    /// else, `passwd` fails with "error loading dictionary".
+    #[test]
+    fn the_base_can_check_a_new_password() {
+        let out = manifest(&config("schema_version = 1"));
+        assert!(out.lines().any(|l| l.trim_start().starts_with("- cracklib-dicts ")));
     }
 
     /// The composed base must carry plymouth, its two plugins, and a

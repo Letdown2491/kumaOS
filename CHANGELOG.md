@@ -327,6 +327,11 @@ the image is smaller.
 
 ### Fixed
 
+- **People can now change their own password with `passwd`.** It
+  refused every new password with "error loading dictionary", because
+  the image didn't include the word list it checks passwords against
+  (`cracklib-dicts`). It's now included. This didn't affect root or
+  signing in.
 - **Admin prompts are ready for systemd 263.** That version can stop them
   from using the list of wrong passwords, and then even the right
   password fails. They can now write to that list.
