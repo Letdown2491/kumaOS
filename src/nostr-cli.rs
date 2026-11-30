@@ -397,6 +397,12 @@ fn import_line(secret: &str, passphrase: Option<&str>) -> String {
 }
 
 /// Why the daemon refused, if it did.
+/// Text that may have come from an app, without the control codes that
+/// could change what else the terminal shows.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 fn refusal(value: &serde_json::Value) -> Option<String> {
     (value["ok"].as_bool() != Some(true)).then(|| {
         value["error"].as_str().unwrap_or("the daemon refused without saying why").to_string()
@@ -414,7 +420,7 @@ fn app_lines(app: &serde_json::Value) -> String {
         .map(str::to_string)
         .or_else(|| app["url"].as_str().and_then(kuma::nostr::bunker::name_from_url))
         .unwrap_or_else(|| "unnamed app".into());
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    let name = printable(&name);
     let state = if !app["revoked_at"].is_null() {
         "revoked"
     } else if app["needs_uri"].as_bool() == Some(true) {
@@ -483,10 +489,10 @@ fn render(value: &serde_json::Value) -> Result<()> {
                     prompt["id"].as_str().unwrap_or("?"),
                     prompt["app"].as_str().unwrap_or("?"),
                     prompt["method"].as_str().unwrap_or("?"),
-                    prompt["summary"].as_str().unwrap_or("")
+                    printable(prompt["summary"].as_str().unwrap_or(""))
                 );
                 if let Some(detail) = prompt["detail"].as_str() {
-                    println!("    {detail}");
+                    println!("    {}", printable(detail));
                 }
             }
         }

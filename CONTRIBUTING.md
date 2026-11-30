@@ -251,8 +251,10 @@ These don't publish a release or change the image tags people use:
 Use this if the image for a tagged version wasn't published. **If the
 problem was in the workflow, and not in kuma, start `publish.yml` from
 `main`.** A tag uses the workflow from when it was made, without any
-later fixes. Before you start, check that only the workflow has changed
-since the tag.
+later fixes. Everything else has to match the tag, except `scripts/` and
+Markdown files. The `kuma-shell` action has to match too, because it
+chooses which kumaUI goes in the image. If something else has changed,
+`publish.yml` stops before it builds. Release a new version instead.
 
 Before it publishes, it runs `scripts/publish-audit.sh`. This stops the
 image from being published if it finds accounts, a computer name, SSH

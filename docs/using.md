@@ -38,6 +38,13 @@ For a command line tool, use Homebrew:
 $ brew install ripgrep
 ```
 
+**Don't run Homebrew's tools as root.** The first account created on the
+computer (user ID 1000) owns them and can change them, so a changed tool
+could take over the whole system. Root terminals don't set up Homebrew.
+To open one, use `sudo -i` or `su -`, not plain `su`, which can keep your
+account's list of places to look for programs. If you use another account,
+only use Homebrew if you trust the first one.
+
 kumaOS keeps apps you install this way, and updates them with the others.
 
 If you want to get the same apps on your next computer, add them to your
@@ -343,8 +350,8 @@ $ kuma clean
 ### Run a command without access to your files
 
 Some tools run code from the internet when they install packages.
-`kuma run` hides your home folder from them. They can use only the
-project folder you're in:
+`kuma run` hides your files from them, including snapshots. The only
+files of yours they can use are in the project folder you're in:
 
 ```console
 $ cd ~/my-project
@@ -353,8 +360,8 @@ $ kuma run no-home -- npm install
 
 The command can change files in that project, and it can use the
 internet. To block the internet too, use `airlock` instead of `no-home`.
-You can't run this from your home folder itself, or from a folder that
-contains it.
+You can't run this from your home folder itself, a folder that contains
+it, a snapshot, or a system folder such as `/proc`.
 
 ### Use Tab to finish commands
 

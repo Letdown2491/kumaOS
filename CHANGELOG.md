@@ -75,6 +75,71 @@ disks again, restores that pick the right backup, and a smaller image.
   An app that logged out while a request waited could also stop the
   daemon answering. If a thread panics now, the daemon exits and systemd
   restarts it.
+- **`kuma run` shows a command only what it needs.** From 45.1.0 to
+  45.8.0, the command could read other files you can read, such as
+  snapshots of your home folder, and `no-home` could send them over the
+  internet. It now gets the system's programs and settings, Homebrew's
+  programs, and the folder you run it in. Copy anything else it needs
+  into that folder. It also refuses to run in a snapshot or a system
+  folder such as `/proc`.
+- **An app can't hide a Blossom delete behind another action.** kuma
+  looked only at the first action in a request, but signed them all. At
+  Basic, or with a remembered approval, an app could get permission to
+  delete files without asking. At Ask, the prompt could name only the
+  safe action. Now only one download, upload or list can skip the prompt
+  or be remembered. Anything else always asks, unless the app is set to
+  Trust, and the prompt shows every action. In 44.4.0 and 44.5.0, Basic
+  allowed every Blossom action.
+- **An app can't put its own words in an encrypt or decrypt prompt.**
+  The prompt now shows the other person's key only if it's a real one.
+  `kuma-nostr` also removes terminal control codes from prompts.
+- **A relay's redirect follows the rules for relay addresses.** It must
+  use `wss://`. Only a relay on this computer can use `ws://`, and only
+  to send you to another one on this computer.
+- **Writing `kuma.lock` no longer changes its folder's permissions.**
+  With `sudo` and a config file in a folder such as `/etc`, it could
+  stop other programs from using that folder. An existing folder keeps
+  the permissions it has now.
+- **Root no longer runs Homebrew**, either when a terminal opens or for
+  `sudo kuma diff` and `sudo kuma capture`. Homebrew's files belong to
+  the first account (user ID 1000), so from 0.2.0 to 45.8.0 that
+  account, or malware running as it, could change them and wait for root
+  to run them. Until you have updated and restarted, do not open a root
+  terminal or use `sudo` with those two commands on a computer with
+  Homebrew. Other accounts still run Homebrew, so they have to trust the
+  first one. If you changed `/etc/profile.d/kuma-brew.sh` or
+  `/etc/fish/conf.d/kuma-brew.fish`, the update keeps your copy. After
+  you restart, replace it:
+
+  ```console
+  $ sudo cp /usr/etc/profile.d/kuma-brew.sh /etc/profile.d/
+  $ sudo cp /usr/etc/fish/conf.d/kuma-brew.fish /etc/fish/conf.d/
+  ```
+- **`kuma doctor --report` hides the values of apps' environment
+  variables**, which can hold tokens. It used to include them, so check
+  any report you have shared. The variable names still appear.
+- **Errors about `kuma.toml` no longer show password hashes, or quote
+  the file.** They could show a whole line, or a password hash that kuma
+  didn't accept. Since 45.2.0, a mistake in your own `kuma.toml` could
+  put them in the system log, and part of that in `kuma doctor
+  --report`. Errors now say which line or setting is wrong. Check any
+  errors, logs or reports you have shared. If one shows a password, its
+  hash or a token, change that password or token. The update doesn't
+  remove old log entries.
+- **A bad relay address can't add lines to the signer's service file.**
+  Since 44.10.0, an image includes that file even when `[nostr]` is off,
+  but kuma only checks the addresses when it's on. While it's off, bad
+  addresses are now left out of the file.
+- **`sudo kuma doctor` no longer trusts other accounts' niri settings.**
+  From 44.1.0 to 45.8.0, someone with another account could use that
+  file to make it hang or to send hidden control codes to your terminal.
+- **Setting an app's level clears its remembered approvals.** An app you
+  moved to Ask could still use one for up to an hour.
+- **Stopping an image build no longer leaves an AppArmor limit off.**
+  Where `kernel.apparmor_restrict_unprivileged_userns` is on, as on
+  Ubuntu, kuma turns it off while it makes the base. Ctrl+C or a crash
+  could leave it off until you restarted. A small helper now turns it
+  back on, even if kuma is killed.
 - **`nostr` moves to 0.45.8 (#131)**, where NIP-44 checks its MAC in
   constant time. The other compatible dependencies are updated too.
 - **ngit moves to 3.2.0**, which checks the pairing secret a remote
@@ -99,6 +164,10 @@ disks again, restores that pick the right backup, and a smaller image.
   is not a whole disk. Without the error above, installing to a second
   disk of a mounted btrfs would have wiped its signature. A clone of a
   btrfs disk is refused while the original is connected.
+- **Install checks the disk again right before erasing it.** It stops if
+  the disk is now in use, or if its name now belongs to a different
+  disk. It also stops if it can't finish a check. Some failed checks
+  used to count as "no problem".
 - **In a terminal, install asks everything once, shows your answers, and
   starts only when you type `erase`**, even with `--yes`. Without a
   terminal, `--yes` still installs without asking. Without `--yes`, a
@@ -154,6 +223,8 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Commands
 
+- **`kuma doctor` no longer crashes** when several of your own services
+  name programs that are gone. It could since 45.7.3.
 - **`update --yes`, `switch --yes`, `upgrade` and `rollback --yes` stop
   at once on a machine without bootc.**
 - **`upgrade --check --json` gains `status`**: `current`, `behind` or
@@ -217,6 +288,8 @@ disks again, restores that pick the right backup, and a smaller image.
   on top of the release, which could put older scripts back. If it
   cannot upgrade safely, it stops and says what to do. If an earlier
   upgrade left something out, this one puts it back.
+- **Extra accounts can be named `sync` or `keys`.** Since 44.13.0, those
+  names, and ones such as `keys-alex`, could crash a build.
 - **Default apps are ones you have.** On niri, Zen and Celluloid were
   set as default apps even when your `kuma.toml` left them out. Now a
   Flatpak app is only a default if you list it, after a build or an

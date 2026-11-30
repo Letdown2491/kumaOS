@@ -129,7 +129,7 @@ anything in this list.
 |---|---|
 | `packages.rpm` | Fedora, or the package sources in your own `base` |
 | `packages.flatpak` | Flathub, and whoever makes each app |
-| `packages.brew` | Homebrew, and whoever makes each tool. Homebrew is downloaded over HTTPS when the computer first starts, without checking a signature. |
+| `packages.brew` | Homebrew, and whoever makes each tool. Homebrew is downloaded over HTTPS when the computer first starts, without checking a signature. The first account (user ID 1000) owns Homebrew's files and can change its tools, so anyone else who uses them is trusting that account. Terminals run Homebrew when they open, except as root. |
 | `system.base` | whoever publishes that image. Its signature isn't checked unless you've set that up. `kuma.lock` makes later builds use the same image. |
 | `system.ca_certificates` | whoever runs that certificate authority. They could make your computer trust fake versions of secure websites. |
 | `nostr.relays` | whoever runs those relays. They can't read requests, but they can [see some other details](docs/nostr.md#what-relays-can-see). |

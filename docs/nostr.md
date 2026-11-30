@@ -101,6 +101,11 @@ $ kuma-nostr level <app> ask
 When an app asks for something, you'll see a notification. Read the
 request before you approve it. If you don't answer within five minutes,
 it's refused. You can let kuma remember your answer for up to an hour.
+To make it forget an app's remembered answers sooner, set the app's level
+again, even to the same one.
+For Blossom files, it only remembers a request for one download, upload
+or list. Deleting files, or asking for more than one action, always needs
+your approval unless the app is set to Trust.
 
 You can answer from a terminal too:
 
@@ -320,6 +325,15 @@ it through Tailscale. To share it, add `tailscale` to `packages.rpm` and
 `tailscaled.service` to `services.enable`. Then add `serve = true` under
 `[nostr]`. This only changes your own relays. An app that pairs using a
 `nostrconnect://` link can still use the relays in that link.
+
+**The relay on your computer is off by default. Turning it on has a
+privacy risk.** Other accounts on this computer can connect to it.
+Depending on your browser, websites you visit might be able to as well.
+If you share it through Tailscale, so can devices that are allowed to
+reach it. They can't read your requests or get a list of everyone who
+uses the relay. But they can look up public keys they already know, even
+a long list of them, and see which ones are active. **A website could use
+this to work out which Nostr account is yours.**
 
 ### How the signer is protected
 

@@ -22,7 +22,7 @@ use std::path::Path;
 
 /// Write `text` to `file` privately and atomically: created at 0600,
 /// renamed into place, never following a symlink. The nostr state
-/// files and `kuma.lock` both go through this — the lock's digest is
+/// files and, through `write_private_for`, `kuma.lock` — the lock's digest is
 /// interpolated into `FROM name@…`, so a tampered lock is a build
 /// injection, and a lock a reader saw half-written is a rebuild
 /// nobody asked for.
@@ -39,22 +39,28 @@ use std::path::Path;
 /// their bytes are closed. `pub`, not `pub(crate)`: the kuma bin's
 /// lock module is compiled outside this crate and needs it too.
 pub fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
-    write_private_for(file, text, None)
-}
-
-/// `write_private`, handing the file to somebody else. `sudo kuma` works
-/// on the declaration of whoever ran it, and a lock root kept for itself
-/// beside it is one they could not read the next time.
-pub fn write_private_for(
-    file: &Path,
-    text: &str,
-    owner: Option<(u32, u32)>,
-) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
 
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    replace(file, text, 0o600, None)
+}
+
+/// A private file in a folder that isn't kuma's, so the folder keeps its
+/// mode: `sudo kuma --config /etc/kuma.toml` must not close /etc to
+/// everyone else.
+///
+/// The owner is for `sudo kuma`, which works on the declaration of
+/// whoever ran it. They could not read a lock that root kept.
+pub fn write_private_for(
+    file: &Path,
+    text: &str,
+    owner: Option<(u32, u32)>,
+) -> std::io::Result<()> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
     }
     replace(file, text, 0o600, owner)
 }
@@ -182,6 +188,29 @@ mod tests {
         std::fs::hard_link(&real, &other).unwrap();
         super::rewrite(&real, "newer").unwrap();
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "newer");
+    }
+
+    /// kuma.lock goes beside the declaration, which can be in a folder
+    /// other programs use.
+    #[test]
+    fn only_kumas_own_folders_are_made_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let lock = shared.join("kuma.lock");
+        super::write_private_for(&lock, "lock", None).unwrap();
+        assert_eq!(mode(&shared), 0o755);
+        assert_eq!(mode(&lock), 0o600);
+
+        let state = dir.path().join("state");
+        super::write_private(&state.join("apps.json"), "[]").unwrap();
+        assert_eq!(mode(&state), 0o700);
+        assert_eq!(mode(&state.join("apps.json")), 0o600);
     }
 
     /// The hook ends the process it is set in, so the test runs itself

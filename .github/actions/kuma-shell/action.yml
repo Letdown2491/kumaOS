@@ -20,8 +20,8 @@ description: >-
 # the pin is bumped by hand, and the diff is the review. The pin also only
 # resolves once kumaui's main carries it, so bumping means pushing first.
 #
-# No rust-cache here, deliberately. Every caller already runs one at the
-# job level for kuma's own build, and a second instance scoped to the
+# No rust-cache here, deliberately. The release builds must not use one,
+# the test jobs already run one for kuma's own build, and a second scoped to the
 # kumaui workspace is an interaction this repo has never measured; the
 # shell's build is a few minutes cold, which is a price paid for now.
 

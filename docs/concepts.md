@@ -246,17 +246,21 @@ that, add your own settings in `/etc/ssh/sshd_config.d/`.
 
 `kuma run` uses bubblewrap to run a command with:
 
-- A system it can't change.
+- The system's programs and settings, and Homebrew's programs. It can't
+  change them.
 - An empty home folder and an empty `/tmp`, which are deleted when the
   command ends.
+- No snapshots, other drives or other folders.
 - The current folder, which it can read and change.
 - Only a few environment variables: `PATH`, `HOME`, `TERM`, `LANG` and
   proxy settings. It doesn't get the ones that point to your desktop
   session, SSH agent or Nostr signer.
 
 `no-home` lets the command use the internet, and `airlock` doesn't.
-Neither one needs root. kuma won't run this in a folder that contains
-your home folder, because that would let the command see your files.
+Neither one needs root. kuma won't run this in your home folder itself,
+in a folder that contains it, in a snapshot, or in a system folder such
+as `/proc`. That could let the command see your files. To use a project
+from a snapshot, copy it out first.
 
 ## Installing and encryption
 

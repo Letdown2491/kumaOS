@@ -523,10 +523,34 @@ fn connect(w: &RelayWiring) -> Result<RelaySocket> {
     for _ in 0..=MAX_REDIRECTS {
         match connect_once(w, &target, deadline)? {
             Attempt::Open(socket) => return Ok(*socket),
-            Attempt::Redirect(location) => target = location,
+            Attempt::Redirect(location) if may_redirect(&w.url, &location) => target = location,
+            Attempt::Redirect(_) => {
+                return Err(anyhow!("the relay redirected to an address that isn't allowed"))
+            }
         }
     }
     Err(anyhow!("the relay redirected more than {MAX_REDIRECTS} times"))
+}
+
+/// Whether the relay at `from`, the address somebody chose, may send the
+/// connection to `to`. The rule is the one for addresses people choose:
+/// wss://, or ws:// to this computer. Only a relay on this computer may
+/// use the second, so one on the internet can't reach programs here.
+///
+/// Read with the parser the connection uses, so the two can't disagree
+/// about which host an address names.
+fn may_redirect(from: &str, to: &str) -> bool {
+    let read = |url: &str| {
+        let request = url.into_client_request().ok()?;
+        let scheme = request.uri().scheme_str()?.to_ascii_lowercase();
+        let host = request.uri().host()?.trim_start_matches('[').trim_end_matches(']');
+        Some((scheme, matches!(host, "127.0.0.1" | "::1" | "localhost")))
+    };
+    match (read(from), read(to)) {
+        (Some(_), Some((scheme, _))) if scheme == "wss" => true,
+        (Some((_, from_here)), Some((scheme, to_here))) if scheme == "ws" => from_here && to_here,
+        _ => false,
+    }
 }
 
 fn connect_once(w: &RelayWiring, url: &str, deadline: std::time::Instant) -> Result<Attempt> {
@@ -1263,6 +1287,33 @@ mod tests {
         let pool = road_to(url, Duration::from_secs(30));
         wait_for("the flood", 100, || sent.load(Ordering::SeqCst) > 1000);
         shuts_down_promptly(pool, "a relay that never stops sending");
+    }
+
+    #[test]
+    fn a_redirect_cannot_drop_encryption_or_reach_this_computer() {
+        let (relay, local) = ("wss://relay.example.com/", "ws://127.0.0.1:7777/");
+        for (from, to) in [
+            (relay, "wss://other.example.com/path"),
+            (local, "wss://relay.example.com"),
+            (local, "ws://localhost:8888"),
+            (local, "ws://[::1]:8888/"),
+        ] {
+            assert!(may_redirect(from, to), "{from} to {to}");
+        }
+        for (from, to) in [
+            (relay, "ws://relay.example.com/"),
+            (relay, "ws://127.0.0.1:631/"),
+            (relay, "ws://localhost/"),
+            (relay, "ws://192.168.1.1/"),
+            (local, "ws://192.168.1.1/"),
+            (local, "ws://127.0.0.1.example.com/"),
+            (local, "ws://127.0.0.1@example.com/"),
+            (relay, "https://relay.example.com/"),
+            (relay, "/elsewhere"),
+            (relay, ""),
+        ] {
+            assert!(!may_redirect(from, to), "{from} to {to}");
+        }
     }
 
     #[test]

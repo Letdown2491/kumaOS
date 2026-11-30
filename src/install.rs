@@ -577,8 +577,8 @@ pub fn disk_objections(
         }
     }
 
-    // And /proc/mounts, which needs no external command: if lsblk is
-    // missing or fails, this is the whole guard rather than none of it.
+    // And /proc/mounts, which needs no external command and is a second
+    // answer to the same question.
     // Matches /dev/sda1 for /dev/sda and /dev/nvme0n1p1 for /dev/nvme0n1.
     for line in proc_mounts.lines() {
         let mut fields = line.split_whitespace();
@@ -611,8 +611,8 @@ pub fn disk_objections(
 /// several: `shared_btrfs_objections` asks who else has it.
 ///
 /// Pure over `lsblk -no FSTYPE <disk>`'s output (one row per node in the
-/// device's tree, disk included), so the caller can tolerate an absent
-/// lsblk the same way it does for the mount checks.
+/// device's tree, disk included). Empty is what a blank disk says, so
+/// the caller has to refuse an lsblk that failed.
 pub fn membership_objections(fstypes: &str) -> Vec<String> {
     fstypes
         .lines()
@@ -628,11 +628,12 @@ pub fn membership_objections(fstypes: &str) -> Vec<String> {
 ///
 /// A partition, a volume or an array has no partitions of its own under
 /// the names the install script builds, so it would be wiped and the
-/// install would then fail. An empty answer is an lsblk that could not
-/// be asked, and it stops nothing here: sfdisk still asks the kernel.
+/// install would then fail. An empty answer says nothing about the disk,
+/// so it is refused too.
 pub fn whole_disk_objection(disk: &str, lsblk_type: &str) -> Option<String> {
     match lsblk_type.trim() {
-        "" | "disk" | "loop" => None,
+        "disk" | "loop" => None,
+        "" => Some(format!("lsblk does not say what {disk} is")),
         "part" => Some(format!("{disk} is a partition, and installing needs the whole disk")),
         other => Some(format!("{disk} is not a disk: lsblk calls it {other}")),
     }
@@ -649,7 +650,7 @@ pub fn whole_disk_objection(disk: &str, lsblk_type: &str) -> Option<String> {
 /// Pure over `lsblk -J -o PATH,FSTYPE,UUID`, for every disk. A clone of
 /// a disk shares its UUID as well, and is refused too: nothing here can
 /// tell the two apart.
-pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Vec<String> {
+pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Result<Vec<String>> {
     fn btrfs_in(node: &serde_json::Value, out: &mut Vec<(String, String)>) {
         let text = |key: &str| node.get(key).and_then(|v| v.as_str()).unwrap_or_default();
         if text("fstype") == "btrfs" && !text("uuid").is_empty() {
@@ -659,9 +660,8 @@ pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Vec<String> {
             btrfs_in(child, out);
         }
     }
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(lsblk_json) else {
-        return Vec::new();
-    };
+    let root: serde_json::Value =
+        serde_json::from_str(lsblk_json).context("cannot read the disk list from lsblk")?;
     let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
     for dev in root.get("blockdevices").and_then(|v| v.as_array()).into_iter().flatten() {
         let ours = dev.get("path").and_then(|v| v.as_str()) == Some(disk);
@@ -681,7 +681,7 @@ pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Vec<String> {
             ));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Why this reference cannot be what a machine updates from.
@@ -885,9 +885,8 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
                     eprintln!("You can't use that one. Pick another.");
                     continue;
                 }
-                // The whole Disk, not its path: what it knows about being
-                // mounted is the same question the objection check asks,
-                // and asking twice is how two answers start to differ.
+                // This list can be out of date by now. The caller checks
+                // the disk again, and once more before erasing it.
                 return Ok(disks.swap_remove(n - 1));
             }
             _ => eprintln!("Type a number from the list, or q to quit."),
@@ -1419,9 +1418,10 @@ mod tests {
 
     #[test]
     fn only_a_whole_disk_can_be_partitioned() {
-        for fine in ["disk\n", "loop", ""] {
+        for fine in ["disk\n", "loop"] {
             assert_eq!(whole_disk_objection("/dev/sda", fine), None, "{fine:?}");
         }
+        assert!(whole_disk_objection("/dev/sda", "").is_some(), "no answer is not a yes");
         assert!(whole_disk_objection("/dev/sda2", "part\n").unwrap().contains("whole disk"));
         for other in ["crypt", "lvm", "raid1", "rom", "mpath"] {
             assert!(whole_disk_objection("/dev/x", other).unwrap().contains(other));
@@ -1441,15 +1441,15 @@ mod tests {
                     {"path": "/dev/mapper/c", "fstype": "btrfs", "uuid": "pair"}]}]},
             {"path": "/dev/vdd", "fstype": "ext4", "uuid": "pair"}
         ]}"#;
-        let b = shared_btrfs_objections("/dev/vdb", json);
+        let b = shared_btrfs_objections("/dev/vdb", json).unwrap();
         assert_eq!(b.len(), 1);
         assert!(b[0].contains("also on /dev/mapper/c"), "{b:?}");
-        let c = shared_btrfs_objections("/dev/vdc", json);
+        let c = shared_btrfs_objections("/dev/vdc", json).unwrap();
         assert!(c.len() == 1 && c[0].contains("also on /dev/vdb"), "{c:?}");
         for free in ["/dev/vda", "/dev/vdd", "/dev/vde"] {
-            assert!(shared_btrfs_objections(free, json).is_empty(), "{free}");
+            assert!(shared_btrfs_objections(free, json).unwrap().is_empty(), "{free}");
         }
-        assert!(shared_btrfs_objections("/dev/vdb", "").is_empty());
+        assert!(shared_btrfs_objections("/dev/vdb", "").is_err(), "no answer is not a yes");
     }
 
     /// A mounted partition of the target is the one thing between this
@@ -1517,7 +1517,7 @@ tmpfs /tmp tmpfs rw 0 0
 
         let reinstall = "crypto_LUKS\nbtrfs\nvfat\nswap\n\n";
         assert!(membership_objections(reinstall).is_empty());
-        assert!(membership_objections("").is_empty(), "no lsblk objects to nothing");
+        assert!(membership_objections("").is_empty(), "a blank disk");
     }
 
     /// zram reports `type: "disk"` and would otherwise appear in a list

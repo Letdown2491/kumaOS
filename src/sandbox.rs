@@ -9,8 +9,12 @@
 //! in every kuma image — with a file system the command can read and a
 //! write surface you chose:
 //!
-//! - `/` is bound read-only, `/dev` and `/proc` are fresh, `/tmp` is a
-//!   tmpfs that dies with the sandbox.
+//! - Only what programs need is there, and it is read-only: `/usr`,
+//!   `/etc`, `/opt`, the DNS settings and Homebrew's programs. A list of
+//!   what to show, not of what to hide: a home has copies elsewhere, such
+//!   as snapshots, and the command runs as the person who can read them.
+//! - `/dev` and `/proc` are fresh, `/tmp` is a tmpfs that dies with the
+//!   sandbox.
 //! - `$HOME` is a tmpfs: empty when the child looks, gone when it
 //!   exits. The caches and tokens a package manager would reach for
 //!   (`~/.npmrc`, `~/.cache/pip`, the browser profile a postinstall
@@ -22,9 +26,10 @@
 //!   can build the thing you are in.
 //! - The environment is cleared and re-allowed, not filtered: the
 //!   child gets PATH, HOME, TERM, LANG and the proxy variables, and
-//!   nothing else — and no bus address of any kind, because the bus
-//!   doors are closed at the mount (`/run/user` and `/run/dbus` are
-//!   tmpfs). The session's sockets are contact surfaces, not
+//!   nothing else — and no bus address of any kind, because `/run`,
+//!   where those sockets are, isn't in the sandbox. `no-home` shares
+//!   the network, and so any abstract sockets, which have no path to
+//!   leave out. The session's sockets are contact surfaces, not
 //!   conveniences. A script that cannot see your home has no business
 //!   holding your keys, and no business talking to your session
 //!   either.
@@ -69,14 +74,34 @@ fn defeats_empty_home(cwd: &Path, home: &str) -> bool {
     cwd == home || home.starts_with(cwd)
 }
 
-/// Whether binding this directory would put back the session's sockets.
-/// The bind comes after the empty /run/user, /run/dbus and /tmp, so it
-/// wins. /tmp holds the X server's socket; a project under it is fine.
-fn exposes_sockets(cwd: &Path) -> bool {
-    ["/run/user", "/run/dbus", "/tmp/.X11-unix", "/tmp/.ICE-unix"]
-        .iter()
-        .any(|closed| cwd.starts_with(closed) || Path::new(closed).starts_with(cwd))
+/// Whether using this as the project would show what the sandbox leaves
+/// out. Its bind comes last, so it wins. /proc has every process, and
+/// through them the real files. /run has the sockets, and drives that
+/// people open, which are fine. /sysroot has the real home on some
+/// installs. A snapshot can hold a whole home.
+fn exposes_hidden_files(cwd: &Path) -> bool {
+    let closed = ["/boot", "/dev", "/proc", "/sys", "/sysroot", "/tmp/.ICE-unix", "/tmp/.X11-unix"];
+    let a_drive = cwd.starts_with("/run/media") && cwd != Path::new("/run/media");
+    closed.iter().any(|closed| cwd.starts_with(closed) || Path::new(closed).starts_with(cwd))
+        || (cwd.starts_with("/run") && !a_drive)
+        || cwd.components().any(|part| part.as_os_str() == ".snapshots")
 }
+
+/// Homebrew, where kuma installs it.
+const BREW: &str = "/var/home/linuxbrew/.linuxbrew";
+
+/// The parts of Homebrew that programs need. `var` is left out: services
+/// keep their data there, such as a database.
+const BREW_PARTS: &[&str] =
+    &["Caskroom", "Cellar", "Homebrew", "bin", "etc", "include", "lib", "opt", "sbin", "share"];
+
+/// Where /etc/resolv.conf can lead. The files and not their folders,
+/// which also hold sockets.
+const DNS: &[&str] = &[
+    "/run/systemd/resolve/stub-resolv.conf",
+    "/run/systemd/resolve/resolv.conf",
+    "/run/NetworkManager/resolv.conf",
+];
 
 /// The bwrap argv for `mode` running `command` from `cwd` with `home`
 /// swapped for the empty one. Pure so the tests can pin the shape:
@@ -89,8 +114,34 @@ pub(crate) fn bwrap_argv(mode: Mode, cwd: &Path, home: &str, command: &[String])
     let mut args: Vec<String> = [
         "bwrap",
         "--ro-bind",
-        "/",
-        "/",
+        "/usr",
+        "/usr",
+        "--ro-bind",
+        "/etc",
+        "/etc",
+        // The link on an image where packages keep their /opt files
+        // elsewhere is followed here, not inside.
+        "--ro-bind-try",
+        "/opt",
+        "/opt",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--symlink",
+        "usr/sbin",
+        "/sbin",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        // How many processors there are, which build tools ask.
+        "--ro-bind-try",
+        "/sys/devices/system/cpu",
+        "/sys/devices/system/cpu",
+        // The process namespace is unshared too, so the fresh /proc
+        // shows the sandbox's own processes and not the host's.
         "--dev",
         "/dev",
         "--unshare-pid",
@@ -98,37 +149,30 @@ pub(crate) fn bwrap_argv(mode: Mode, cwd: &Path, home: &str, command: &[String])
         "/proc",
         "--tmpfs",
         "/tmp",
-        // The session socket doors, closed at the mount: /run/user
-        // holds the bus, the Wayland surface, and the nostr signer's
-        // socket, and connect(2) succeeds through a read-only bind —
-        // the --ro-bind above does NOT keep a hostile postinstall from
-        // dialing the session. /run/dbus is the system bus's door and
-        // gets the same tmpfs. Masked, not /run wholesale: Fedora's
-        // resolv.conf is a symlink into /run/systemd/resolve, and a
-        // bare /run tmpfs would strand every build's DNS. The
-        // process namespace is unshared with it, so the fresh /proc
-        // shows the sandbox's own processes instead of the host's
-        // cmdlines.
-        "--tmpfs",
-        "/run/user",
-        "--tmpfs",
-        "/run/dbus",
         "--tmpfs",
         home,
-        "--bind",
-        &cwd,
-        &cwd,
-        "--new-session",
-        "--die-with-parent",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
+    // Homebrew's programs name their files through this link.
+    if !Path::new(home).starts_with("/home") {
+        args.extend(["--symlink", "var/home", "/home"].map(|s| s.to_string()));
+    }
+    let brew = BREW_PARTS.iter().map(|part| format!("{BREW}/{part}"));
+    for path in DNS.iter().map(|path| path.to_string()).chain(brew) {
+        args.extend(["--ro-bind-try".to_string(), path.clone(), path]);
+    }
+    // Last, because later mounts win. Then the top folder is closed: it
+    // is a fresh tmpfs, and a file written there would look saved and be
+    // gone afterwards.
+    args.extend(["--bind".to_string(), cwd.clone(), cwd]);
+    args.extend(["--remount-ro", "/", "--new-session", "--die-with-parent"].map(|s| s.to_string()));
     // The environment is cleared, not filtered: the proxy pair an
     // install may need to reach its registry, the terminal and locale
-    // for output — and no bus address. The bus doors are masked at
-    // the mount (/run/user, /run/dbus); an address variable with no
-    // socket behind it would be a lie the child discovers later.
+    // for output — and no bus address. Those sockets are not in the
+    // sandbox; an address variable with no socket behind it would be a
+    // lie the child discovers later.
     args.push("--clearenv".to_string());
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
     args.extend(["--setenv".to_string(), "PATH".to_string(), path]);
@@ -190,10 +234,11 @@ pub fn run(mode: Mode, command: &[String]) -> Result<()> {
             cwd.display()
         );
     }
-    if exposes_sockets(&cwd) {
+    if exposes_hidden_files(&cwd) {
         bail!(
-            "run refuses to sandbox from {}: it would give the command your session's \
-             sockets. cd into the project and run it there.",
+            "run refuses to sandbox from {}: this folder could give the command your files or \
+             access to your desktop session. To use a project from a snapshot, copy it out \
+             first. Otherwise, cd into your project and run it there.",
             cwd.display()
         );
     }
@@ -230,13 +275,64 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_holding_the_session_sockets_is_refused() {
-        for bad in ["/run", "/run/user", "/run/user/1000/build", "/run/dbus"] {
-            assert!(exposes_sockets(Path::new(bad)), "{bad}");
+    fn a_folder_that_shows_hidden_files_is_refused() {
+        for bad in [
+            "/",
+            "/run",
+            "/run/user/1000/build",
+            "/run/dbus",
+            "/run/media",
+            "/run/mediator",
+            "/tmp",
+            "/tmp/.X11-unix",
+            "/proc/self/cwd",
+            "/dev/shm",
+            "/sys",
+            "/boot",
+            "/sysroot/ostree",
+            "/var/home/.snapshots",
+            "/var/home/.snapshots/2026-11-30T10:00:00/me/project",
+            "/var/home/me/.snapshots/2026-11-30T10:00:00",
+        ] {
+            assert!(exposes_hidden_files(Path::new(bad)), "{bad}");
         }
-        for fine in ["/var/home/me/project", "/tmp/build", "/run/media/user/disk"] {
-            assert!(!exposes_sockets(Path::new(fine)), "{fine}");
+        for fine in [
+            "/var/home/me/project",
+            "/var/home/me/snapshots",
+            "/tmp/build",
+            "/run/media/user/disk",
+            "/var/srv/site",
+        ] {
+            assert!(!exposes_hidden_files(Path::new(fine)), "{fine}");
         }
+    }
+
+    /// The whole list of what a command can reach, so that adding to it
+    /// is a choice. A snapshot of the home, another drive or a socket is
+    /// readable by the command, because it runs as the same person.
+    #[test]
+    fn the_sandbox_shows_only_what_programs_need() {
+        let mut expected: Vec<String> =
+            ["/usr", "/etc", "/opt", "/sys/devices/system/cpu"].map(String::from).to_vec();
+        expected.extend(DNS.iter().map(|path| path.to_string()));
+        expected.extend(BREW_PARTS.iter().map(|part| format!("{BREW}/{part}")));
+        expected.push("/var/home/x/project".into());
+        for mode in [Mode::NoHome, Mode::Airlock] {
+            let args = argv_of(mode, "/var/home/x/project", "/var/home/x", &["true"]);
+            let mut shown = Vec::new();
+            let mounts = args.iter().take_while(|arg| *arg != "--clearenv");
+            for (at, arg) in mounts.enumerate() {
+                if arg.contains("bind") {
+                    let writable = arg == "--bind";
+                    assert!(writable || arg == "--ro-bind" || arg == "--ro-bind-try", "{arg}");
+                    assert_eq!(args[at + 1], args[at + 2], "{args:?}");
+                    assert_eq!(writable, args[at + 1] == "/var/home/x/project", "{args:?}");
+                    shown.push(args[at + 1].clone());
+                }
+            }
+            assert_eq!(shown, expected);
+        }
+        assert!(!BREW_PARTS.contains(&"var"), "services keep their data there");
     }
 
     #[test]
@@ -245,23 +341,18 @@ mod tests {
         // The program name is argv[0] — the shape review's HIGH: the
         // flags built alone exec a program named "--ro-bind".
         assert_eq!(args[0], "bwrap", "{args:?}");
-        let tmpfses: Vec<usize> =
-            args.iter().enumerate().filter(|(_, a)| *a == "--tmpfs").map(|(i, _)| i).collect();
-        assert_eq!(
-            tmpfses.len(),
-            4,
-            "tmp, /run/user and /run/dbus (the socket doors), and the home are the four tmpfs mounts: {args:?}"
-        );
-        assert_eq!(args[tmpfses[0] + 1], "/tmp");
-        assert_eq!(args[tmpfses[1] + 1], "/run/user");
-        assert_eq!(args[tmpfses[2] + 1], "/run/dbus");
-        assert_eq!(args[tmpfses[3] + 1], "/var/home/x");
+        let empty: Vec<&str> =
+            args.windows(2).filter(|w| w[0] == "--tmpfs").map(|w| w[1].as_str()).collect();
+        assert_eq!(empty, ["/tmp", "/var/home/x"]);
+        let home_at = args.iter().position(|a| a == "/var/home/x").unwrap();
         let bind_at = args.iter().position(|a| a == "--bind").unwrap();
+        let close_at = args.windows(2).position(|w| w == ["--remount-ro", "/"]).unwrap();
         // Later mounts win: the cwd bind must come after the tmpfs
-        // home, or the project directory would be empty too.
-        assert!(tmpfses[3] < bind_at, "{args:?}");
+        // home, or the project directory would be empty too. Nothing
+        // can be mounted once the top folder is read-only.
+        assert!(home_at < bind_at && bind_at < close_at, "{args:?}");
         assert!(
-            args.windows(2).any(|w| w == ["--unshare-pid", "--proc"] || w == ["--proc", "--unshare-pid"]),
+            args.windows(2).any(|w| w == ["--unshare-pid", "--proc"]),
             "the process namespace is unshared, so /proc shows the sandbox's own processes: {args:?}"
         );
         assert_eq!(&args[bind_at + 1], "/var/home/x/project");

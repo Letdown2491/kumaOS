@@ -134,7 +134,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # No rust-cache: what gets released is built from nothing, so files
+      # saved by another run cannot end up in it.
 
       # The relay's ring (rustls's crypto) needs a C compiler for the
       # musl target, and the runner ships gcc without the musl variant.

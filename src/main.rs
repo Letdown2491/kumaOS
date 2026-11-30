@@ -1728,18 +1728,83 @@ fn reclaim_stranded(tag: &str, previous: Option<String>) {
 /// `lsblk` refuses a file path outright, so this resolves the file to the
 /// loop devices backing it and asks about those. Empty when nothing has
 /// it attached, which is every ordinary case.
-fn loop_backed_mountpoints(file: &str) -> String {
-    let Ok(devices) = host_output_any(&["losetup", "-j", file, "-O", "NAME", "--noheadings"])
-    else {
-        return String::new();
-    };
-    devices
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .filter_map(|device| host_output_any(&["lsblk", "-no", "MOUNTPOINTS", device]).ok())
-        .collect::<Vec<String>>()
-        .join("\n")
+fn loop_backed_mountpoints(file: &str) -> Result<String> {
+    // Some systems leave sbin, where losetup is, out of a user's PATH.
+    let path = format!("PATH={}", partition::TOOL_DIRS.join(":"));
+    let devices =
+        host_output(&["env", &path, "losetup", "-j", file, "-O", "NAME", "--noheadings"])?;
+    let mut mounts = Vec::new();
+    for device in devices.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        mounts.push(host_output(&["lsblk", "-no", "MOUNTPOINTS", device])?);
+    }
+    Ok(mounts.join("\n"))
+}
+
+/// Every reason not to erase this disk. A question that could not be
+/// asked is an error, never an answer of "nothing wrong": some of these
+/// have no second check behind them. sfdisk refuses a disk the kernel
+/// has in use, but the kernel does not count an inactive LVM or RAID
+/// member, or a disk image mounted through another loop device.
+fn disk_problems(disk: &str, to_file: bool) -> Result<Vec<String>> {
+    if !to_file {
+        let not_a_device = install::disk_objections(disk, "", "", false);
+        if !not_a_device.is_empty() {
+            return Ok(not_a_device);
+        }
+        if !Path::new(disk).exists() {
+            bail!("no such device");
+        }
+    }
+    let mounts = std::fs::read_to_string("/proc/self/mounts").context("cannot read the mounts")?;
+    // lsblk refuses a file, so a disk image is asked about through the
+    // loop devices that use it. It isn't a member of anything.
+    if to_file {
+        return Ok(install::disk_objections(disk, &mounts, &loop_backed_mountpoints(disk)?, true));
+    }
+    // Sees through LUKS and LVM, which /proc/self/mounts cannot.
+    let lsblk = host_output(&["lsblk", "-no", "MOUNTPOINTS", disk])?;
+    let mut found = install::disk_objections(disk, &mounts, &lsblk, false);
+    found.extend(install::membership_objections(&host_output(&["lsblk", "-no", "FSTYPE", disk])?));
+    found.extend(install::whole_disk_objection(
+        disk,
+        &host_output(&["lsblk", "-dno", "TYPE", disk])?,
+    ));
+    found.extend(install::shared_btrfs_objections(
+        disk,
+        &host_output(&["lsblk", "-J", "-o", "PATH,FSTYPE,UUID"])?,
+    )?);
+    Ok(found)
+}
+
+/// Stops an install that should not erase this disk. `shown` is the name
+/// the person gave, and `disk` is the device or file it leads to.
+fn refuse_unsafe_disk(shown: &Path, disk: &str, to_file: bool) -> Result<()> {
+    let found = disk_problems(disk, to_file).with_context(|| {
+        format!("cannot check that {} is safe to erase, so nothing was erased", shown.display())
+    })?;
+    if !found.is_empty() {
+        bail!(
+            "refusing to install to {}:\n  {}\n\nUnmount it, or pick another disk.",
+            shown.display(),
+            found.join("\n  ")
+        );
+    }
+    Ok(())
+}
+
+/// Which disk this name means right now. A name like /dev/sdb can move to
+/// another disk when one is unplugged. The kernel gives every disk it
+/// connects a new diskseq, so that tells even identical models apart. A
+/// kernel too old to have one leaves the size, model and serial number.
+fn disk_identity(disk: &str) -> Result<String> {
+    let said = host_output(&["lsblk", "-bdno", "SIZE,MODEL,SERIAL", disk])
+        .with_context(|| format!("cannot identify {disk}"))?;
+    let seq = Path::new(disk)
+        .file_name()
+        .map(|name| Path::new("/sys/class/block").join(name).join("diskseq"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    Ok(format!("{said} {}", seq.trim()))
 }
 
 /// Whether an image is stranded, which is the only state it is kuma's to
@@ -2559,9 +2624,9 @@ fn upgrade_check(
     json: bool,
 ) -> Result<()> {
     note("Asking the registry what the release tag points to...");
-    // A metadata-only read: no layers, and the baked signature policy
-    // applies (skopeo enforces /etc/containers/policy.json), so an
-    // unsigned or tampered tag refuses here rather than staging.
+    // A metadata-only read: no layers. `skopeo inspect` doesn't check
+    // signatures, so this only reports. The download that would be
+    // installed is what gets checked.
     // Bounded like the delta lane's read: a registry that accepts the
     // connection and stalls must not hold `--check` forever.
     let raw = host_output(&[
@@ -2731,9 +2796,11 @@ fn upgrade_delta_apply(
     json: bool,
 ) -> Result<()> {
     note("Asking the registry what the release tag points to...");
-    // Metadata-only: no layers, baked signature policy enforced. The
-    // digest is what the machine shares with the fleet; the version
-    // label is what the delta image reports (and bootupd reads).
+    // Metadata-only: no layers. `skopeo inspect` doesn't check
+    // signatures. The pull below does, for this same digest, before
+    // anything is built from it. The digest is what the machine
+    // shares with the fleet; the version label is what the delta image
+    // reports (and bootupd reads).
     //
     // Like `podman manifest inspect` (lock.rs), skopeo has a dial
     // timeout and no request timeout: a registry that accepts the
@@ -4722,21 +4789,15 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // whole shape is that a response names the next move, and
     // `kuma install --disk /dev/???` is not a move anyone can take.
     let chosen;
-    // The picker already asked lsblk what is mounted where. Carrying its
-    // answer to the objection check rather than asking again is not about
-    // the second process: it means there is one account of whether a disk
-    // is in use, and the guard on the only irreversible verb here cannot
-    // disagree with the list somebody chose from.
-    let (disk, known_mounts): (&Path, Option<String>) = match disk {
-        Some(disk) => (disk, None),
+    let disk: &Path = match disk {
+        Some(disk) => disk,
         None => {
             let listing =
                 host_output_any(&["lsblk", "-J", "-o", "NAME,SIZE,MODEL,TYPE,MOUNTPOINTS"])
                     .context("cannot list disks: pass --disk")?;
-            let picked = install::choose_disk(install::disks_from_lsblk(&listing)?)?;
-            let mounts = picked.mounts.join("\n");
-            chosen = PathBuf::from(picked.path);
-            (&chosen, Some(mounts))
+            chosen =
+                PathBuf::from(install::choose_disk(install::disks_from_lsblk(&listing)?)?.path);
+            &chosen
         }
     };
     // A name like /dev/disk/by-id/... is a link. What was typed is what
@@ -4758,55 +4819,8 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // Objections first: no point asking for a password before saying the
     // disk cannot be used. The picker refuses an in-use disk too, but
     // --disk skips the picker entirely, so this is the check that counts.
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    // Sees through LUKS and LVM, which /proc/mounts cannot. Failure is
-    // tolerated rather than fatal: an absent lsblk leaves the mount-table
-    // check doing the work, and refusing to install because a tool is
-    // missing would be its own kind of wrong.
-    let lsblk = match known_mounts {
-        Some(mounts) => mounts,
-        // A FILE cannot be asked of lsblk: it answers "not a block
-        // device" and the guard that was supposed to refuse a mounted
-        // disk image received an empty string and refused nothing. The
-        // comment in disk_objections claimed that check still ran, and
-        // its test passed only because it fed lsblk output by hand,
-        // which the caller could never produce.
-        //
-        // losetup takes a file and names the loop devices backing it,
-        // needs no privilege, and answers empty for the ordinary case.
-        // Then the mount question is asked of those devices, which is a
-        // question lsblk can answer.
-        None if to_file => loop_backed_mountpoints(disk_str),
-        None => host_output_any(&["lsblk", "-no", "MOUNTPOINTS", disk_str]).unwrap_or_default(),
-    };
-    // Membership is a different question from mounting, and one lsblk
-    // answers it: a PV or a raid member is in use by a volume whose
-    // other members are elsewhere, with nothing mounted anywhere. A
-    // file target is asked nothing — a loop-backed image is not a
-    // member of anything.
-    let fstypes = if to_file {
-        String::new()
-    } else {
-        host_output_any(&["lsblk", "-no", "FSTYPE", disk_str]).unwrap_or_default()
-    };
-    let mut objections = install::disk_objections(disk_str, &mounts, &lsblk, to_file);
-    objections.extend(install::membership_objections(&fstypes));
-    if !to_file {
-        let kind = host_output_any(&["lsblk", "-dno", "TYPE", disk_str]).unwrap_or_default();
-        objections.extend(install::whole_disk_objection(disk_str, &kind));
-        let all = host_output_any(&["lsblk", "-J", "-o", "PATH,FSTYPE,UUID"]).unwrap_or_default();
-        objections.extend(install::shared_btrfs_objections(disk_str, &all));
-    }
-    if !objections.is_empty() {
-        bail!(
-            "refusing to install to {}:\n  {}\n\nUnmount it, or pick another disk.",
-            disk.display(),
-            objections.join("\n  ")
-        );
-    }
-    if !disk.exists() {
-        bail!("no such device: {}", disk.display());
-    }
+    refuse_unsafe_disk(disk, disk_str, to_file)?;
+    let identity = if to_file { None } else { Some(disk_identity(disk_str)?) };
 
     // Asked here, ahead of the plan, because the answer changes the plan:
     // the layout printed below says what the root partition will hold,
@@ -5256,6 +5270,21 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // were there first. Readable without root, and skipped entirely when
     // the target is a real disk, where the entry is the point.
     let efi_before = if to_file { host_output(&["efibootmgr"]).ok() } else { None };
+
+    // The checks above ran before the questions, and answering them can
+    // take a while. sudo asks for its password first, because that can
+    // wait just as long.
+    run_host(&["sudo", "true"])?;
+    refuse_unsafe_disk(disk, disk_str, to_file)?;
+    if let Some(before) = &identity {
+        if disk_identity(disk_str)? != *before {
+            bail!(
+                "{} is not the same disk it was when you started, so nothing was erased. Check \
+                 which disk you want, then start again.",
+                disk.display()
+            );
+        }
+    }
 
     run_install(
         &mut root,
@@ -6100,6 +6129,35 @@ mod tests {
         for (code, vars) in OVMF {
             assert_eq!(code.replace("CODE", "VARS"), *vars, "a pair has to be one build");
         }
+    }
+
+    /// Only answers about the disk may let an install go on. /dev/null is
+    /// there, but lsblk can't say anything about it, so that's an error.
+    #[test]
+    fn an_install_stops_when_a_disk_check_fails() {
+        assert!(disk_problems("sda", false).unwrap()[0].contains("not a device path"));
+        assert!(disk_problems("/dev/kuma-not-there", false).is_err());
+        assert!(disk_problems("/dev/null", false).is_err());
+        assert!(disk_identity("/dev/null").is_err());
+        let shown = Path::new("/dev/disk/by-id/mine");
+        let err = refuse_unsafe_disk(shown, "/dev/null", false).unwrap_err().to_string();
+        assert!(err.contains("by-id/mine") && err.contains("nothing was erased"), "{err}");
+    }
+
+    /// The last check is only worth having if nothing waits between it
+    /// and the erasing, and sudo's password prompt waits.
+    #[test]
+    fn the_disk_is_checked_again_right_before_it_is_erased() {
+        let source = include_str!("main.rs");
+        let body = &source[source.find("\nfn install(disk").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let at = |text: &str| body.rfind(text).unwrap_or_else(|| panic!("no {text}"));
+        assert_eq!(body.matches("refuse_unsafe_disk(").count(), 2);
+        assert!(at("install::confirm_erase()") < at("sync_image_to_root("));
+        assert!(at("sync_image_to_root(") < at(r#"run_host(&["sudo", "true"])"#));
+        assert!(at(r#"run_host(&["sudo", "true"])"#) < at("refuse_unsafe_disk("));
+        assert!(at("refuse_unsafe_disk(") < at("disk_identity(disk_str)? != *before"));
+        assert!(at("disk_identity(disk_str)? != *before") < at("run_install("));
     }
 
     /// A disk an older kuma made stays in use, and so does its format.

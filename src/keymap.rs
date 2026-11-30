@@ -358,7 +358,8 @@ fn baked_keymap() -> Result<Option<String>> {
     if text.is_empty() {
         return Ok(None);
     }
-    let root: toml::Value = toml::from_str(&text).context("the baked declaration is unreadable")?;
+    let root: toml::Value =
+        crate::config::parse_toml(&text).context("the baked declaration is unreadable")?;
     Ok(root
         .get("system")
         .and_then(|system| system.get("keymap"))

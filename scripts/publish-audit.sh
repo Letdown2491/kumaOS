@@ -4,7 +4,7 @@
 # A published image is pulled by strangers, so it must carry no identity:
 # not the account of whoever built it, not their hostname, not their ssh
 # keys, and not the paths of their home directory. Most of that follows
-# from building it from a declaration with no [user], but not all of it,
+# from building it from a declaration with no accounts, but not all of it,
 # which is the reason this is a check and not a rule in a document.
 #
 # Usage: scripts/publish-audit.sh [image]   (default localhost/kuma:latest)
@@ -54,11 +54,22 @@ done
 if [ ! -f "$decl" ]; then
     bad "no baked declaration at /usr/lib/kuma/kuma.toml" "not a kuma image?"
 else
-    if grep -qE '^\s*\[user\]' "$decl"; then
-        bad "the baked declaration has a [user] section" \
-            "build from a declaration with no [user]; examples/niri.toml is one"
+    # TOML can spell these several ways: [user], ["user"], user.name = and
+    # user = { ... }, and the same for other_users.
+    key="[\"']?(user|other_users)[\"']?"
+    if grep -qE "^\s*(\[+\s*$key\s*[].]|$key\s*[.=])" "$decl"; then
+        bad "the baked declaration has an account, in [user] or [other_users]" \
+            "build from a declaration with no accounts; examples/niri.toml is one"
     else
-        ok "baked declaration declares no [user]"
+        ok "baked declaration declares no accounts"
+    fi
+    # Anywhere, comments included, because the whole file is published.
+    # The hash is never printed. The examples' '$6$...' is too short.
+    if grep -qE "\\\$(1|5|6|7|2[abxy]|y|gy)\\\$[^\"'[:space:]]{16,}" "$decl"; then
+        bad "the baked declaration has a password hash in it" \
+            "remove it, even from a comment"
+    else
+        ok "baked declaration has no password hash"
     fi
     if grep -qE '^\s*hostname\s*=' "$decl"; then
         bad "the baked declaration pins a hostname" \
@@ -75,6 +86,13 @@ if [ -e "$mnt/usr/lib/kuma/user" ]; then
     bad "/usr/lib/kuma/user exists" "it carries KUMA_USER and KUMA_PASSWORD_HASH"
 else
     ok "no baked user declaration"
+fi
+
+# The same, for each account in [other_users].
+if [ -d "$mnt/usr/lib/kuma/users.d" ] && [ -n "$(ls -A "$mnt/usr/lib/kuma/users.d")" ]; then
+    bad "/usr/lib/kuma/users.d is not empty" "its files carry account names and password hashes"
+else
+    ok "no other baked accounts"
 fi
 
 # kumaos: the default hostname since the rebrand (21f93f9) — the system

@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -643,6 +644,49 @@ impl AppOverride {
     }
 }
 
+/// Read a declaration. Use this instead of `toml::from_str` wherever the
+/// error is shown: that one quotes the line it stopped at, which can hold
+/// a password hash or an app's token. These errors end up in the journal
+/// and in `kuma doctor --report`, which people share.
+pub(crate) fn parse_toml<T: DeserializeOwned>(text: &str) -> Result<T> {
+    toml::from_str(text).map_err(|e| toml_error(text, e.span(), e.message()))
+}
+
+/// The same for one value that is already parsed.
+pub(crate) fn read_value<T: DeserializeOwned>(value: toml::Value) -> Result<T> {
+    T::deserialize(value).map_err(|e| anyhow::anyhow!(without_value(e.message())))
+}
+
+/// Where a declaration is wrong and why, without quoting it.
+pub(crate) fn toml_error(
+    text: &str,
+    span: Option<std::ops::Range<usize>>,
+    message: &str,
+) -> anyhow::Error {
+    let message = without_value(message);
+    let Some(before) = span.and_then(|span| text.get(..span.start)) else {
+        return anyhow::anyhow!(message);
+    };
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+    anyhow::anyhow!("line {line}, column {column}: {message}")
+}
+
+/// serde names the value it could not use, as in "invalid type: integer
+/// `12345`, expected a string". Keep only its type. What was expected
+/// comes last, so a value with the same words in it can't get through.
+fn without_value(message: &str) -> String {
+    let kinds = ["invalid type: ", "invalid value: "];
+    let Some(kind) = kinds.into_iter().find(|kind| message.starts_with(*kind)) else {
+        return message.to_string();
+    };
+    let found = message[kind.len()..].split(['"', '`', ',']).next().unwrap_or_default().trim_end();
+    match message.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("{kind}{found}, expected {expected}"),
+        None => format!("{kind}{found}"),
+    }
+}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| {
@@ -651,8 +695,8 @@ impl Config {
                 path.display()
             )
         })?;
-        let config: Config = toml::from_str(&text)
-            .with_context(|| format!("invalid config in {}", path.display()))?;
+        let config: Config =
+            parse_toml(&text).with_context(|| format!("invalid config in {}", path.display()))?;
         config.validate()?;
         Ok(config)
     }
@@ -999,11 +1043,7 @@ fn validate_user_fields(
         validate_name(group, &format!("{prefix}.groups"), &['-', '_'])?;
     }
     if let Some(hash) = password_hash {
-        // crypt(5) alphabet plus '=' for rounds= parameters; all
-        // inert inside the single-quoted declaration file the
-        // sync script sources
-        validate_name(hash, &format!("{prefix}.password_hash"), &['$', '.', '/', '='])?;
-        validate_password_hash(hash)?;
+        validate_password_hash(hash, &format!("{prefix}.password_hash"))?;
     }
     for key in ssh_keys {
         let looks_like_key = ["ssh-", "ecdsa-", "sk-"].iter().any(|p| key.starts_with(p));
@@ -1031,7 +1071,7 @@ fn validate_user_fields(
     Ok(())
 }
 
-fn validate_relay(relay: &str) -> Result<()> {
+pub(crate) fn validate_relay(relay: &str) -> Result<()> {
     // The relay string rides the daemon's argv inside a systemd unit —
     // split by systemd rather than by a shell, but split all the same:
     // a space is an argument kuma-nostrd never asked for, a quote
@@ -1123,17 +1163,21 @@ fn validate_relay(relay: &str) -> Result<()> {
 /// working, and rejecting a hash someone's machine already accepts would
 /// be a worse bug than the one this fixes. Anything of the form
 /// `$id$[params$]salt$hash` with non-empty fields passes.
-fn validate_password_hash(hash: &str) -> Result<()> {
+fn validate_password_hash(hash: &str, field: &str) -> Result<()> {
+    // crypt(5) alphabet plus '=' for rounds= parameters; all inert inside
+    // the single-quoted declaration file the sync script sources. The
+    // error from validate_name is dropped because it shows the value.
+    let allowed = validate_name(hash, field, &['$', '.', '/', '=']).is_ok();
     let fields: Vec<&str> = hash.strip_prefix('$').unwrap_or("").split('$').collect();
     let well_formed =
         hash.starts_with('$') && fields.len() >= 3 && fields.iter().all(|f| !f.is_empty());
-    if !well_formed {
+    if !allowed || !well_formed {
         // The value is not echoed, deliberately: `kuma check` output is
         // pasted, and a hash that fails this check is still a secret
         // somebody meant. Naming the key says which line to fix; the
         // position in the parse error above it says where.
         bail!(
-            "user.password_hash is not a crypt(5) hash (expected `$id$salt$hash`, e.g. from `kuma passwd`); \
+            "{field} is not a crypt(5) hash (expected `$id$salt$hash`, e.g. from `kuma passwd`); \
              a placeholder here builds fine and then fails on the machine at first boot"
         );
     }
@@ -1481,6 +1525,57 @@ pub(crate) mod tests {
         assert!(hashed("hunter2").is_err(), "a plaintext password is not a hash");
     }
 
+    /// Every way a declaration can be wrong around a secret. The errors
+    /// go to the journal and to reports people share.
+    #[test]
+    fn errors_never_show_a_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kuma.toml");
+        let account = "schema_version = 1\n[user]\nname = \"me\"\n";
+        let other = "schema_version = 1\n[other_users.partner]\n";
+        let app = "schema_version = 1\n[overrides.\"org.example.App\"]\n";
+        for (text, says) in [
+            // not allowed in a hash
+            (format!("{account}password_hash = \"hunter2 hunter2\"\n"), "user.password_hash"),
+            (
+                format!("{other}password_hash = \"$6$salt$hunter2 hunter2!\"\n"),
+                "other_users.partner.password_hash",
+            ),
+            // TOML that can't be read
+            (format!("{account}password_hash = \"hunter2\n"), "line 4"),
+            (format!("{account}password_hash = hunter2\n"), "line 4"),
+            // the wrong type
+            (format!("{account}password_hash = 48151623\n"), "expected a string"),
+            (format!("{account}password_hash = [\"hunter2\"]\n"), "expected a string"),
+            (format!("{account}ssh_keys = \"hunter2, expected hunter2\"\n"), "expected a seq"),
+            (format!("{app}environment = \"TOKEN=hunter2\"\n"), "expected a map"),
+            (format!("{app}environment = {{ TOKEN = 48151623 }}\n"), "expected a string"),
+        ] {
+            std::fs::write(&path, &text).unwrap();
+            let err = format!("{:#}", Config::load(&path).unwrap_err());
+            assert!(err.contains(says), "{err}");
+            assert!(!err.contains("hunter2") && !err.contains("48151623"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_toml_error_says_where_it_is() {
+        let text = "schema_version = 1\n[system]\nbrew = \"yes\"\n";
+        let err = parse_toml::<Config>(text).unwrap_err().to_string();
+        assert_eq!(err, "line 3, column 8: invalid type: string, expected a boolean");
+        // A name kuma doesn't know is still shown.
+        let err = parse_toml::<Config>("schema_version = 1\ncolour = 1\n").unwrap_err();
+        assert!(err.to_string().contains("colour"), "{err}");
+    }
+
+    #[test]
+    fn a_value_error_never_shows_the_value() {
+        let value: toml::Value = toml::from_str("partner = { password_hash = 48151623 }").unwrap();
+        let err = read_value::<BTreeMap<String, AdditionalUser>>(value).unwrap_err().to_string();
+        assert!(err.contains("expected a string"), "{err}");
+        assert!(!err.contains("48151623"), "{err}");
+    }
+
     #[test]
     fn an_ssh_key_is_alphabet_bound_like_every_other_value() {
         // The key is quoted into files a root shell sources; the write
@@ -1664,7 +1759,8 @@ pub(crate) mod tests {
     /// because an output becomes text in the shell that reads it.
     #[test]
     fn the_jobs_that_build_cannot_publish() {
-        let builds = ["cargo build", "cargo test", "/actions/kuma-shell", "smoke.sh", "kuma build"];
+        let shell = "uses: ./.github/actions/kuma-shell";
+        let builds = ["cargo build", "cargo test", shell, "smoke.sh", "kuma build"];
         for (file, plan, publishers) in [
             ("release.yml", "plan", &["release"][..]),
             ("publish.yml", "plan", &["publish", "promote", "release"][..]),
@@ -1703,6 +1799,74 @@ pub(crate) mod tests {
                 }
             }
             assert!(seen > publishers.len() + 1, "{file}: found only {seen} jobs");
+        }
+    }
+
+    /// What gets released is built from nothing, and an image can only be
+    /// published as a version if it is that version's code.
+    #[test]
+    fn a_release_is_the_tagged_code_built_from_nothing() {
+        for file in ["release.yml", "publish.yml"] {
+            let text = workflow(&format!("workflows/{file}"));
+            for cache in ["rust-cache@", "actions/cache"] {
+                assert!(!text.contains(cache), "{file} uses {cache}");
+            }
+        }
+        let text = workflow("workflows/publish.yml");
+        let plan = workflow_job(&text, "plan");
+        let (_, step) = plan.split_once("- name: this version is tagged").expect("the step");
+        assert!(step.contains("if: inputs.promote\n"));
+        assert!(step.contains("git fetch --quiet --depth 1 origin \"refs/tags/v$VERSION\""));
+        assert!(step.contains("':(exclude).github' ':(exclude)scripts' ':(exclude)*.md')"));
+        assert!(step.contains("FETCH_HEAD HEAD -- .github/actions/kuma-shell)"));
+        assert!(step.contains("if [ -n \"$changed$shell\" ]; then"));
+    }
+
+    /// `--published-delta` deletes root's podman storage, volumes and all.
+    /// With no kuma to run, the script stops even if it isn't refused.
+    #[test]
+    fn the_smoke_test_that_wipes_podman_only_runs_on_githubs_runners() {
+        let run = |actions: &str, runner: &str| {
+            let out = std::process::Command::new("bash")
+                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/smoke.sh"))
+                .args(["--published-delta", "example.invalid/none:1"])
+                .env("KUMA", "/nonexistent/kuma")
+                .env("GITHUB_ACTIONS", actions)
+                .env("RUNNER_ENVIRONMENT", runner)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2));
+            String::from_utf8(out.stderr).unwrap()
+        };
+        for (actions, runner) in [("", ""), ("true", "self-hosted"), ("", "github-hosted")] {
+            let said = run(actions, runner);
+            assert!(said.contains("only runs on GitHub's own runners"), "{said}");
+        }
+        assert!(run("true", "github-hosted").contains("no kuma binary"));
+    }
+
+    /// "It isn't there" has to come from the guest. If ssh fails, that is
+    /// not an answer, and the check must not pass.
+    #[test]
+    fn a_smoke_check_fails_when_the_guest_does_not_answer() {
+        let script =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/smoke.sh"))
+                .unwrap();
+        let start = script.find("\nguest_has() {\n").unwrap() + 1;
+        let len = script[start..].find("\n}\n").unwrap() + 3;
+        let helper = &script[start..start + len];
+        for (guest_exit, want) in [(0, 0), (1, 1), (2, 9), (127, 9), (255, 9)] {
+            let run = format!(
+                "guest() {{ return {guest_exit}; }}\nbad() {{ exit 9; }}\n{helper}\nguest_has true"
+            );
+            let status = std::process::Command::new("bash").args(["-c", &run]).status().unwrap();
+            assert_eq!(status.code(), Some(want), "the guest answered {guest_exit}");
+        }
+
+        let joined = script.replace("\\\n", " ").replace("&&\n", "&& ");
+        for line in joined.lines().filter(|line| line.contains("&& bad ")) {
+            let asks = ["guest ", "gsudo ", "sudoq "].iter().any(|ask| line.contains(ask));
+            assert!(!asks, "this passes when ssh fails; use guest_has: {line}");
         }
     }
 

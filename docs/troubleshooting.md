@@ -172,7 +172,8 @@ $ kuma doctor --report > kuma-report.json
 
 **Open the file and read it before you share it.** It has details about
 your computer and a copy of the settings it was built with. kuma removes
-the password hashes from those settings. Remove anything else that's
+the password hashes from those settings, and the values of the
+environment variables you set for apps. Remove anything else that's
 private, such as names, comments or network addresses.
 
 If it's a security problem, don't open an issue. Follow the steps in

@@ -93,6 +93,9 @@
 # --delta-target names one. It is the only lap where the machine's
 # binary is older than the release machinery around it, which is the
 # condition every published upgrade actually runs under; see #45.
+# It only runs on GitHub's own runners, because it deletes
+# /var/lib/containers/storage. By default that is all of root's podman
+# images, containers and volumes, and whatever is saved in those volumes.
 #
 # --install is separate from --boot rather than another step of it: it is
 # the only stage that needs no KVM, and it answers a different question.
@@ -245,6 +248,14 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# First, before any work. A self-hosted runner is somebody's own
+# computer, so being in GitHub Actions is not enough.
+if [ $DELTA_PUBLISHED -eq 1 ] \
+    && { [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; }; then
+    echo "--published-delta only runs on GitHub's own runners: it deletes all of root's podman images, containers and volumes" >&2
+    exit 2
+fi
 
 [ -x "$KUMA" ] || { echo "no kuma binary at $KUMA (cargo build first, or set KUMA)" >&2; exit 2; }
 
@@ -442,6 +453,20 @@ bad()  {
     exit 1
 }
 
+# Ask the guest a yes or no question. Only exit 1 from the command means
+# no. Anything else, such as ssh's own 255, means it was never answered,
+# so it fails rather than passing as "it isn't there". The question goes
+# to sh because the account's shell can be fish.
+guest_has() {
+    local status=0
+    guest sh <<<"$1" >/dev/null || status=$?
+    case $status in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) bad "could not check the guest (exit $status): $1" ;;
+    esac
+}
+
 # The build, with retries. The base compose refreshes every enabled
 # rpm-md repo, and Fedora's mirrors flap under runner egress: the
 # openh264 CDN edge 404s for repomd.xml (measured twice on 2026-10-21,
@@ -601,10 +626,8 @@ smoke_image() {
 
     # Self-describing: the machine carries the declaration it was made
     # from, and `kuma init` on it must reproduce this file exactly.
-    podman run --rm "$tag" cat /usr/lib/kuma/kuma.toml > /tmp/kuma-smoke-baked.toml
-    diff -q "$file" /tmp/kuma-smoke-baked.toml >/dev/null \
+    podman run --rm "$tag" cat /usr/lib/kuma/kuma.toml | diff -q "$file" - >/dev/null \
         || bad "baked declaration differs from $file"
-    rm -f /tmp/kuma-smoke-baked.toml
     ok "baked declaration is byte-identical"
 
     # The branding sed runs in the last layer over a file the base owns;
@@ -1479,8 +1502,12 @@ smoke_published() {
     # with the machine coming up healthy and one unit having silently
     # never run. Widening a unit's Before= is precisely the change that
     # introduces one, so this is checked rather than assumed.
-    if gsudo journalctl -b --no-pager | grep -qi 'ordering cycle'; then
-        gsudo journalctl -b --no-pager | grep -i -A 3 'ordering cycle' >&2 || true
+    # Read whole, not piped into grep -q: that stops at the first match,
+    # which fails journalctl and, with pipefail, reads as no match.
+    local boot_journal
+    boot_journal=$(gsudo journalctl -b --no-pager) || bad "cannot read this boot's journal"
+    if grep -qi 'ordering cycle' <<<"$boot_journal"; then
+        grep -i -A 3 'ordering cycle' <<<"$boot_journal" >&2 || true
         bad "systemd broke an ordering cycle this boot; a unit may never have run"
     fi
     ok "no ordering cycle this boot"
@@ -1521,8 +1548,9 @@ smoke_published() {
     # by name, after hiding for an unknown number of releases. Asking
     # about the whole family costs nothing and catches the next one.
     local failed_kuma
-    failed_kuma=$(guest systemctl list-units --failed --plain --no-legend \
-        | awk '{print $1}' | grep '^kuma-' || true)
+    failed_kuma=$(guest systemctl list-units --failed --plain --no-legend) \
+        || bad "cannot list the failed units"
+    failed_kuma=$(awk '{print $1}' <<<"$failed_kuma" | grep '^kuma-' || true)
     if [ -n "$failed_kuma" ]; then
         case "$failed_kuma" in *kuma-home-subvol*) home_evidence ;; esac
         bad "failed kuma units: $(echo "$failed_kuma" | tr '\n' ' ')(console at $log)"
@@ -1539,7 +1567,7 @@ smoke_published() {
     # silent). The dirs the units' own scripts create post-namespace
     # must exist by now, whether tmpfiles made them or the installer
     # did: the probe only fires when the unit ships.
-    if guest test -f /usr/lib/systemd/system/kuma-backup.service; then
+    if guest_has 'test -f /usr/lib/systemd/system/kuma-backup.service'; then
         guest test -d /var/cache/restic \
             || bad "kuma-backup ships but /var/cache/restic does not exist at boot — its namespace will die on the timer's first catch-up"
         ok "the backup surface's write paths exist at boot"
@@ -1666,10 +1694,13 @@ smoke_published() {
         local doctor_failing
         # Name and detail, not just the check's name: "units" on its own
         # says a unit failed without saying which, and doctor already
-        # knows which.
-        doctor_failing=$(gsudo kuma doctor --json \
+        # knows which. It exits non-zero when a check fails, so read what
+        # it said before judging it.
+        local doctor_said
+        doctor_said=$(gsudo kuma doctor --json || true)
+        doctor_failing=$(printf '%s\n' "$doctor_said" \
             | python3 -c 'import sys,json; print("; ".join(c["name"] + ": " + c["detail"] for c in json.load(sys.stdin)["checks"] if c["grade"] == "fail"))' \
-            2>/dev/null || true)
+            2>/dev/null) || bad "cannot read doctor --json"
         if [ -n "$doctor_failing" ]; then
             echo "   .. units the machine considers failed:" >&2
             local failed_units
@@ -1764,7 +1795,7 @@ smoke_published() {
         # strings, and no run reached them until one survived the gates
         # ahead of this one; the first image to get this far failed them
         # while carrying the shell the whole time.
-        if guest test -f /etc/niri/config.kdl; then
+        if guest_has 'test -f /etc/niri/config.kdl'; then
             guest 'command -v kuma-shell >/dev/null' \
                 || bad "the shell is not in the image"
             # Started by a SUPERVISED unit, not a niri spawn. A spawn
@@ -1794,7 +1825,7 @@ smoke_published() {
             # image and asking it, and nothing has guarded it since.
             local displaced
             for displaced in waybar mako fuzzel swaylock swayidle swaybg wob wlsunset; do
-                guest "command -v $displaced >/dev/null" \
+                guest_has "command -v $displaced" \
                     && bad "$displaced is installed beside the shell that replaced it"
             done
             ok "nothing the shell replaced survived into the image"
@@ -1808,7 +1839,7 @@ smoke_published() {
             # reached the difference until one survived the gates ahead.
             guest 'grep -qE "Mod\\+D.*kuma-shell.*launcher-toggle" /etc/niri/config.kdl' \
                 || bad "Mod+D does not open the shell's launcher in the baked config"
-            guest grep -q fuzzel /etc/niri/config.kdl \
+            guest_has 'grep -q fuzzel /etc/niri/config.kdl' \
                 && bad "the baked niri config still names fuzzel, which is not in the image"
             ok "Mod+D opens the launcher, and no bind names a program that left"
 
@@ -2141,7 +2172,7 @@ EOF
             # through the user manager, so the user manager is also the
             # one that can prove it comes back down.
             guest 'systemctl --user stop kuma-files-smoke.service'
-            guest pgrep -x kuma-files >/dev/null \
+            guest_has 'pgrep -x kuma-files' \
                 && bad "kuma-files survived its own unit being stopped"
 
             # Lock before suspend: kuma-shell deliberately holds no logind
@@ -2165,10 +2196,13 @@ EOF
             before_id=$(guest "loginctl list-sessions --no-legend | awk '\$4 == \"seat0\" {print \$1; exit}'")
             [ -n "$before_id" ] || bad "no seat0 session to test the sleep guard against"
             guest 'systemctl --user stop kuma-shell.service'
-            guest pgrep -x kuma-shell >/dev/null \
+            guest_has 'pgrep -x kuma-shell' \
                 && bad "the shell survived its own unit being stopped"
             gsudo "/usr/libexec/kuma-sleep-guard" || true
-            guest "loginctl list-sessions --no-legend | awk '{print \$1}' | grep -qx '$before_id'" \
+            local sessions
+            sessions=$(guest_retry loginctl list-sessions --no-legend) \
+                || bad "cannot list the sessions after the sleep guard ran"
+            awk '{print $1}' <<<"$sessions" | grep -x "$before_id" >/dev/null \
                 && bad "session $before_id had no shell and the guard left it to suspend into"
             ok "a session with no shell is ended rather than suspended into"
         fi
@@ -3578,8 +3612,11 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
     if [ $n1_accounts_ride -eq 1 ]; then
         gsudo "id -u deltauser" >/dev/null ||
             bad "the delta's additional account was never converged at first boot"
-        gsudo "id -nG deltauser" | grep -qw wheel &&
-            bad "the delta's additional account landed in wheel; groups = [] said not to"
+        local delta_groups
+        delta_groups=$(guest id -nG deltauser) || bad "cannot read deltauser's groups"
+        case " $delta_groups " in
+            *" wheel "*) bad "the delta's additional account landed in wheel; groups = [] said not to" ;;
+        esac
         gsudo "cat /etc/kuma/keys/deltauser" | grep -q "delta@kuma" ||
             bad "the delta's additional account carries no key file"
         ok "the delta's additional account converged at first boot"
@@ -3620,7 +3657,7 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
             bad "the re-baked declaration names the release's extra; the declaration wins"
         gsudo "rpm -q distrobox" >/dev/null ||
             bad "the upgrade dropped a package the machine declared all along (#142)"
-        gsudo "rpm -q sl" >/dev/null &&
+        guest_has 'rpm -q sl' &&
             bad "the upgrade kept a package only the release declares (#142)"
         gsudo "grep -q smoketest /usr/lib/kuma/user" ||
             bad "the upgrade dropped the account the machine declared all along (#142)"
@@ -4366,6 +4403,11 @@ smoke_boot() {
     local disk="$dir/raw/disk.raw"
     local log="$dir/console.log"
 
+    # The kernel has this file only while something is connected. Asked
+    # before the slow part, and qemu-nbd refuses a busy device later.
+    [ ! -e /sys/block/nbd0/pid ] \
+        || bad "/dev/nbd0 is already in use. If an earlier run left it connected, run: sudo qemu-nbd -d /dev/nbd0"
+
     echo "   .. building disk (kuma's own installer, needs sudo)"
     "$KUMA" --config "$file" vm --tag "$tag" --output "$dir" --no-run --rebuild >/dev/null \
         || bad "disk build failed"
@@ -4378,7 +4420,6 @@ smoke_boot() {
     # the countdown never ran for the whole deadline, while the
     # identical disk with the karg boots to ssh in about a minute
     # (found 2026-10-05, reproduced on demand both ways).
-    sudo qemu-nbd -d /dev/nbd0 >/dev/null 2>&1 || true
     sudo modprobe nbd max_part=8 2>/dev/null || true
     if sudo qemu-nbd -f raw -c /dev/nbd0 "$disk"; then
         sleep 1
@@ -4388,6 +4429,7 @@ smoke_boot() {
             sudo sed -i 's/^options .*/& console=ttyS0/' "$kboot"/loader/entries/*.conf 2>/dev/null || true
             sudo umount "$kboot"
         else
+            sudo qemu-nbd -d /dev/nbd0 >/dev/null 2>&1 || true
             bad "cannot mount $disk's second partition to add the console karg"
         fi
         sudo qemu-nbd -d /dev/nbd0 >/dev/null
@@ -4480,7 +4522,8 @@ smoke_boot() {
     # converger follows: `root` is a subvolume name on every Anaconda
     # btrfs install, so a line regex matches things that are not the root.
     local failed
-    failed=$(guest systemctl --failed --plain --no-legend | awk '{print $1}')
+    failed=$(guest systemctl --failed --plain --no-legend) || bad "cannot list the failed units"
+    failed=$(awk '{print $1}' <<<"$failed")
     if guest cat /etc/fstab | awk '$1 !~ /^#/ && $2 == "/" { found = 1 }
                                    END { exit !found }'; then
         failed=$(printf '%s\n' "$failed" | grep -v '^systemd-remount-fs.service$' || true)
@@ -4504,7 +4547,7 @@ smoke_boot() {
     # Order matters, and each step is asserted in its turn. The whole
     # lap is the desktop faces' own: minimal ships no keyring, and a
     # missing unit file is the face's honest answer, not a failure.
-    if guest 'test -f /usr/lib/systemd/user/kuma-keyring.service'; then
+    if guest_has 'test -f /usr/lib/systemd/user/kuma-keyring.service'; then
     local value
     # The adopt must not run on a non-graphical login. WantedBy=
     # graphical-session.target is what keeps an ssh session from putting
@@ -4543,7 +4586,7 @@ smoke_boot() {
         || bad "kuma-nostrd.service failed to start"
     sleep 4
     value=$(guest 'journalctl --user -u kuma-nostrd.service --since "-2 min" --no-pager | grep -c "Secret Service" || true')
-    [ "${value:-0}" -eq 0 ] || bad "the bunker's journal carries Secret Service failures after an unlocked adopt"
+    [ "$value" = 0 ] || bad "the bunker's journal could not be read, or carries Secret Service failures after an unlocked adopt"
     ok "the bunker answered its startup asks with no Secret Service failure"
     else
         note "keyring lap skipped: this face ships no kuma-keyring.service"
@@ -4620,7 +4663,8 @@ smoke_boot() {
     # Both runtime reads, so a zone file that ships but does not parse
     # is caught here and not by the next person to run firewall-cmd.
     local zone_services rich
-    zone_services=$(gsudo firewall-cmd --zone=public --list-services)
+    zone_services=$(gsudo firewall-cmd --zone=public --list-services) \
+        || bad "cannot read the public zone's services"
     case " $zone_services " in
         *ssh*) bad "the public zone still serves ssh: '$zone_services'" ;;
     esac
@@ -4742,10 +4786,10 @@ smoke_boot() {
     # in — the compose's --allowerasing resolved — and the stripped free
     # build out, or the runtime the baked binary linked against is a
     # lie and its video support decodes nothing.
-    if guest 'test -x /usr/bin/kuma-files'; then
+    if guest_has 'test -x /usr/bin/kuma-files'; then
         guest 'rpm -q ffmpeg-libs' >/dev/null \
             || bad "kuma-files is in the image but ffmpeg-libs is not"
-        if guest 'rpm -q libavcodec-free'; then
+        if guest_has 'rpm -q libavcodec-free'; then
             bad "libavcodec-free survived the swap; the free set is still what the image links"
         fi
         ok "the full libav build backs the baked kuma-files"
@@ -4764,8 +4808,10 @@ smoke_boot() {
     # kuma-monitor rides from birth.
     local bin missing
     for bin in kuma-shell kuma-greeter kuma-files kuma-term kuma-monitor; do
-        guest "test -x /usr/bin/$bin" || continue
-        missing=$(guest "ldd /usr/bin/$bin" | grep "not found")
+        guest_has "test -x /usr/bin/$bin" || continue
+        missing=$(guest "ldd /usr/bin/$bin || true")
+        [ -n "$missing" ] || bad "cannot read the libraries $bin needs"
+        missing=$(grep "not found" <<<"$missing" || true)
         [ -z "$missing" ] \
             || bad "$bin does not resolve its libraries: $(echo "$missing" | head -3)"
     done
@@ -4821,6 +4867,20 @@ smoke_boot() {
     }
     sandbox_probe no-home
     sandbox_probe airlock
+    # What the sandbox leaves out, and the DNS settings it keeps. The
+    # script is on stdin, so kuma run must not read the rest of it.
+    out=$(ssh "${ssh_opts[@]}" bash -s 2>&1 <<'PROBE'
+cd "$(mktemp -d)" || exit 1
+for mode in no-home airlock; do
+    kuma run "$mode" -- /bin/sh -c '
+        for path in /var/home/.snapshots /var/tmp /run/dbus /run/user /sysroot; do
+            [ ! -e "$path" ] || { echo "it can see $path"; exit 1; }
+        done
+        [ -r /etc/resolv.conf ] || { echo "it has no DNS settings"; exit 1; }
+    ' </dev/null || { echo "in $mode"; exit 1; }
+done
+PROBE
+    ) || bad "kuma run shows a command the wrong files: $out"
     out=$(ssh "${ssh_opts[@]}" 'unshare -U true' 2>&1) \
         || bad "the guest denies unprivileged user namespaces, which bwrap needs: $out"
     # The refusal rides STDERR (bail! -> anyhow -> stderr), and guest()
@@ -4873,7 +4933,7 @@ smoke_boot() {
         || bad "kuma-user-sync never created the installer's account"
     ok "the installer's account exists (kuma)"
 
-    if [ -n "$want_user" ] && guest getent passwd "$want_user" >/dev/null; then
+    if [ -n "$want_user" ] && guest_has "id -u $want_user"; then
         bad "the declared $want_user exists; the installer's file answers for a disk"
     else
         ok "the declared user yields to the installer's answer"
@@ -5072,7 +5132,8 @@ if [ -n "$PUBLISHED" ]; then
         # product's own design — the sync rebuilds it on every vm and
         # install, and a booted system's deployments live in ostree,
         # not here — and on the runner this lap is the only writer
-        # that matters.
+        # that matters. Anywhere else it can hold somebody's volumes,
+        # which is why this flag is refused there.
         sudo rm -rf /var/lib/containers/storage
         note "published delta: the machine is $machine_ref (from $PUBLISHED, layers rewritten plain)"
     fi

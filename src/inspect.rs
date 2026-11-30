@@ -598,6 +598,13 @@ fn mask_hashes(text: &str) -> String {
     out
 }
 
+/// Cut `text` to at most `max` bytes without splitting a character, which
+/// `String::truncate` panics on.
+fn truncate_to(text: &mut String, max: usize) {
+    let end = (0..=max).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+    text.truncate(end);
+}
+
 fn one_line_reason(line: &str) -> String {
     const JOIN: &str = " ... ";
     let line = mask_hashes(line);
@@ -934,7 +941,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
                 "user units name binaries that are gone: {}",
                 stale.iter().map(|(f, b)| format!("{f} → {b}")).collect::<Vec<_>>().join("; "),
             );
-            detail.truncate(300);
+            truncate_to(&mut detail, 300);
             let (file, _) = &stale[0];
             let fix = Action::new(
                 "inspect",
@@ -1213,6 +1220,7 @@ const SECRET_KEYS: &[&str] = &["password_hash", "password", "nsec", "private_key
 fn redact_declaration(text: &str) -> Option<String> {
     let mut doc: toml_edit::DocumentMut = text.parse().ok()?;
     redact_table(doc.as_table_mut());
+    redact_environments(doc.as_table_mut())?;
     let out = doc.to_string();
 
     // The belt to the parser's braces, and the reason the doc comment
@@ -1245,6 +1253,24 @@ fn redact_table(table: &mut dyn toml_edit::TableLike) {
             redact_table(child);
         }
     }
+}
+
+/// Replace the value of every environment variable `[overrides]` sets.
+/// Apps take tokens that way, and the variable's name does not say which
+/// ones are secret. `None` if any of it is in a shape this cannot read.
+fn redact_environments(declaration: &mut toml_edit::Table) -> Option<()> {
+    let Some(overrides) = declaration.get_mut("overrides") else { return Some(()) };
+    for (_, app) in overrides.as_table_like_mut()?.iter_mut() {
+        let Some(environment) = app.as_table_like_mut()?.get_mut("environment") else {
+            continue;
+        };
+        let environment = environment.as_table_like_mut()?;
+        let names: Vec<String> = environment.iter().map(|(name, _)| name.to_string()).collect();
+        for name in names {
+            environment.insert(&name, toml_edit::value(REDACTED));
+        }
+    }
+    Some(())
 }
 
 /// os-release as a map. `/etc` first because a machine may have been
@@ -1711,10 +1737,10 @@ fn version_compare(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 
 /// The alignment check's one network read, started beside the
 /// leftovers probe so it hides behind the local checks: a
-/// metadata-only skopeo inspect of the release tag — no layers, the
-/// system signature policy enforced, bounded so a registry that
+/// metadata-only skopeo inspect of the release tag — no layers, and no
+/// signature check, since this only reports. Bounded so a registry that
 /// accepts the connection and stalls cannot hold the run. Unprivileged
-/// on purpose: the tag is public and the policy is world-readable.
+/// on purpose: the tag is public.
 /// The lane gate lives here rather than in the check: a fetch lane's
 /// currency is bootc's to say and a headless lane has no tag, so only
 /// a delta-lane machine starts the read at all.
@@ -2391,6 +2417,30 @@ fn niri_spawn_targets(text: &str) -> Vec<String> {
     out
 }
 
+/// Read a file that another account may control. It can be anything: a
+/// FIFO would make doctor wait forever, opening a device can have side
+/// effects, and a huge file would fill memory. It can also change after
+/// the first look, so the open never waits and looks again.
+fn read_untrusted(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    const MAX: u64 = 1 << 20;
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    let read = file.take(MAX + 1).read_to_string(&mut text).ok()?;
+    (read as u64 <= MAX).then_some(text)
+}
+
 /// Whether a machine's own niri config shadows the image's, and what
 /// that costs.
 ///
@@ -2436,13 +2486,19 @@ fn check_niri_shadow_at(
         if !shadow.exists() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&shadow) else { continue };
-        let user = home.file_name().and_then(|n| n.to_str()).unwrap_or("an account").to_string();
+        // There is a config here, read or not, so it is never right to
+        // go on and say that the session runs the image's.
         shadowed = true;
+        let Some(text) = read_untrusted(&shadow) else { continue };
+        let user = home.file_name().and_then(|n| n.to_str()).unwrap_or("an account").to_string();
         let dead: Vec<String> = niri_spawn_targets(&text)
             .into_iter()
             .filter(|t| !sysroot.join(t.trim_start_matches('/')).exists())
             .collect();
+        // Whoever owns the config chose these names, and doctor may be
+        // running in an administrator's terminal.
+        let mut named = plain(&dead.join(", "));
+        truncate_to(&mut named, 300);
         let aside = format!("{}.bak", shadow.display());
         if dead.is_empty() {
             report(
@@ -2465,8 +2521,7 @@ fn check_niri_shadow_at(
                 "niri config",
                 format!(
                     "{user}'s niri config shadows the image's, and its binds spawn \
-                     programs this image does not have ({}): those keys do nothing",
-                    dead.join(", ")
+                     programs this image does not have ({named}): those keys do nothing"
                 ),
                 Some(Action::new(
                     "move",
@@ -6698,6 +6753,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_long_finding_is_cut_between_characters() {
+        for (text, max, kept) in
+            [("ab→cd", 3, "ab"), ("ab→cd", 4, "ab"), ("ab→cd", 5, "ab→"), ("ab", 300, "ab")]
+        {
+            let mut cut = text.to_string();
+            truncate_to(&mut cut, max);
+            assert_eq!(cut, kept, "{text} at {max}");
+        }
+    }
+
+    /// Every way TOML can spell the same setting.
+    #[test]
+    fn a_report_never_carries_an_apps_environment_values() {
+        for written in [
+            "[overrides.\"org.example.App\"]\nenvironment = { API = \"hunter2\" }\n",
+            "[overrides.\"org.example.App\".environment]\nAPI = 'hunter2' # note\n",
+            "[overrides.\"org.example.App\"]\nenvironment.API = \"hunter2\"\n",
+            "[overrides]\n\"org.example.App\" = { environment = { API = \"hunter2\" } }\n",
+            "[overrides.\"org.example.App\".environment]\nAPI = \"\"\"\nhunter2\"\"\"\n",
+        ] {
+            let text = format!("schema_version = 1\n{written}");
+            let out = redact_declaration(&text).expect("a parseable declaration is redactable");
+            assert!(!out.contains("hunter2"), "a value survived redaction of: {written}");
+            assert!(out.contains(REDACTED));
+            assert!(out.contains("org.example.App") && out.contains("API"), "{out}");
+        }
+
+        let other = "[overrides.\"org.example.App\"]\nsockets = [\"wayland\"]\n";
+        assert_eq!(redact_declaration(other).as_deref(), Some(other));
+
+        let unreadable = "[[overrides.\"org.example.App\"]]\nenvironment = { API = \"hunter2\" }\n";
+        assert!(redact_declaration(unreadable).is_none());
+    }
+
     /// A declaration with no account is the published-image case, and it
     /// must come through whole rather than being treated as suspect.
     #[test]
@@ -6772,6 +6862,33 @@ mod tests {
             check_niri_shadow_at(root, &mut report);
         }
         found
+    }
+
+    /// Another account's config can't hang doctor, fill memory, or send
+    /// control characters to an administrator's terminal.
+    #[test]
+    fn another_accounts_niri_config_is_not_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("etc/niri")).unwrap();
+        std::fs::write(root.join("etc/niri/config.kdl"), "").unwrap();
+        let niri = root.join("var/home/myuser/.config/niri");
+        std::fs::create_dir_all(&niri).unwrap();
+        let config = niri.join("config.kdl");
+
+        let long = "x".repeat(5000);
+        std::fs::write(&config, format!("spawn \"/gone\u{1b}]2;hi\u{7}{long}\"\n")).unwrap();
+        let found = run_niri_shadow_check(root);
+        assert!(found[0].2.contains("/gone]2;hi"), "{found:?}");
+        assert!(!found[0].2.contains(char::is_control) && found[0].2.len() < 600);
+
+        std::fs::write(&config, " ".repeat((1 << 20) + 1)).unwrap();
+        assert!(read_untrusted(&config).is_none(), "too big");
+        std::fs::remove_file(&config).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&config).status().unwrap();
+        assert!(made.success());
+        assert!(read_untrusted(&config).is_none(), "a FIFO");
+        assert!(run_niri_shadow_check(root).is_empty(), "and it isn't called the image's config");
     }
 
     /// The extract has to see the binds the image actually ships, and to

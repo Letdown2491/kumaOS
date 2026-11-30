@@ -144,6 +144,10 @@ jobs:
       # whatever Cargo.toml happened to say.
       - uses: ./.github/actions/apt-route
         if: inputs.promote
+      # It also has to be the tag's code. Not always its commit: a fix to
+      # the workflow itself is published from main. So workflows, scripts
+      # and Markdown may differ, because none of them is in the image.
+      # The kuma-shell action may not, because it picks the kumaUI build.
       - name: this version is tagged, and not published yet
         if: inputs.promote
         env:
@@ -156,6 +160,15 @@ jobs:
             echo "::error::could not find a v$VERSION tag. Tag the release first, or turn promote off to rehearse."
             exit 1
           }
+          git fetch --quiet --depth 1 origin "refs/tags/v$VERSION"
+          changed=$(git diff --no-renames --name-only FETCH_HEAD HEAD -- . \
+            ':(exclude).github' ':(exclude)scripts' ':(exclude)*.md')
+          shell=$(git diff --no-renames --name-only FETCH_HEAD HEAD -- .github/actions/kuma-shell)
+          if [ -n "$changed$shell" ]; then
+            printf '%s\n' "$changed" "$shell"
+            echo "::error::the files above are not the same as in v$VERSION, so this would not be that version. Release a new one, or turn promote off to rehearse."
+            exit 1
+          fi
           command -v skopeo >/dev/null ||
             { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
           tags=$(skopeo list-tags "docker://$IMAGE_REPO" | jq -r '.Tags[]')
@@ -177,7 +190,8 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # No rust-cache: what gets released is built from nothing, so files
+      # saved by another run cannot end up in it.
 
       # Same reclaim the install-boot action runs, same reason: the build
       # needs the compose's podman storage and the pulled layers in one

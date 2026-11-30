@@ -3,7 +3,7 @@
 //! edits go through toml_edit (format-preserving) rather than a parse and
 //! re-serialize that would flatten the whole document.
 
-use crate::config::Config;
+use crate::config::{parse_toml, toml_error, Config};
 use crate::overrides::Proposal;
 use crate::state::{print_actions, Action};
 use anyhow::{bail, Context, Result};
@@ -255,7 +255,9 @@ fn load(path: &Path) -> Result<DocumentMut> {
             path.display()
         )
     })?;
-    text.parse().with_context(|| format!("invalid config in {}", path.display()))
+    text.parse::<DocumentMut>()
+        .map_err(|e| toml_error(&text, e.span(), e.message()))
+        .with_context(|| format!("invalid config in {}", path.display()))
 }
 
 /// The edited document must still be a valid declaration — the same rules
@@ -263,7 +265,7 @@ fn load(path: &Path) -> Result<DocumentMut> {
 fn store(path: &Path, doc: &DocumentMut) -> Result<()> {
     let text = doc.to_string();
     let config: Config =
-        toml::from_str(&text).context("refusing to write: the edit breaks the config")?;
+        parse_toml(&text).context("refusing to write: the edit breaks the config")?;
     config.validate().context("refusing to write: the edit breaks the config")?;
     kuma::rewrite(path, &text).with_context(|| format!("cannot write {}", path.display()))
 }
@@ -428,6 +430,15 @@ mod tests {
     }
 
     const CONFIG: &str = "# my system\nschema_version = 1\n\n[packages]\n# tools\nrpm = [\"fish\"]\nflatpak = [\n    \"org.gnome.Loupe\",\n    \"org.gnome.Papers\",\n]\n";
+
+    #[test]
+    fn a_broken_declaration_is_not_quoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "[user]\npassword_hash = \"hunter2\n");
+        let err = format!("{:#}", super::load(&path).unwrap_err());
+        assert!(err.contains("line 2"), "{err}");
+        assert!(!err.contains("hunter2"), "{err}");
+    }
 
     #[test]
     fn removing_the_first_item_leaves_no_gap() {

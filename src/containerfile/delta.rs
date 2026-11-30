@@ -117,7 +117,7 @@ impl Baked {
         ) -> Result<T> {
             match root.get(key) {
                 None => Ok(default()),
-                Some(value) => T::deserialize(value.clone()).with_context(|| {
+                Some(value) => config::read_value(value.clone()).with_context(|| {
                     format!(
                         "this kuma can't read [{key}] in the release's kuma.toml, so nothing \
                          has changed. Download the newest kuma from \
@@ -161,7 +161,7 @@ fn read_and_diff(
     units: BaseUnits,
 ) -> Result<(Baked, Vec<String>)> {
     let root: toml::Value =
-        toml::from_str(base_text).context("the baseline declaration is unreadable")?;
+        config::parse_toml(base_text).context("the baseline declaration is unreadable")?;
     let baked = Baked::extract(&root)?;
     if baked.schema_version > declared.schema_version {
         bail!(
@@ -242,7 +242,7 @@ fn default_apps(e: &mut Emitter<'_>, declared: &[String], baked: &[String]) {
 /// Every package kuma installs for this declaration on its own account.
 /// A release that also declares one is no reason to remove it.
 fn kuma_needs(config_text: &str) -> Result<HashSet<String>> {
-    let mut config: Config = toml::from_str(config_text)?;
+    let mut config: Config = config::parse_toml(config_text)?;
     config.packages.rpm.clear();
     let recipe = super::generate(&config);
     let installed = recipe
@@ -297,7 +297,7 @@ pub(crate) fn compile(
     // leaves the base's list governing). The parse below is the same
     // one the caller already ran; it repeats here so the compiler's
     // one entry point owns its own preconditions.
-    let declared: Config = toml::from_str(config_text)
+    let declared: Config = config::parse_toml(config_text)
         .map_err(|e| anyhow::anyhow!("the declaration does not parse: {e}"))?;
     declared.validate().map_err(|e| anyhow::anyhow!("the declaration does not validate: {e}"))?;
     let (baked, refusals) = read_and_diff(&declared, base_text, units)?;
@@ -567,7 +567,7 @@ pub(crate) fn compile(
         // bytes): this is the dropin half of that shape.
         let decl = crate::accounts::account_keys(name, extra);
         e.raw("\n");
-        let dropin = e.stage(&format!("kuma-user-{name}"), decl);
+        let dropin = e.stage(&format!("kuma-user.{name}"), decl);
         e.copy_private(&dropin, &format!("/usr/lib/kuma/users.d/{name}"));
         if let Some(shell) = &extra.shell {
             e.raw(&format!("RUN test -x /usr/bin/{shell}\n"));
@@ -580,7 +580,7 @@ pub(crate) fn compile(
         if !extra.ssh_keys.is_empty() {
             let mut joined = extra.ssh_keys.join("\n");
             joined.push('\n');
-            let keys = e.stage(&format!("kuma-user-keys-{name}"), joined);
+            let keys = e.stage(&format!("kuma-user-keys.{name}"), joined);
             e.copy(&keys, &format!("/etc/kuma/keys/{name}"));
             if !units.sshd_kuma_keys && !emitted_sshd_keys {
                 let conf = e.stage("kuma-sshd-keys.conf", SSHD_KUMA_KEYS);
@@ -1343,7 +1343,7 @@ mod tests {
         assert!(plan.text.contains("RUN test -x /usr/bin/fish"));
         assert!(plan.text.contains("/etc/kuma/keys/deltauser"));
         assert!(plan.text.contains("/etc/ssh/sshd_config.d/40-kuma-keys.conf"));
-        let dropin = plan.files.get("kuma-user-deltauser").expect("the account's dropin is staged");
+        let dropin = plan.files.get("kuma-user.deltauser").expect("the account's dropin is staged");
         match dropin {
             Content::Text(text) => {
                 assert!(text.contains("KUMA_USER='deltauser'"));

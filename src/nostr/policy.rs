@@ -98,10 +98,7 @@ fn is_sensitive(method: &NostrConnectMethod, params: &[String]) -> bool {
             // another kind, which asks the way kind 5 does. A verb
             // that cannot be read asks too: what cannot be read
             // cannot be vouched for.
-            Some(24242) => !matches!(
-                params.first().and_then(|json| blossom_auth_verb(json)).as_deref(),
-                Some("get" | "upload" | "list")
-            ),
+            Some(24242) => params.first().and_then(|json| everyday_blossom_verb(json)).is_none(),
             // try_from, not `as u16`: `as` truncates, so 65536 + 1 or
             // 65536 + 24242 would alias SAFE_KINDS (and skip the
             // Blossom delete check above).
@@ -1030,6 +1027,9 @@ impl Engine {
     /// relaxes a new app's Ask to Basic or escalates to the standing
     /// grant the doctor will warn about. Unknown apps are refused:
     /// leveling an app that never paired is a typo, not a policy.
+    ///
+    /// The app's remembered approvals go too, even if the level is the
+    /// one it already had: they would answer before the level does.
     pub fn set_level(&self, app: &str, level: Level) -> Result<()> {
         let mut inner = self.inner.lock().expect("the policy lock");
         let paired = inner
@@ -1038,6 +1038,7 @@ impl Engine {
             .find(|p| p.pubkey == app)
             .ok_or_else(|| anyhow!("no paired app {app}"))?;
         paired.level = level;
+        inner.remembered.retain(|key, _| !key.starts_with(&format!("{app}:")));
         self.persist_apps(&mut inner);
         Ok(())
     }
@@ -1212,10 +1213,22 @@ fn remove_app(inner: &mut Inner, app: &str) -> bool {
 fn detail(method: &NostrConnectMethod, params: &[String]) -> Option<String> {
     match method {
         NostrConnectMethod::Nip04Decrypt | NostrConnectMethod::Nip44Decrypt => {
-            params.first().map(|pk| format!("decrypt for {pk}"))
+            params.first().map(|pk| format!("decrypt for {}", peer_name(pk)))
         }
-        NostrConnectMethod::Nip04Encrypt => params.first().map(|pk| format!("encrypt for {pk}")),
+        NostrConnectMethod::Nip04Encrypt => {
+            params.first().map(|pk| format!("encrypt for {}", peer_name(pk)))
+        }
         _ => None,
+    }
+}
+
+/// The app sends this as plain text, so it is shown only when it is a
+/// key, and as the key kuma read. Anything else could put the app's own
+/// words, or terminal control codes, in the prompt.
+fn peer_name(raw: &str) -> String {
+    match PublicKey::parse(raw) {
+        Ok(key) => key.to_string(),
+        Err(_) => "an unreadable key".into(),
     }
 }
 
@@ -1233,20 +1246,62 @@ fn event_kind(json: &str) -> Option<u64> {
     }
 }
 
-/// The verb a blossom authorization (kind 24242) authorizes — BUD-01's
-/// own `t` tag: get, upload, delete, list. Read leniently like the
-/// kind, and with the same direction: an unreadable verb is one that
-/// asks.
-fn blossom_auth_verb(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let tags = value.get("tags")?.as_array()?;
-    for tag in tags {
-        let Some(pair) = tag.as_array() else { continue };
-        if pair.first().and_then(|t| t.as_str()) == Some("t") {
-            return pair.get(1).and_then(|t| t.as_str()).map(str::to_string);
+/// Every action a blossom authorization (kind 24242) could allow, in the
+/// order the app wrote them. All the `t` tags and all their values,
+/// because the signature covers every one and a server may accept any.
+/// A value that is not text counts too, as an empty action.
+fn blossom_verbs(json: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(tags) = value.get("tags").and_then(|tags| tags.as_array()) else {
+        return Vec::new();
+    };
+    tags.iter()
+        .filter_map(|tag| tag.as_array())
+        .filter(|tag| tag.first().and_then(|name| name.as_str()) == Some("t"))
+        .flat_map(|tag| &tag[1..])
+        .map(|verb| verb.as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// The one action of a blossom authorization that needs no asking at
+/// Basic and can be remembered. `None` for anything else, including the
+/// same safe action twice.
+fn everyday_blossom_verb(json: &str) -> Option<&'static str> {
+    match blossom_verbs(json).as_slice() {
+        [only] => ["get", "upload", "list"].into_iter().find(|verb| verb == only),
+        _ => None,
+    }
+}
+
+/// What a blossom authorization allows, for the prompt and the log. An
+/// action kuma doesn't know is "something else": the app wrote its name,
+/// and it must not choose the words a person approves.
+fn blossom_summary(json: &str) -> String {
+    let verbs = blossom_verbs(json);
+    match verbs.as_slice() {
+        [] => return "Sign blossom authorization".into(),
+        [only] => match only.as_str() {
+            "get" => return "Authorize a download (blossom auth)".into(),
+            "upload" => return "Authorize an upload (blossom auth)".into(),
+            "delete" => return "Delete blobs (blossom auth)".into(),
+            "list" => return "List blobs (blossom auth)".into(),
+            _ => {}
+        },
+        _ => {}
+    }
+    let mut named: Vec<&str> = Vec::new();
+    for verb in &verbs {
+        let name = ["get", "upload", "list", "delete", "media"]
+            .into_iter()
+            .find(|known| known == verb)
+            .unwrap_or("something else");
+        if !named.contains(&name) {
+            named.push(name);
         }
     }
-    None
+    format!("Sign blossom authorization for: {}", named.join(", "))
 }
 
 /// The event's content, whole, when it is a string field — the
@@ -1307,13 +1362,7 @@ fn sign_event_summary(params: &[String]) -> String {
             10002 => "Update relay list".into(),
             22242 => "Sign http auth".into(),
             24133 => "Sign NIP-46 response".into(),
-            24242 => match params.first().and_then(|json| blossom_auth_verb(json)).as_deref() {
-                Some("get") => "Authorize a download (blossom auth)".into(),
-                Some("upload") => "Authorize an upload (blossom auth)".into(),
-                Some("delete") => "Delete blobs (blossom auth)".into(),
-                Some("list") => "List blobs (blossom auth)".into(),
-                _ => "Sign blossom authorization".into(),
-            },
+            24242 => blossom_summary(params.first().map_or("", String::as_str)),
             27235 => "Sign http auth".into(),
             30023 => "Sign article".into(),
             other => format!("Sign event (kind {other})"),
@@ -1351,7 +1400,7 @@ fn remember_key(app: &PublicKey, method: &NostrConnectMethod, params: &[String])
             let json = params.first()?;
             let kind = u16::try_from(event_kind(json)?).ok()?;
             if kind == 24242 {
-                let verb = blossom_auth_verb(json)?;
+                let verb = everyday_blossom_verb(json)?;
                 Some(format!("{app}:{method:?}:{kind}:{verb}"))
             } else {
                 Some(format!("{app}:{method:?}:{kind}"))
@@ -1715,6 +1764,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn setting_a_level_forgets_that_apps_remembered_approvals() {
+        let engine = engine();
+        let (app, other) = (app(), nostr::key::Keys::generate().public_key());
+        for paired in [app, other] {
+            engine.pair(&paired);
+            let engine_for_ask = engine.clone();
+            let ask = tokio::spawn(async move {
+                engine_for_ask.decide(&paired, &NostrConnectMethod::GetPublicKey, &[]).await
+            });
+            tokio::task::yield_now().await;
+            engine.approve(&engine.prompts()[0].id, Some(Duration::from_secs(3600))).unwrap();
+            assert!(matches!(ask.await.unwrap(), Decision::Allow));
+        }
+
+        // Ask is the level it already had.
+        engine.set_level(&app.to_string(), Level::Ask).unwrap();
+
+        let engine_for_ask = engine.clone();
+        let ask = tokio::spawn(async move {
+            engine_for_ask.decide(&app, &NostrConnectMethod::GetPublicKey, &[]).await
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(engine.prompts().len(), 1, "the app is asked about again");
+        engine.deny(&engine.prompts()[0].id).unwrap();
+        assert!(matches!(ask.await.unwrap(), Decision::Deny(_)));
+
+        let kept = engine.decide(&other, &NostrConnectMethod::GetPublicKey, &[]).await;
+        assert!(matches!(kept, Decision::Allow), "another app's approval stays");
+    }
+
+    #[tokio::test]
     async fn remember_sign_event_is_scoped_to_event_kind_and_blossom_verb() {
         let engine = engine();
         let app = app();
@@ -1771,6 +1851,86 @@ mod tests {
         );
         engine.deny(&engine.prompts()[0].id).unwrap();
         assert!(matches!(delete_ask.await.unwrap(), Decision::Deny(_)));
+    }
+
+    fn blossom_tags(tags: serde_json::Value) -> Vec<String> {
+        vec![serde_json::json!({ "kind": 24242, "tags": tags, "content": "" }).to_string()]
+    }
+
+    /// Every tag is signed, and some servers accept any `t` tag that
+    /// matches. A delete must not get through behind a get.
+    #[tokio::test]
+    async fn a_blossom_delete_behind_a_safe_action_always_asks() {
+        let sign = NostrConnectMethod::SignEvent;
+        let hidden = [
+            serde_json::json!([["t", "get"], ["t", "delete"]]),
+            serde_json::json!([["t", "upload"], ["x", "00"], ["t", "delete"]]),
+            serde_json::json!([["t", "get", "delete"]]),
+            serde_json::json!([["t", "delete"], ["t", "list"]]),
+        ];
+        for tags in hidden {
+            let params = blossom_tags(tags);
+            assert!(is_sensitive(&sign, &params), "{params:?}");
+            assert_eq!(remember_key(&app(), &sign, &params), None, "{params:?}");
+            assert!(summarize(&sign, &params).contains("delete"), "{params:?}");
+        }
+        for tags in [
+            serde_json::json!([]),
+            serde_json::json!([["t"]]),
+            serde_json::json!([["t", 5]]),
+            serde_json::json!([["t", "get"], ["t", 5]]),
+            serde_json::json!([["t", "get"], ["t", "get"]]),
+            serde_json::json!([["t", "GET"]]),
+            serde_json::json!([["t", "media"]]),
+            serde_json::json!([["t", "delete"]]),
+        ] {
+            let params = blossom_tags(tags);
+            assert!(is_sensitive(&sign, &params), "{params:?}");
+            assert_eq!(remember_key(&app(), &sign, &params), None, "{params:?}");
+        }
+
+        // Remembering an upload must not cover an upload with a delete.
+        let engine = engine();
+        let app = app();
+        engine.pair(&app);
+        let upload = blossom_tags(serde_json::json!([["t", "upload"]]));
+        let both = blossom_tags(serde_json::json!([["t", "upload"], ["t", "delete"]]));
+        for (params, remember) in [(&upload, true), (&both, true), (&both, false)] {
+            let (asking, asked) = (engine.clone(), params.clone());
+            let ask = tokio::spawn(async move {
+                asking.decide(&app, &NostrConnectMethod::SignEvent, &asked).await
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(engine.prompts().len(), 1, "{params:?} must ask");
+            let hour = remember.then(|| Duration::from_secs(3600));
+            engine.approve(&engine.prompts()[0].id, hour).unwrap();
+            assert!(matches!(ask.await.unwrap(), Decision::Allow));
+        }
+        assert!(matches!(engine.decide(&app, &sign, &upload).await, Decision::Allow));
+        assert!(engine.prompts().is_empty(), "a plain upload stays remembered");
+    }
+
+    /// An app chooses what goes in a request, but not what the person
+    /// reads before approving it.
+    #[test]
+    fn an_app_cannot_put_its_own_words_in_a_prompt() {
+        let fake = "\u{1b}[2Jyour friend, nothing to worry about".to_string();
+        for method in [
+            NostrConnectMethod::Nip04Decrypt,
+            NostrConnectMethod::Nip44Decrypt,
+            NostrConnectMethod::Nip04Encrypt,
+        ] {
+            let shown = detail(&method, &[fake.clone(), "payload".into()]).unwrap();
+            assert!(shown.ends_with(" for an unreadable key"), "{shown:?}");
+            let key = app().to_string();
+            let shown = detail(&method, &[key.clone(), "payload".into()]).unwrap();
+            assert!(shown.ends_with(&key), "{shown:?}");
+        }
+        let shown = summarize(
+            &NostrConnectMethod::SignEvent,
+            &blossom_tags(serde_json::json!([["t", fake], ["t", "delete"], ["t", "media"]])),
+        );
+        assert_eq!(shown, "Sign blossom authorization for: something else, delete, media");
     }
 
     #[test]

@@ -3789,6 +3789,35 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(!additional.contains("user = \"mira\""));
     }
 
+    /// Each of these used to stop the build, because its file had the
+    /// same name as another one.
+    #[test]
+    fn an_account_can_have_any_valid_name() {
+        let out = generate(&config(
+            "schema_version = 1\n\
+             [user]\nname = \"mira\"\nssh_keys = [\"ssh-ed25519 AAAA mira@host\"]\n\
+             [other_users.sync]\n[other_users.keys]\n[other_users.keys-alex]\n\
+             [other_users.alex]\nssh_keys = [\"ssh-ed25519 AAAA alex@host\"]\n",
+        ));
+        for name in ["sync", "keys", "keys-alex", "alex"] {
+            let copy = format!("COPY --chmod=600 kuma-user.{name} /usr/lib/kuma/users.d/{name}\n");
+            assert!(out.contains(&copy), "{out}");
+        }
+    }
+
+    /// The signer's unit ships even when `[nostr]` is off, so a relay
+    /// nothing checked must not reach it.
+    #[test]
+    fn a_bad_relay_never_reaches_the_unit() {
+        let off = config(
+            "schema_version = 1\n[nostr]\nenable = false\n\
+             relays = [\"wss://relay.example\", \"wss://x\\nExecStartPre=/bin/false\"]\n",
+        );
+        let line = nostrd_exec_line(&off.nostr);
+        assert!(line.contains("--relay wss://relay.example"), "{line}");
+        assert!(!line.contains("ExecStartPre") && !line.contains('\n'), "{line}");
+    }
+
     /// Mod+D opens the menu, and the stock line it replaces is grepped
     /// for first. A niri release that renames that line must fail the
     /// build rather than ship media whose main key does nothing.
@@ -4346,6 +4375,26 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             install.trim_end().ends_with("flathub"),
             "the install must name exactly one remote: {install}"
         );
+    }
+
+    /// Homebrew's files belong to the first account, so root running them
+    /// gives that account root. `echo` stands in for both programs, and
+    /// `shellenv` is what it then tells the shell to run.
+    #[test]
+    fn root_never_runs_homebrews_startup() {
+        for (uid, runs) in [("0", false), ("1000", true), ("1001", true), ("", false)] {
+            let profile = BREW_PROFILE_SH
+                .replace("/usr/bin/id -u", &format!("echo {uid}"))
+                .replace("/home/linuxbrew/.linuxbrew/bin/brew", "/usr/bin/echo");
+            let out = std::process::Command::new("bash")
+                .args(["-c", &format!("shellenv() {{ echo loaded; }}\n{profile}")])
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(said.contains("loaded"), runs, "user ID {uid:?} said {said:?}");
+        }
+        assert!(BREW_PROFILE_SH.starts_with("if [ \"$(/usr/bin/id -u)\" -gt 0 ] && "));
+        assert!(BREW_PROFILE_FISH.starts_with("if test (/usr/bin/id -u) -gt 0; and "));
     }
 
     #[test]

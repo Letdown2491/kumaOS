@@ -20,7 +20,9 @@
 //! resolves against a registry — the other spike trap, a pruned local
 //! digest turning into an attempted network pull.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -218,11 +220,122 @@ pub fn image_exists(reference: &str) -> bool {
     host_output(&["podman", "image", "exists", reference]).is_ok()
 }
 
+const USERNS_LIMIT: &str = "kernel.apparmor_restrict_unprivileged_userns";
+
+/// Turns a limit off, and leaves a helper that puts it back when the
+/// process it is given ends. The helper runs as root in a session of its
+/// own, so it needs no second password after a long compose, and neither
+/// Ctrl+C nor a closed terminal reaches it. It starts first, so the limit
+/// is never off without it.
+const RELAX: &str = r#"set -eu
+setsid -f bash -c 'while kill -0 "$3" 2>/dev/null; do sleep 1; done
+printf "%s\n" "$2" > "$1"' kuma-restore "$1" "$2" "$3" </dev/null >/dev/null 2>&1
+printf '0\n' > "$1"
+"#;
+
+fn read_limit(limit: &Path) -> Option<String> {
+    std::fs::read_to_string(limit).ok().map(|value| value.trim().to_string())
+}
+
+/// A limit that is off until this is dropped, or until kuma ends in any
+/// other way.
+struct Relaxed {
+    limit: PathBuf,
+    was: String,
+    /// A `cat` reading a pipe only kuma holds, and what the root helper
+    /// watches. The kernel closes the pipe when kuma ends, even if it was
+    /// killed, and `cat` ends with it.
+    held: Child,
+}
+
+impl Relaxed {
+    fn new(limit: &Path, was: String, root: &[&str]) -> Result<Self> {
+        let held = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .context("cannot start cat")?;
+        let relaxed = Self { limit: limit.to_path_buf(), was, held };
+        let words = [root, &["bash", "-c", RELAX, "kuma-relax", path_str(limit)?]].concat();
+        let wrote = Command::new(words[0])
+            .args(&words[1..])
+            .args([&relaxed.was, &relaxed.held.id().to_string()])
+            .status()
+            .with_context(|| format!("cannot run {}", words[0]))?;
+        let back = read_limit(limit);
+        if !wrote.success() || back.as_deref() != Some("0") {
+            anyhow::bail!("it reads {}", back.as_deref().unwrap_or("nothing"));
+        }
+        Ok(relaxed)
+    }
+}
+
+impl Drop for Relaxed {
+    fn drop(&mut self) {
+        // `wait` closes the pipe first, and the helper sees the process
+        // as running until it has been waited for.
+        let _ = self.held.wait();
+        for _ in 0..50 {
+            if read_limit(&self.limit).as_ref() == Some(&self.was) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        eprintln!(
+            "kuma compose: {USERNS_LIMIT} is still off. To turn it back on: \
+             sudo sysctl -w {USERNS_LIMIT}={}",
+            self.was
+        );
+    }
+}
+
+/// Turn off the AppArmor limit the compose sandbox cannot run under, on
+/// a host that has it on.
+fn relax_userns() -> Option<Relaxed> {
+    let report = |msg: &str| eprintln!("kuma compose: {msg}");
+    // /proc/sys spells the name with slashes. The dots are sysctl's.
+    let limit = Path::new("/proc/sys").join(USERNS_LIMIT.replace('.', "/"));
+    let Some(was) = read_limit(&limit) else {
+        report(&format!("this kernel has no {USERNS_LIMIT}"));
+        return None;
+    };
+    if was == "0" {
+        return None;
+    }
+    report(&format!("{USERNS_LIMIT} is {was}; turning it off while the base is made"));
+    match Relaxed::new(&limit, was, &["sudo"]) {
+        Ok(relaxed) => Some(relaxed),
+        Err(why) => {
+            report(&format!(
+                "could not turn it off ({why:#}); if the compose dies on /etc/gshadow, \
+                 this is why"
+            ));
+            None
+        }
+    }
+}
+
 /// Compose the base for this declaration and tag it with its content
 /// tag. Slow (a full depsolve + install from Fedora's repos) but
 /// heavily cached: the named volume keeps downloaded packages across
 /// composes, and callers skip the whole thing when the tag exists.
 pub fn compose(config: &Config, tag: &str) -> Result<()> {
+    // /var/tmp, not the tempdir default: the OCI export lands 1-2 GB,
+    // and the default tempdir is /tmp — tmpfs, i.e. RAM, and on live
+    // media the RAM overlay. The sync path learned this the same way
+    // (the save/load pipe comment in main.rs); compose cannot stream —
+    // rpm-ostree needs a real directory — so it writes to the
+    // disk-backed sibling instead.
+    let dir = tempfile::tempdir_in("/var/tmp").context("cannot create compose directory")?;
+    let work = dir.path();
+    std::fs::write(work.join("kuma-base.yaml"), manifest(config))
+        .context("cannot write base manifest")?;
+    // rpm-ostree creates the OCI directory itself but not its parent;
+    // without this the compose does all its work and dies at the export.
+    std::fs::create_dir(work.join("out")).context("cannot create compose output dir")?;
+
+    note("Composing kuma's base from Fedora's repos (this is the slow, cached step)...");
+    let work_str = path_str(work)?;
     // The runner's ground moves under a green CI, and this is the third
     // time the house has measured it: GitHub's ubuntu-26.04 snapshot
     // rollout of 20261010 (kernel 7.0.0-1012-azure) hardened the
@@ -241,62 +354,7 @@ pub fn compose(config: &Config, tag: &str) -> Result<()> {
     // trusting --privileged to imply it: on a host without AppArmor the
     // flag is a no-op (measured on Fedora), and on the runner it
     // removes the one layer the sandbox cannot be argued with.
-    let knob = "kernel.apparmor_restrict_unprivileged_userns";
-    let report = |msg: &str| eprintln!("kuma compose: {msg}");
-    // What the knob read before the relax — the machine's own posture,
-    // which the compose has no business changing permanently.
-    let mut knob_was: Option<String> = None;
-    let read = || -> Option<String> {
-        // /proc/sys spells the knob with slashes — the dotted form is for
-        // sysctl(1), and a dotted path under /proc/sys names a file that
-        // does not exist, which made this whole relaxation dead code
-        // (found by adversarial review: the read always returned None
-        // and the block never ran).
-        std::fs::read_to_string(format!("/proc/sys/{}", knob.replace('.', "/")))
-            .ok()
-            .map(|v| v.trim().to_string())
-    };
-    match read() {
-        None => report("no userns knob on this kernel; nothing to relax"),
-        Some(v) if v == "0" => {}
-        Some(v) => {
-            report(&format!("userns knob reads {v}; relaxing it for the compose sandbox"));
-            let wrote = std::process::Command::new("sudo")
-                .args(["sysctl", "-q", "-w", &format!("{knob}=0")])
-                .status();
-            let back = read().unwrap_or_else(|| "unreadable".into());
-            match wrote {
-                Ok(s) if s.success() && back == "0" => {
-                    report("knob relaxed; read-back says 0");
-                    // Remembered only when the relax took: restoring a
-                    // knob the write never moved would set it to a
-                    // value it already had, which is at best noise.
-                    knob_was = Some(v);
-                }
-                _ => report(&format!(
-                    "the write did not take (read-back: {back}); if the compose dies \
-                     on /etc/gshadow, the kernel's AppArmor gate survived the sysctl"
-                )),
-            }
-        }
-    }
-
-    // /var/tmp, not the tempdir default: the OCI export lands 1-2 GB,
-    // and the default tempdir is /tmp — tmpfs, i.e. RAM, and on live
-    // media the RAM overlay. The sync path learned this the same way
-    // (the save/load pipe comment in main.rs); compose cannot stream —
-    // rpm-ostree needs a real directory — so it writes to the
-    // disk-backed sibling instead.
-    let dir = tempfile::tempdir_in("/var/tmp").context("cannot create compose directory")?;
-    let work = dir.path();
-    std::fs::write(work.join("kuma-base.yaml"), manifest(config))
-        .context("cannot write base manifest")?;
-    // rpm-ostree creates the OCI directory itself but not its parent;
-    // without this the compose does all its work and dies at the export.
-    std::fs::create_dir(work.join("out")).context("cannot create compose output dir")?;
-
-    note("Composing kuma's base from Fedora's repos (this is the slow, cached step)...");
-    let work_str = path_str(work)?;
+    let relaxed = relax_userns();
     // --privileged: rpm-ostree's compose needs to create device nodes
     // and set filecaps; rootless-privileged is still confined to the
     // user's own storage. The package cache lives in a named volume so
@@ -328,17 +386,8 @@ pub fn compose(config: &Config, tag: &str) -> Result<()> {
         "/work/kuma-base.yaml",
         "/work/out/kuma-base",
     ]);
-    // The knob goes back whatever the relax moved it from, composed or
-    // not: the relax was the compose sandbox's, and leaving the machine
-    // with a userns gate held open after the sandbox exited is a
-    // posture change nobody approved (the audit's AppArmor finding —
-    // the old value was read and then dropped).
-    if let Some(old) = &knob_was {
-        report(&format!("restoring the userns knob to {old}"));
-        let _ = std::process::Command::new("sudo")
-            .args(["sysctl", "-q", "-w", &format!("{knob}={old}")])
-            .status();
-    }
+    // Back on before anything else, whether or not the compose worked.
+    drop(relaxed);
     composed?;
 
     // The OCI directory the compose wrote becomes a first-class image in
@@ -367,6 +416,45 @@ mod tests {
         let config: Config = toml::from_str(toml).unwrap();
         config.validate().unwrap();
         config
+    }
+
+    /// The helper is what puts the limit back, so this runs the real
+    /// script, on a file and without root.
+    #[test]
+    fn a_relaxed_limit_comes_back_when_kuma_is_done_or_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = dir.path().join("limit");
+        let restored = || {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                read_limit(&limit).as_deref() == Some("1")
+            })
+        };
+
+        std::fs::write(&limit, "1\n").unwrap();
+        let relaxed = Relaxed::new(&limit, "1".into(), &["env"]).unwrap();
+        assert_eq!(read_limit(&limit).as_deref(), Some("0"));
+        drop(relaxed);
+        assert!(restored(), "not put back after a compose");
+
+        // Without Drop, which a killed kuma never runs. Closing its end
+        // of the pipe is what the kernel does for it.
+        let mut relaxed =
+            std::mem::ManuallyDrop::new(Relaxed::new(&limit, "1".into(), &["env"]).unwrap());
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(read_limit(&limit).as_deref(), Some("0"), "put back too early");
+        drop(relaxed.held.stdin.take());
+        relaxed.held.wait().unwrap();
+        assert!(restored(), "not put back after kuma was killed");
+    }
+
+    #[test]
+    fn a_limit_that_cannot_be_turned_off_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = dir.path().join("limit");
+        std::fs::write(&limit, "1\n").unwrap();
+        assert!(Relaxed::new(&limit, "1".into(), &["false"]).is_err());
+        assert_eq!(read_limit(&limit).as_deref(), Some("1"));
     }
 
     #[test]

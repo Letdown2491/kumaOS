@@ -58,7 +58,8 @@ To report a bug, use `kuma doctor --report`. It has everything in
 - `kuma.version`
 - `machine`, with `pretty_name`, `version_id`, `booted_image`,
   `booted_digest`, `staged`, `rollback` and `live_media`
-- `declaration`, which is the `kuma.toml` the system was built from
+- `declaration`, which is the `kuma.toml` the system was built from,
+  without password hashes or the values of apps' environment variables
 
 Reports leave out every account's password hash. kuma also hides anything
 that looks like a password hash in a failed service's messages. If kuma
@@ -279,7 +280,9 @@ Use these to answer requests. **Agents should only approve something if a
 person tells them to:**
 
 - `kuma-nostr approve --json <id>` allows a request. Adding
-  `--remember 1` also allows that app to use the same method for an hour.
+  `--remember 1` also allows the app to make the same kind of request for
+  an hour. kuma doesn't remember Blossom requests that delete files or
+  ask for more than one action, even with `--remember`.
 - `kuma-nostr deny --json <id>` refuses it.
 
 The desktop's signer panel follows the same rules. Approving a request

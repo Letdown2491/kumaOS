@@ -4094,11 +4094,15 @@ CPUWeight=25
 IOWeight=25
 "#;
 
-pub(crate) const BREW_PROFILE_SH: &str = r#"[ -x /home/linuxbrew/.linuxbrew/bin/brew ] \
-    && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+/// Never for root. Homebrew's files belong to the first account, and root's
+/// shells read this too, so running them would give that account root. The
+/// comparison is false if the user ID cannot be read.
+pub(crate) const BREW_PROFILE_SH: &str = r#"if [ "$(/usr/bin/id -u)" -gt 0 ] && [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+    eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+fi
 "#;
 
-pub(crate) const BREW_PROFILE_FISH: &str = r#"if test -x /home/linuxbrew/.linuxbrew/bin/brew
+pub(crate) const BREW_PROFILE_FISH: &str = r#"if test (/usr/bin/id -u) -gt 0; and test -x /home/linuxbrew/.linuxbrew/bin/brew
     /home/linuxbrew/.linuxbrew/bin/brew shellenv | source
 end
 "#;
@@ -5405,6 +5409,8 @@ fn user(e: &mut Emitter<'_>) {
     // same way the primary does.
     let mut others = Vec::new();
     let mut keys_others = Vec::new();
+    // A dot, because an account name can't have one. With a dash, an
+    // account named `sync` would take kuma-user-sync's place.
     for (name, extra) in &config.other_users {
         let mut decl = format!("KUMA_USER='{}'\n", name);
         if let Some(shell) = &extra.shell {
@@ -5416,11 +5422,11 @@ fn user(e: &mut Emitter<'_>) {
         if let Some(hash) = &extra.password_hash {
             decl.push_str(&format!("KUMA_PASSWORD_HASH='{hash}'\n"));
         }
-        others.push((name, e.stage(&format!("kuma-user-{name}"), decl)));
+        others.push((name, e.stage(&format!("kuma-user.{name}"), decl)));
         if !extra.ssh_keys.is_empty() {
             let mut joined = extra.ssh_keys.join("\n");
             joined.push('\n');
-            keys_others.push((name, e.stage(&format!("kuma-user-keys-{name}"), joined)));
+            keys_others.push((name, e.stage(&format!("kuma-user-keys.{name}"), joined)));
         }
     }
     // One sshd conf covers every account's key file: the
@@ -5728,7 +5734,10 @@ pub(crate) fn nostrd_exec_line(nostr: &crate::config::Nostr) -> String {
     if nostr.relay.enable {
         relay_args.push_str(&format!(" --relay {LOCAL_RELAY_URL}"));
     }
-    for r in &nostr.relays {
+    // Relays are only checked when the layer is on, but this line ships
+    // either way. Leave out a bad one rather than refuse a declaration
+    // that earlier releases accepted.
+    for r in nostr.relays.iter().filter(|r| crate::config::validate_relay(r).is_ok()) {
         relay_args.push_str(&format!(" --relay {r}"));
     }
     // The switch rides only when armed: absent or 0 is the daemon's

@@ -82,7 +82,10 @@ pub(crate) fn observe(config: &Config) -> Machine {
     let brew_leaves = brew_installed
         .as_ref()
         .filter(|installed| !installed.is_empty())
-        .and_then(|installed| leaves_from_receipts(installed).or_else(|| ask(&[BREW, "leaves"])))
+        .and_then(|installed| {
+            leaves_from_receipts(installed)
+                .or_else(|| ask(leaves_command(unsafe { libc::geteuid() })?))
+        })
         .unwrap_or_default();
     let brew_state = short_set(&std::fs::read_to_string(BREW_STATE).unwrap_or_default());
     let flatpak_state = owned_set(&std::fs::read_to_string(FLATPAK_STATE).unwrap_or_default());
@@ -124,6 +127,16 @@ impl Machine {
             brew_state: short_set(&std::fs::read_to_string(BREW_STATE).unwrap_or_default()),
         }
     }
+}
+
+/// What to ask when the receipts cannot be read, for this user ID. Never
+/// as root: the receipts and Homebrew itself belong to the first account,
+/// which could break one to have root run the other.
+fn leaves_command(uid: u32) -> Option<&'static [&'static str]> {
+    if uid == 0 {
+        return None;
+    }
+    Some(&[BREW, "leaves"])
 }
 
 /// Installed brews are Cellar directory names — a filesystem read, not
@@ -223,6 +236,12 @@ fn short_set(text: &str) -> BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_never_asks_homebrew() {
+        assert_eq!(leaves_command(0), None);
+        assert_eq!(leaves_command(1000), Some(&[BREW, "leaves"][..]));
+    }
 
     /// The ownership rule, every side of it. A store-installed app is
     /// the owner's, a declared one is the declaration's business, and

@@ -10,7 +10,7 @@
 //! /run/ostree/staged-deployment, brew installs in the Cellar directory;
 //! the checks that genuinely need root stay in `kuma doctor`.
 
-use crate::config::Config;
+use crate::config::{parse_toml, Config};
 use crate::host::{host_output, host_output_any};
 use crate::inventory::{short, List, Machine};
 use anyhow::Result;
@@ -268,7 +268,7 @@ fn entries(text: &str) -> Vec<String> {
 /// Some(list) when named, empty included. The whole local-declaration
 /// ruling lives in this distinction, so it is one function.
 pub fn axis_opinion(text: &str, axis: Axis) -> anyhow::Result<Option<Vec<String>>> {
-    let value: toml::Value = toml::from_str(text)?;
+    let value: toml::Value = parse_toml(text)?;
     match value.get("packages").and_then(|p| p.get(axis.key())) {
         None => Ok(None),
         Some(list) => Ok(Some(
@@ -302,7 +302,7 @@ fn governing_core(
             // machine, not send convergence somewhere else — and then
             // the axis question is presence, because absent and empty
             // mean different things here.
-            let parsed: Config = toml::from_str(text).map_err(|e| {
+            let parsed: Config = parse_toml(text).map_err(|e| {
                 anyhow::anyhow!(
                     "the local declaration {} does not parse: {e}",
                     local_path.display()
@@ -565,32 +565,6 @@ fn json_of(snapshot: &Snapshot) -> serde_json::Value {
     })
 }
 
-/// The toml crate points at a mistake by quoting the line it spans.
-/// The quoted line can be a secret: a `password_hash` one keystroke
-/// away from valid is unparseable, and this string is the one kuma
-/// builds to be pasted — it lands in `kuma --json`'s facts and in the
-/// edit action's why. Keep the position line and the message; drop
-/// every line that quotes source: the gutter (`  |`), the caret row,
-/// and `12 | the line itself`.
-fn without_quoted_source(text: &str) -> String {
-    text.lines()
-        .filter(|line| {
-            let t = line.trim_start();
-            if t.starts_with('|') || t.starts_with('^') {
-                return false;
-            }
-            match t.find('|') {
-                Some(at) => {
-                    let before = t[..at].trim();
-                    !(before.chars().all(|c| c.is_ascii_digit()) && !before.is_empty())
-                }
-                None => true,
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn observe(config_path: &Path) -> Observed {
     let config = if config_path.exists() {
         match Config::load(config_path) {
@@ -599,7 +573,7 @@ fn observe(config_path: &Path) -> Observed {
                 flatpak: config.packages.flatpak.len(),
                 brew: config.packages.brew.len(),
             },
-            Err(e) => ConfigFact::Invalid(without_quoted_source(&format!("{e:#}"))),
+            Err(e) => ConfigFact::Invalid(format!("{e:#}")),
         }
     } else if let Ok(config) = Config::load(Path::new(BAKED_CONFIG)) {
         ConfigFact::Baked {
@@ -1347,27 +1321,6 @@ mod tests {
         );
     }
 
-    /// The snippet is the toml crate's shape, pinned here as a fixture:
-    /// the gutter, the numbered source line, the caret, then the
-    /// message. What the probe keeps is the position and the verdict;
-    /// what it drops is the line, because the line can be a secret.
-    #[test]
-    fn the_probe_drops_quoted_source_and_keeps_the_verdict() {
-        let quoted = concat!(
-            "TOML parse error at line 12, column 5\n",
-            "  |\n",
-            "12 | password_hash = \"$6$rounds=1$salthunter2\"\n",
-            "  |     ^\n",
-            "invalid value\n",
-        );
-        let kept = without_quoted_source(quoted);
-        assert!(kept.contains("TOML parse error at line 12, column 5"), "{kept}");
-        assert!(kept.contains("invalid value"), "{kept}");
-        assert!(!kept.contains("hunter2"), "{kept}");
-        assert!(!kept.contains("password_hash ="), "{kept}");
-        // A one-line error has nothing to drop.
-        assert_eq!(without_quoted_source("no such file"), "no such file");
-    }
     fn loaded() -> ConfigFact {
         ConfigFact::Loaded { rpm: 2, flatpak: 1, brew: 0 }
     }
@@ -1701,6 +1654,15 @@ mod tests {
         let err = governing_core(Axis::Flatpak, Some(local), Path::new("/l"), &flatpak_list)
             .expect_err("a broken local declaration is a refusal");
         assert!(err.to_string().contains("does not parse"), "{err}");
+        // Root's sync services put these errors in the journal.
+        for local in [
+            "schema_version = 1\n[user]\nname = \"me\"\npassword_hash = \"hunter2\n",
+            "schema_version = 1\n[user]\nname = \"me\"\npassword_hash = \"hunter2!\"\n",
+        ] {
+            let err = governing_core(Axis::Flatpak, Some(local), Path::new("/l"), &flatpak_list)
+                .expect_err("a broken local declaration is a refusal");
+            assert!(!format!("{err:#}").contains("hunter2"), "{err:#}");
+        }
 
         // A declaration with no primary account has no local file to
         // look for: the live wrapper only reads one when the baked

@@ -27,7 +27,6 @@
 //! back a little more every boot.
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -129,7 +128,7 @@ fn heal_from(
         None => BTreeMap::new(),
         Some(text) => {
             let value: toml::Value =
-                toml::from_str(text).context("the baked declaration is unreadable")?;
+                config::parse_toml(text).context("the baked declaration is unreadable")?;
             if let Some(schema) = value.get("schema_version").and_then(|v| v.as_integer()) {
                 if schema as u32 > config::CURRENT_SCHEMA {
                     bail!(
@@ -141,10 +140,11 @@ fn heal_from(
             value
                 .get("other_users")
                 .map(|v| {
-                    BTreeMap::<String, config::AdditionalUser>::deserialize(v.clone()).context(
-                        "the baked declaration's [other_users] speaks a schema this \
+                    config::read_value::<BTreeMap<String, config::AdditionalUser>>(v.clone())
+                        .context(
+                            "the baked declaration's [other_users] speaks a schema this \
                                   kuma cannot read",
-                    )
+                        )
                 })
                 .transpose()?
                 .unwrap_or_default()
@@ -219,6 +219,7 @@ fn heal_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
 
     /// A ride-shaped declaration with one additional account.
     fn ride(accounts: &str) -> String {
