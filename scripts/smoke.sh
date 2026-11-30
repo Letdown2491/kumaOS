@@ -40,15 +40,11 @@
 #   scripts/smoke.sh --boot --delta-only niri
 #                                          # boot, then ONLY the delta
 #                                          # half of --delta (the CI
-#                                          # boot-delta job's lane; the
-#                                          # fallback half lives in the
-#                                          # upgrade-fallback job)
-#   scripts/smoke.sh --boot --fallback-only niri
-#                                          # boot, then ONLY the #65
-#                                          # fallback arm of --delta
-#                                          # (its own CI job, so the
-#                                          # lap's two full builds run
-#                                          # in parallel)
+#                                          # boot-delta job's lane)
+#   scripts/smoke.sh --boot --setup-only niri
+#                                          # boot, then ONLY the upgrade
+#                                          # of a customized setup (its
+#                                          # own CI job)
 #
 # --delta rides the boot stage and, after the boot assertions pass,
 # drives `kuma upgrade` on the booted machine itself: the delta lane's
@@ -201,7 +197,7 @@ DELTA_TARGET=""
 DEAD_DISK=0
 UPGRADE_TO=""
 DELTA=0
-DELTA_FALLBACK_ONLY=0
+DELTA_SETUP_ONLY=0
 DELTA_ONLY=0
 ENCRYPTED=0
 HIBERNATE=0
@@ -225,15 +221,14 @@ while [ $# -gt 0 ]; do
         --upgrade-to) UPGRADE_TO=${2:?--upgrade-to needs an image reference}; shift ;;
         --delta) DELTA=1 ;;
         --delta-only)
-            # The delta arm without its fallback half — the CI boot-delta
-            # job's lane, whose fallback runs in the parallel
-            # upgrade-fallback job instead (see run_delta_arm's guard).
+            # The delta arm without its customized-setup half, which the
+            # upgrade-setup job runs.
             DELTA=1
             DELTA_ONLY=1
             ;;
-        --fallback-only)
+        --setup-only)
             DELTA=1
-            DELTA_FALLBACK_ONLY=1
+            DELTA_SETUP_ONLY=1
             ;;
         --encrypted) ENCRYPTED=1 ;;
         --hibernate) HIBERNATE=1 ;;
@@ -353,7 +348,7 @@ dump_podman_store() {
 }
 
 # The guest's store, for a failure the GUEST's build wrote. The delta
-# and fallback upgrades compile over ssh, in the guest's root store —
+# upgrades compile over ssh, in the guest's root store —
 # the host dump above reads the runner's, which never saw a layer of
 # it. A store error (GetLayerInfoPiped and friends) needs the layer set
 # and the disk the guest had when it died, and only the machine still
@@ -3495,7 +3490,7 @@ stop_delta_registry() {
 # an update the lap itself misplaced.
 # The delta arm's upgrade-and-assert half: everything that only the
 # delta lane's own verb proves -- the staged delta, the reboot into
-# it, the divergences alive in the booted deployment. The fallback
+# it, the divergences alive in the booted deployment. The setup
 # arm skips it entirely; the two belong to separate CI jobs so the
 # lap's two full builds do not queue behind each other.
 run_delta_half() {
@@ -3623,6 +3618,13 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
             bad "the re-baked declaration lost the package the machine's declaration keeps"
         printf '%s\n' "$rebaked" | grep -q '"sl"' &&
             bad "the re-baked declaration names the release's extra; the declaration wins"
+        gsudo "rpm -q distrobox" >/dev/null ||
+            bad "the upgrade dropped a package the machine declared all along (#142)"
+        gsudo "rpm -q sl" >/dev/null &&
+            bad "the upgrade kept a package only the release declares (#142)"
+        gsudo "grep -q smoketest /usr/lib/kuma/user" ||
+            bad "the upgrade dropped the account the machine declared all along (#142)"
+        ok "what the machine declared all along survived, and the release's extra went (#142)"
     fi
 
     ok "the nostr layer's preset stands down, reversible by declaration"
@@ -3642,30 +3644,29 @@ assert d["current"] is True, d' "$dir/upgrade-check-after.json" ||
         bad "the check reports the machine a step behind the release it just upgraded to (#67)"
     ok "the check says current after the upgrade (#67)"
 
-    # #68's contract, and it costs a second crossing: the machine's
-    # baseline IS the declaration now, so this upgrade takes the pure
-    # delta path and stages its own image — and the one after the next
-    # reboot reproduces the booted one out of podman's cache, where
-    # bootc stages nothing. That re-run is the fleet's most common
-    # upgrade, and the verb used to end it in "Error: nothing staged"
-    # — an error for the system being correct.
-    gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
-        >"$dir/upgrade-delta-again.json" \
-        || { gsudo "cat /tmp/kuma-upgrade.err" || true; dump_guest_store; bad "the repeat upgrade (pure delta path) failed"; }
-    python3 -c 'import json,sys
+    # #68's contract: an upgrade that rebuilds what the machine runs
+    # stages nothing and exits zero. The same kuma builds the same image
+    # again. On the release road the first upgrade was the older kuma's,
+    # so the new one's first build can differ and has to boot first.
+    if [ -n "$target_ref" ]; then
+        gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
+            >"$dir/upgrade-delta-again.json" \
+            || { gsudo "cat /tmp/kuma-upgrade.err" || true; dump_guest_store; bad "the new kuma's first upgrade failed"; }
+        python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 assert d["staged"] is True, d' "$dir/upgrade-delta-again.json" ||
-        bad "the repeat upgrade did not stage; the delta path should build its own image"
-    ok "the repeat upgrade staged through the pure delta path"
+            bad "the new kuma's first upgrade staged nothing"
+        ok "the new kuma's first upgrade staged"
 
-    echo "   .. rebooting into the repeat upgrade"
-    gsudo "systemctl reboot" >/dev/null 2>&1 || true
-    gone=0
-    while guest true 2>/dev/null && [ $gone -lt 60 ]; do sleep 2; gone=$((gone + 2)); done
-    await_healthy_boot "$qemu" "$log" \
-        "the delta machine came back (second upgrade)" \
-        "greenboot says the repeat upgrade's deployment is healthy" \
-        " after the repeat upgrade" 1800
+        echo "   .. rebooting into the repeat upgrade"
+        gsudo "systemctl reboot" >/dev/null 2>&1 || true
+        gone=0
+        while guest true 2>/dev/null && [ $gone -lt 60 ]; do sleep 2; gone=$((gone + 2)); done
+        await_healthy_boot "$qemu" "$log" \
+            "the delta machine came back (second upgrade)" \
+            "greenboot says the repeat upgrade's deployment is healthy" \
+            " after the repeat upgrade" 1800
+    fi
 
     gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
         >"$dir/upgrade-noop.json" \
@@ -3728,15 +3729,21 @@ run_delta_arm() {
         # the example or the lap names), and the baked declaration is
         # edited to describe exactly that filesystem, which is what
         # makes the divergence a release change rather than a mutation
-        # nothing reads. podman commit works on containers, not images,
-        # which is why the container is committed afterward.
+        # nothing reads. The machine declares distrobox and the account
+        # all along, so both are settings that did not change since its
+        # last build, which an upgrade used to drop (#142). podman commit
+        # works on containers, not images, which is why the container is
+        # committed afterward.
         local cid
         cid=$(podman run -d "$machine_tag" sleep 600) ||
             bad "cannot instantiate the image to fabricate the release"
         podman exec "$cid" /bin/bash -ec '
             dnf -y remove distrobox
             dnf -y install sl
-            sed -i -e "s/, \"distrobox\"//" -e "s/^rpm = \[\"/rpm = [\"sl\", \"/" /usr/lib/kuma/kuma.toml
+            sed -i -e "s/, \"distrobox\"//" -e "s/^rpm = \[\"/rpm = [\"sl\", \"/" \
+                -e "/^\[user\]/,/^ssh_keys/d" /usr/lib/kuma/kuma.toml
+            if grep -E "^rpm.*distrobox|smoketest" /usr/lib/kuma/kuma.toml; then exit 1; fi
+            rm /usr/lib/kuma/user /etc/kuma/keys/smoketest
         ' ||
             { podman rm -f "$cid" >/dev/null 2>&1; bad "cannot diverge the release's content"; }
         podman commit --change 'LABEL io.kuma.smoke=delta-release' "$cid" "$rel:$release_tag" >/dev/null ||
@@ -3852,26 +3859,19 @@ assert not naked, "%d layers lost their zstd-chunked annotations" % len(naked)' 
     ok "the machine's declaration diverges from the release"
 
     local want
-    if [ $DELTA_FALLBACK_ONLY -eq 1 ]; then
-        # The fallback-only arm (#65, split from the delta half so the
-        # lap's two full builds run in two parallel CI jobs): the same
-        # registry, the same riders in the declaration, but the verb is
-        # asked once — the hostname drift below is what no delta can
-        # carry, so the compile it takes is the fallback's, and the
-        # staged digest is still the release's. The check is the cheap
-        # read that names the digest the assert wants; the lane it
-        # reports is still delta, because nothing has drifted the
-        # uncarryable field yet.
+    if [ $DELTA_SETUP_ONLY -eq 1 ]; then
+        # Its own CI job: the same registry and declaration, one upgrade.
+        # The check names the digest the assert below wants.
         gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --check --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
             >"$dir/upgrade-check.json" \
-            || { gsudo "cat /tmp/kuma-upgrade.err" || true; bad "the fallback arm's check failed on the booted machine"; }
+            || { gsudo "cat /tmp/kuma-upgrade.err" || true; bad "the setup arm's check failed on the booted machine"; }
         want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"]["digest"])' \
             "$dir/upgrade-check.json")
-        ok "the fallback arm's check names the release ($want)"
+        ok "the setup arm's check names the release ($want)"
     else
         run_delta_half "$name" "$machine_tag" "$target_ref" "$sudo_pass"
         # The delta arm's `want` is local to it — its own check names
-        # the release, and the fallback-only arm re-runs that check
+        # the release, and the setup-only arm re-runs that check
         # itself. This shared arm has no check to re-run (the machine
         # is already ON the release here), but the delta arm recorded
         # the staged digest in its upgrade JSON, and that record is the
@@ -3883,59 +3883,50 @@ assert not naked, "%d layers lost their zstd-chunked annotations" % len(naked)' 
             "$dir/upgrade-yes.json")
     fi
 
-    # --- the fallback half (#65) ----------------------------------------
+    # --- the customized setup (#65, #142) -------------------------------
     #
-    # Skipped on the --delta-only lane: the CI boot-delta job runs this
-    # arm's delta half, and the fallback half runs in the parallel
-    # upgrade-fallback job (--fallback-only) — the split's whole point
-    # was two full builds side by side, not queued behind each other in
-    # one guest. The shared lane runs both halves unguarded, and the
-    # job's 105-minute ceiling canceled it mid-fallback for that (the
-    # fallback's full compile lands ~100 minutes into the lap; run
-    # 42262045251 died at 105:19 with the build still going). The
-    # publish road's gate keeps both halves: its job has no tight
-    # ceiling, and its fallback is a real part of what it proves.
+    # Skipped on the --delta-only lane, whose other half is the
+    # upgrade-setup job. The release road runs both.
     if [ $DELTA_ONLY -eq 1 ]; then
         stop_delta_registry
         return 0
     fi
 
-    # A declaration that moves what no delta can carry used to refuse
-    # the upgrade outright, and the refusal's own remedy (`kuma update`)
-    # was broken across a version skew. Now the verb falls back: the
-    # FULL compiler, FROM the release digest already pulled — hostname,
-    # keymap, [user] all ride, and the release's binaries stand. The
-    # drift here is a hostname, the field most machines have moved;
-    # against the machine's OWN baked baseline (the booted
-    # deployment's) nothing else moves, so the staged image is exactly
-    # the fallback's output. The binary performing it is the release's
-    # N — the N-1's own fallback is the point release's road to prove —
-    # but the compile-build-stage path is one shared code path, and
-    # this is its gate.
-    gsudo "sed -i 's/^hostname = .*/hostname = \"delta-drifted\"/' /root/kuma.toml" ||
-        bad "cannot drift the machine's hostname"
-    gsudo "grep -q '^hostname' /root/kuma.toml" ||
-        gsudo "sed -i '/^desktop/a hostname = \"delta-drifted\"' /root/kuma.toml" ||
-        bad "cannot declare the drifted hostname"
+    # A hostname, a keymap and a timezone, which the release does not
+    # set. An upgrade once refused these, then rebuilt everything on top
+    # of the release with this kuma's older scripts. Now they are added
+    # to it. The staged image is read directly, so this needs no reboot.
+    gsudo "sed -i -e '/^hostname = /d' -e '/^keymap = /d' -e '/^timezone = /d' -e '/^desktop = /a hostname = \"delta-drifted\"\nkeymap = \"de\"\ntimezone = \"Pacific/Auckland\"' /root/kuma.toml" ||
+        bad "cannot customize the machine's declaration"
+    gsudo "grep -c -e '^hostname = \"delta-drifted\"' -e '^keymap = \"de\"' -e '^timezone = ' /root/kuma.toml" | grep -qx 3 ||
+        bad "the machine's declaration did not take the customized settings"
     gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
-        >"$dir/upgrade-fallback.json" \
-        || { gsudo "cat /tmp/kuma-upgrade.err" || true; dump_guest_store; bad "the fallback upgrade (a moved hostname) failed — did the refusal come back?"; }
+        >"$dir/upgrade-setup.json" \
+        || { gsudo "cat /tmp/kuma-upgrade.err" || true; dump_guest_store; bad "the upgrade of a customized setup failed"; }
     python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 assert d["staged"] is True, d
-assert d["digest"] == sys.argv[2], d' "$dir/upgrade-fallback.json" "$want" \
-        || bad "the fallback staged something other than the release it checked"
-    ok "the moved-hostname declaration staged through the fallback, not a refusal"
-
-    # #69's base half, on the lap whose upgrade IS the full compile:
-    # the lock's base story is the release image now — what the build
-    # FROM'd — not the stale story a delta (or a prior full build)
-    # left. The release question reads the running system since #69;
-    # the base half is the build story, and this is it telling the
-    # truth.
-    gsudo "grep -A2 -F '[base]' /root/kuma.lock" | grep -qF "10.0.2.2:$DELTA_PORT/kuma" ||
-        bad "the fallback's full compile left the lock's base story stale (#69)"
-    ok "the full compile re-based the lock onto the release (#69)"
+assert d["digest"] == sys.argv[2], d' "$dir/upgrade-setup.json" "$want" \
+        || bad "the customized setup staged something other than the release it checked"
+    gsudo "grep -F $want /root/kuma.lock" >/dev/null ||
+        bad "the customized setup's upgrade left no release record in the lock"
+    local staged
+    staged=$(gsudo "podman run --rm --network none --entrypoint sh localhost/kuma:latest -c 'cat /etc/hostname /etc/vconsole.conf; readlink /etc/localtime; lsinitrd -f etc/vconsole.conf /usr/lib/modules/*/initramfs.img; rpm -q cowsay distrobox; cat /usr/lib/kuma/user'") || true
+    printf '%s\n' "$staged" | grep -qx delta-drifted ||
+        bad "the staged image does not carry the hostname"
+    [ "$(printf '%s\n' "$staged" | grep -cx 'KEYMAP=de')" -eq 2 ] ||
+        bad "the staged image does not carry the keymap in both /etc and the initramfs"
+    printf '%s\n' "$staged" | grep -q 'zoneinfo/Pacific/Auckland$' ||
+        bad "the staged image does not carry the timezone"
+    printf '%s\n' "$staged" | grep -q '^cowsay-[0-9]' ||
+        bad "the staged image does not carry the declared package"
+    if [ -z "$target_ref" ]; then
+        printf '%s\n' "$staged" | grep -q '^distrobox-[0-9]' ||
+            bad "the staged image dropped a package the machine declared all along (#142)"
+        printf '%s\n' "$staged" | grep -q "KUMA_USER='smoketest'" ||
+            bad "the staged image dropped the account the machine declared all along (#142)"
+    fi
+    ok "the customized setup is all in the staged image"
 
     stop_delta_registry
 }
