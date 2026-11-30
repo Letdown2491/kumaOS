@@ -11,12 +11,27 @@ disks again, restores that pick the right backup, and a smaller image.
 
 - **The desktop's Update button does not install this release.** From
   44.6.0 to 45.8.0 it fails on an installed niri machine (see Fixed).
-  Where it works, it keeps the kuma and the bunker you have. Run `kuma
-  upgrade --yes` in a terminal, without `sudo`, and restart. Then `kuma
-  --version` should say 45.9.0. Later releases need the same
-  command, so `kuma upgrade --check` says when there is one. `kuma
-  upgrade` only works where an image is published, and only niri's is.
-  On COSMIC or without a desktop, build with the new kuma instead.
+  Where it works, it keeps the kuma and the bunker you have. Upgrade in
+  a terminal instead. Later releases need the same, so `kuma upgrade
+  --check` says when there is one. `kuma upgrade` only works where an
+  image is published, and only niri's is. On COSMIC or without a
+  desktop, build with the new kuma instead.
+- **If you have ever built your own niri system, do not use your
+  installed kuma for this upgrade.** That includes `kuma update --yes`
+  and the Update button. From 45.5.0 to 45.8.0, its `kuma upgrade` can
+  leave out parts of your setup (see Fixed). Use the new kuma, which
+  has the fix. This also works if you never built your own:
+
+  ```console
+  $ curl -LO https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64-unknown-linux-musl
+  $ chmod +x kuma-x86_64-unknown-linux-musl
+  $ ./kuma-x86_64-unknown-linux-musl upgrade --yes
+  ```
+
+  Do not use `sudo`. Restart, and `kuma --version` should say 45.9.0.
+  Then delete the download. SECURITY.md says how to check that it came
+  from us. If you never built your own system, the installed `kuma
+  upgrade --yes` is fine.
 - **Tailscale, Trayscale and `git-core-doc` leave the niri example.** A
   machine that follows the published niri image without its own
   declaration loses all three. The COSMIC example drops Trayscale and
@@ -189,6 +204,15 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Fixed
 
+- **`kuma upgrade` keeps your whole setup when you build your own
+  system (#142).** It left out settings that had not changed since your
+  last build and were not in the release. Packages, the account file
+  and the firmware list were lost this way. It now compares your
+  `kuma.toml` with the release's, adds everything that differs, and
+  takes out what only the release has. It no longer rebuilds everything
+  on top of the release, which could put older scripts back. If it
+  cannot upgrade safely, it stops and says what to do. If an earlier
+  upgrade left something out, this one puts it back.
 - **An update now creates the folders its new packages keep in `/var`**,
   including packages you add. Only a new install used to get them.
   Permissions you have changed stay as they are.

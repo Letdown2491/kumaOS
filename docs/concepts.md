@@ -115,9 +115,10 @@ of Fedora, kuma tells you before you restart into it.
   messages, kuma calls this the **fetch lane**. It doesn't use your
   `kuma.toml`.
 - **If you built your current system,** kuma starts with our new image,
-  then adds your settings. This is the **delta lane**. If your change
-  can't be added that way, such as a new keyboard layout, kuma rebuilds
-  your full setup on top of our new image.
+  then adds everything in your `kuma.toml` that's different. It also
+  removes anything that only our image asks for. This is the **delta
+  lane**. If kuma can't do this safely, it stops, changes nothing and
+  tells you what to do.
 
 The second way uses the kuma you already have. It may not know about
 every package or script that's new in this version. After you restart,

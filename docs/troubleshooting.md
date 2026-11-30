@@ -70,11 +70,19 @@ From kumaOS 44.6.0 to 45.8.0, `kuma build`, `kuma update` and the Update
 button don't work with the copy of kuma that comes with niri. If
 `kuma build` says `it is not beside the running kuma`, this is why.
 
-To fix it, upgrade without `sudo`, then restart:
+To fix it, download the new kuma and use it to upgrade. **Don't use the
+kuma you already have if you've ever built your own system.** Its upgrade
+can leave out parts of your setup.
 
 ```console
-$ kuma upgrade --yes
+$ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
+$ chmod +x kuma-x86_64-unknown-linux-musl
+$ ./kuma-x86_64-unknown-linux-musl upgrade --yes
 ```
+
+Don't put `sudo` in front. To make sure the download came from us, see
+[Verifying a release](../SECURITY.md#verifying-a-release). Restart when
+it's done. You can then delete the file you downloaded.
 
 Check that you have 45.9.0 or newer:
 

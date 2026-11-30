@@ -3910,8 +3910,9 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-setup.json" "$want" \
         || bad "the customized setup staged something other than the release it checked"
     gsudo "grep -F $want /root/kuma.lock" >/dev/null ||
         bad "the customized setup's upgrade left no release record in the lock"
+    # --no-hostname: podman shows a container its own /etc/hostname.
     local staged
-    staged=$(gsudo "podman run --rm --network none --entrypoint sh localhost/kuma:latest -c 'cat /etc/hostname /etc/vconsole.conf; readlink /etc/localtime; lsinitrd -f etc/vconsole.conf /usr/lib/modules/*/initramfs.img; rpm -q cowsay distrobox; cat /usr/lib/kuma/user'") || true
+    staged=$(gsudo "podman run --rm --network none --no-hostname --entrypoint sh localhost/kuma:latest -c 'cat /etc/hostname /etc/vconsole.conf; readlink /etc/localtime; lsinitrd -f etc/vconsole.conf /usr/lib/modules/*/initramfs.img; rpm -q cowsay distrobox; cat /usr/lib/kuma/user'") || true
     printf '%s\n' "$staged" | grep -qx delta-drifted ||
         bad "the staged image does not carry the hostname"
     [ "$(printf '%s\n' "$staged" | grep -cx 'KEYMAP=de')" -eq 2 ] ||

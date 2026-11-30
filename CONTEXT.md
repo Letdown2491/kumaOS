@@ -40,10 +40,9 @@ move, not a machine's release cadence)
 
 **Delta build**:
 A release image used as an ingredient. The compiler compares the
-machine's declaration with the one its last build used, and compiles
-the changes onto the release. If it cannot carry a change, kuma compiles
-the whole declaration onto the release instead. Either way the result is
-a local image, and it can lack new packages and scripts from the
+machine's declaration with the release's own, adds what differs, and
+takes out what only the release declares. What it cannot carry stops
+the upgrade. The result is a local image, and it can lack new packages and scripts from the
 release's recipe until the next `kuma update`.
 _Avoid_: incremental build, rebuild
 
