@@ -215,6 +215,30 @@ fn take_out(e: &mut Emitter<'_>, units: &[&str], files: &[&str]) {
     ));
 }
 
+/// Keeps the default apps to the flatpaks this machine has. It edits the
+/// release's list, which may be newer than this kuma's: every line for an
+/// app only the release installs goes, and an app only this machine
+/// installs gets the types the release gave nothing else.
+fn default_apps(e: &mut Emitter<'_>, declared: &[String], baked: &[String]) {
+    const LIST: &str = "/etc/xdg/mimeapps.list";
+    let mut steps: Vec<String> = baked
+        .iter()
+        .filter(|app| !declared.contains(app))
+        .map(|app| format!("sed -i '/={}\\.desktop;*$/d' {LIST}", app.replace('.', "\\.")))
+        .collect();
+    for (line, app) in blocks::default_apps() {
+        if declared.iter().any(|d| d == app) && !baked.iter().any(|b| b == app) {
+            let (mime, _) = line.split_once('=').expect("default_apps yields type=app");
+            steps.push(format!(
+                "{{ grep -q '^{mime}=' {LIST} || sed -i '/^\\[Default Applications\\]$/a {line}' {LIST}; }}"
+            ));
+        }
+    }
+    if !steps.is_empty() {
+        e.raw(&format!("\nRUN {}\n", steps.join(" \\\n    && ")));
+    }
+}
+
 /// Every package kuma installs for this declaration on its own account.
 /// A release that also declares one is no reason to remove it.
 fn kuma_needs(config_text: &str) -> Result<HashSet<String>> {
@@ -755,6 +779,9 @@ pub(crate) fn compile(
             anyhow::anyhow!("the declaration's flatpak list cannot be read as an opinion: {e}")
         })?
     {
+        if declared.system.desktop == Desktop::Niri {
+            default_apps(&mut e, &list, &baked.packages.flatpak);
+        }
         let mut list = list.join("\n");
         if !list.is_empty() {
             list.push('\n');
@@ -873,6 +900,80 @@ mod tests {
 
     fn compile_ok(declared_toml: &str, base: &str) -> emit::Plan {
         compile(declared_toml, base, &release(), units()).unwrap()
+    }
+
+    /// The RUN step that edits the default apps, run on a real file.
+    fn defaults_after(declared: &str, base: &str, release_list: &str) -> String {
+        let plan = compile_ok(declared, base);
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("mimeapps.list");
+        std::fs::write(&list, release_list).unwrap();
+        let Some(at) =
+            plan.text.find("\nRUN sed -i '/=").or_else(|| plan.text.find("\nRUN { grep -q '^"))
+        else {
+            return release_list.to_string();
+        };
+        let step = plan.text[at + 5..].split("\n\n").next().unwrap();
+        let script = step.replace("/etc/xdg/mimeapps.list", list.to_str().unwrap());
+        // The next instruction, when no blank line separates the two.
+        let script = script.split("\nCOPY ").next().unwrap();
+        let ran = std::process::Command::new("sh").args(["-ec", script]).output().unwrap();
+        assert!(ran.status.success(), "{script}\n{}", String::from_utf8_lossy(&ran.stderr));
+        std::fs::read_to_string(&list).unwrap()
+    }
+
+    fn with_flatpaks(list: &str) -> String {
+        format!(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\n[packages]\nflatpak = [{list}]\n"
+        )
+    }
+
+    const BOTH: &str = r#""app.zen_browser.zen", "io.github.celluloid_player.Celluloid""#;
+
+    /// The end state is a full build's, whichever apps each side has.
+    #[test]
+    fn default_apps_follow_this_machines_flatpaks() {
+        let zen = r#""app.zen_browser.zen""#;
+        for (declared, base) in
+            [(zen, BOTH), ("", BOTH), (r#""org.mozilla.firefox""#, BOTH), (BOTH, zen), (BOTH, "")]
+        {
+            let list = |toml: &str| {
+                let config: Config = toml::from_str(toml).unwrap();
+                blocks::mimeapps(&config.packages.flatpak, false)
+            };
+            let (ours, theirs) = (with_flatpaks(declared), with_flatpaks(base));
+            let sorted = |text: &str| {
+                let mut lines: Vec<String> = text.lines().map(String::from).collect();
+                assert_eq!(lines.first().unwrap(), "[Default Applications]");
+                lines.sort();
+                lines
+            };
+            let after = defaults_after(&ours, &theirs, &list(&theirs));
+            assert_eq!(sorted(&after), sorted(&list(&ours)), "{declared:?} on {base:?}");
+        }
+    }
+
+    /// A newer release may open a type with another app, or have a
+    /// default for an app this kuma has none for.
+    #[test]
+    fn a_newer_releases_default_apps_are_kept_unless_they_are_not_installed() {
+        let after = defaults_after(
+            &with_flatpaks(BOTH),
+            &with_flatpaks(r#""app.zen_browser.zen", "org.new.App""#),
+            "[Default Applications]\naudio/mpeg=kuma-files.desktop\ntext/new=org.new.App.desktop\n",
+        );
+        assert!(after.contains("audio/mpeg=kuma-files.desktop\n"), "{after}");
+        assert!(!after.contains("audio/mpeg=io.github"), "{after}");
+        assert!(after.contains("audio/flac=io.github.celluloid_player.Celluloid.desktop"));
+        assert!(!after.contains("org.new.App"), "{after}");
+    }
+
+    /// No flatpak list keeps the release's apps, so also their defaults.
+    #[test]
+    fn no_flatpak_list_keeps_the_releases_default_apps() {
+        let plan =
+            compile_ok("schema_version = 1\n[system]\ndesktop = \"niri\"\n", &with_flatpaks(BOTH));
+        assert!(!plan.text.contains("mimeapps.list"), "{}", plan.text);
     }
 
     #[test]

@@ -114,6 +114,11 @@ StartupNotify=true
 Terminal=false
 ";
 
+/// The live desktop's default apps: the image's, and the browser above.
+pub fn live_mimeapps(config: &Config) -> String {
+    crate::containerfile::mimeapps(&["app.zen_browser.zen".into()], config.nostr.enable)
+}
+
 /// An update would be lost at the next boot, so the updater is off.
 pub const LIVE_ZEN_POLICIES: &str = "\
 {\"policies\": {\"DisableAppUpdate\": true, \"DontCheckDefaultBrowser\": true}}
@@ -212,9 +217,8 @@ pub fn live_containerfile(config: &Config, base_tag: &str) -> String {
     // reaches no installed machine, so the declaration still owns the
     // real app layer.
     //
-    // The desktop entry has the flatpak's name, so the baked
-    // mimeapps.list already opens links in it. The version is read from
-    // a file rather than by running the browser in a build.
+    // The version is read from a file rather than by running the browser
+    // in a build.
     if config.system.desktop != Desktop::None {
         out.push_str(&format!(
             "RUN dnf install -y --setopt=install_weak_deps=False alsa-lib curl dbus-libs gtk3 libX11-xcb tar xz \\\n \
@@ -233,6 +237,11 @@ pub fn live_containerfile(config: &Config, base_tag: &str) -> String {
         out.push_str(
             "RUN desktop-file-validate /usr/share/applications/app.zen_browser.zen.desktop\n\n",
         );
+    }
+    // Only niri has a list. It is made for the declaration's flatpaks,
+    // and none of those are here.
+    if config.system.desktop == Desktop::Niri {
+        out.push_str("COPY live-mimeapps.list /etc/xdg/mimeapps.list\n\n");
     }
 
     // A live session needs somebody to be. No password rather than a
@@ -744,12 +753,23 @@ mod tests {
         assert!(fetch < check && check < unpack, "unpacked before it was checked");
         assert!(!desktop.contains("firefox"));
 
-        // The entry has the name the baked mimeapps.list opens links
-        // with, so nothing here rewrites that list.
+        // Links open in it, whatever the declaration's own apps are.
         let entry = "app.zen_browser.zen.desktop";
         assert!(desktop.contains(&format!("COPY live-zen.desktop /usr/share/applications/{entry}")));
-        assert!(crate::containerfile::MIMEAPPS.contains(&format!("x-scheme-handler/https={entry}")));
-        assert!(!desktop.contains("mimeapps"));
+        assert!(desktop.contains("COPY live-mimeapps.list /etc/xdg/mimeapps.list"));
+        for flatpaks in ["", "\"io.github.celluloid_player.Celluloid\""] {
+            let list = super::live_mimeapps(&config(&format!(
+                "schema_version = 1\n[system]\ndesktop = \"niri\"\n\
+                 [packages]\nflatpak = [{flatpaks}]\n"
+            )));
+            assert!(list.contains(&format!("x-scheme-handler/https={entry}")));
+            assert!(!list.contains("Celluloid"), "live media does not have it:\n{list}");
+        }
+        let cosmic = super::live_containerfile(
+            &config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"),
+            "t",
+        );
+        assert!(!cosmic.contains("mimeapps"));
 
         let policies: serde_json::Value = serde_json::from_str(super::LIVE_ZEN_POLICIES).unwrap();
         assert_eq!(policies["policies"]["DisableAppUpdate"], true);

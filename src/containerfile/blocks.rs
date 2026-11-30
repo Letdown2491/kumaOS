@@ -3300,6 +3300,9 @@ pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when
 /// text/plain has no entry on purpose: nothing in the image claims it,
 /// so a declared editor wins unopposed, and an entry would only pin an
 /// app that a declaration is free not to install.
+///
+/// Not baked as it is: [`mimeapps`] leaves out the apps a machine does
+/// not declare.
 pub(crate) const MIMEAPPS: &str = r#"[Default Applications]
 x-scheme-handler/http=app.zen_browser.zen.desktop
 x-scheme-handler/https=app.zen_browser.zen.desktop
@@ -3324,6 +3327,34 @@ audio/ogg=io.github.celluloid_player.Celluloid.desktop
 audio/webm=io.github.celluloid_player.Celluloid.desktop
 application/zip=org.gnome.FileRoller.desktop
 "#;
+
+/// The default apps that come with the image. Any other is a flatpak,
+/// and is only there if the declaration names it.
+pub(crate) const IMAGE_APPS: &[&str] = &["kuma-files", "org.gnome.FileRoller"];
+
+/// The `type=app.desktop` lines of [`MIMEAPPS`], each with its app.
+pub(crate) fn default_apps() -> impl Iterator<Item = (&'static str, &'static str)> {
+    MIMEAPPS.lines().filter_map(|line| {
+        let (_, handler) = line.split_once('=')?;
+        Some((line, handler.strip_suffix(".desktop").expect("a desktop id")))
+    })
+}
+
+/// The default apps for a machine with these flatpaks. A default nothing
+/// installs would leave its type to whatever else claims it.
+pub(crate) fn mimeapps(flatpaks: &[String], nostr: bool) -> String {
+    let mut out = String::from("[Default Applications]\n");
+    for (line, app) in default_apps() {
+        if IMAGE_APPS.contains(&app) || flatpaks.iter().any(|f| f == app) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if nostr {
+        out.push_str("x-scheme-handler/nostrconnect=kuma-nostr-panel.desktop\n");
+    }
+    out
+}
 
 /// What `Mod+D` becomes.
 ///
@@ -4009,12 +4040,8 @@ fn desktop_niri(e: &mut Emitter<'_>) {
         NIRI_MEDIA_BINDS.to_string()
     };
     let binds = e.stage("niri-binds.kdl", binds_text);
-    let mimeapps_text = if config.nostr.enable {
-        format!("{MIMEAPPS}\nx-scheme-handler/nostrconnect=kuma-nostr-panel.desktop\n")
-    } else {
-        MIMEAPPS.to_string()
-    };
-    let mimeapps = e.stage("mimeapps.list", mimeapps_text);
+    let mimeapps =
+        e.stage("mimeapps.list", mimeapps(&config.packages.flatpak, config.nostr.enable));
     let record = e.stage("kuma-record", RECORD_SCRIPT);
     let shell = e.stage("kuma-shell.service", SHELL_SERVICE);
     let keyring = e.stage("kuma-keyring.service", KEYRING_SERVICE);

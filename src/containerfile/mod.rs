@@ -22,6 +22,7 @@ pub(crate) use blocks::{
 // The nostr git transport's pin, read by the doctor's identity check:
 // the image bakes the pinned pair, and the doctor reads the versions
 // back against the same number the build extracted with.
+pub(crate) use blocks::mimeapps;
 #[cfg(test)]
 pub(crate) use blocks::MIMEAPPS;
 pub(crate) use blocks::{HTREE_PIN_VERSION, NGIT_PIN_VERSION};
@@ -3926,31 +3927,50 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     /// is only baked on the niri arm.
     #[test]
     fn the_baked_defaults_name_apps_the_examples_install() {
-        // shipped by the image itself, never by a declaration:
-        // kuma-files rides the sibling road, file-roller NIRI_PACKAGES
-        const IN_IMAGE: &[&str] = &["kuma-files", "org.gnome.FileRoller"];
         let example =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/niri.toml"))
                 .unwrap();
         let declared: Config = toml::from_str(&example).unwrap();
         let mut checked = 0;
-        for line in MIMEAPPS.lines() {
-            let Some((mime, handler)) = line.split_once('=') else {
-                continue; // the [Default Applications] header
-            };
-            let app = handler.strip_suffix(".desktop").expect("a desktop id");
-            if IN_IMAGE.contains(&app) {
+        for (line, app) in blocks::default_apps() {
+            if blocks::IMAGE_APPS.contains(&app) {
                 continue;
             }
             assert!(
                 declared.packages.flatpak.iter().any(|a| a == app),
-                "{app} handles {mime} but examples/niri.toml doesn't install it"
+                "examples/niri.toml doesn't install the app in {line}"
             );
             checked += 1;
         }
         assert!(checked > 0, "nothing was checked: has MIMEAPPS changed shape?");
         // the handler that actually went stale once, still named explicitly
         assert!(MIMEAPPS.contains("x-scheme-handler/https=app.zen_browser.zen.desktop"));
+    }
+
+    /// What every machine but the example's own needs: a default never
+    /// names a flatpak its declaration does not install.
+    #[test]
+    fn a_default_app_is_one_the_declaration_installs() {
+        const ZEN: &str = "app.zen_browser.zen";
+        const CELLULOID: &str = "io.github.celluloid_player.Celluloid";
+        for flatpaks in [vec![], vec![ZEN], vec![CELLULOID], vec![ZEN, CELLULOID], vec!["org.x.Y"]]
+        {
+            let list = flatpaks.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ");
+            let dir = tempfile::tempdir().unwrap();
+            context(
+                &format!(
+                    "schema_version = 1\n[system]\ndesktop = \"niri\"\n\
+                     [packages]\nflatpak = [{list}]\n"
+                ),
+                dir.path(),
+            );
+            let text = std::fs::read_to_string(dir.path().join("mimeapps.list")).unwrap();
+            for app in [ZEN, CELLULOID] {
+                assert_eq!(text.contains(app), flatpaks.contains(&app), "{flatpaks:?}:\n{text}");
+            }
+            assert!(text.contains("inode/directory=kuma-files.desktop"));
+            assert!(text.contains("application/zip=org.gnome.FileRoller.desktop"));
+        }
     }
 
     /// The claim flip the viewer's video pane earned, and the holds

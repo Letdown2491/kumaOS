@@ -3270,53 +3270,23 @@ fn check_mime_defaults(report: &mut impl FnMut(Grade, &str, String, Option<Actio
         dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
     }
 
-    // [Default Applications] entries only: `mime=handler.desktop`, the
-    // first handler of a list being the default. Added Associations are
-    // candidates, not answers, and nothing here grades them. Each entry
-    // carries its source and whether the line holds alternates past the
-    // default — the source because the two files have different owners
-    // (the image bakes /etc's pin, the user wrote ~/.config's), and the
-    // alternates because a prune that drops a whole line must not take
-    // a live second handler with the dead first.
-    let mut defaults: Vec<(String, String, String, bool)> = Vec::new();
-    for (path, shown) in files.iter().zip(["/etc/xdg/mimeapps.list", "~/.config/mimeapps.list"]) {
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
-        let mut in_defaults = false;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                in_defaults = line == "[Default Applications]";
-                continue;
-            }
-            if !in_defaults || line.starts_with('#') || line.starts_with(';') {
-                continue;
-            }
-            let Some((mime, handlers)) = line.split_once('=') else { continue };
-            let mut alive = handlers.split(';').map(str::trim).filter(|h| !h.is_empty());
-            let Some(handler) = alive.next() else { continue };
-            let alternates = alive.next().is_some();
-            // plain() at the door: every later surface — the report's
-            // named list, the prune Action's sed pattern, the terminal
-            // it prints in — derives from these strings, and a
-            // mimeapps.list is user-writable. Control characters are
-            // stripped once, here, the same rule every other
-            // user-sourced report string lives by.
-            defaults.push((plain(mime.trim()), plain(handler), shown.to_string(), alternates));
-        }
-    }
-    if defaults.is_empty() {
-        return;
-    }
+    let texts: Vec<(&str, String)> = files
+        .iter()
+        .zip([BAKED_DEFAULTS, OWN_DEFAULTS])
+        .filter_map(|(path, shown)| Some((shown, std::fs::read_to_string(path).ok()?)))
+        .collect();
     let resolves = |handler: &str| -> bool {
         handler.contains('/') || dirs.iter().any(|dir| dir.join(handler).exists())
     };
-    let missing: Vec<&(String, String, String, bool)> =
-        defaults.iter().filter(|(_, handler, _, _)| !resolves(handler)).collect();
+    let (total, missing) = missing_defaults(&texts, resolves);
+    if total == 0 {
+        return;
+    }
     if missing.is_empty() {
         report(
             Grade::Ok,
             "defaults",
-            format!("all {} mime default(s) resolve to an installed handler", defaults.len()),
+            format!("all {total} mime default(s) resolve to an installed handler"),
             None,
         );
         return;
@@ -3365,6 +3335,65 @@ fn check_mime_defaults(report: &mut impl FnMut(Grade, &str, String, Option<Actio
         ),
         action,
     );
+}
+
+const BAKED_DEFAULTS: &str = "/etc/xdg/mimeapps.list";
+const OWN_DEFAULTS: &str = "~/.config/mimeapps.list";
+
+/// One default: its type, its first handler, the file it is in, and
+/// whether its line names more handlers.
+type MimeDefault = (String, String, String, bool);
+
+/// How many defaults count, and the ones nothing installed answers.
+///
+/// [Default Applications] entries only: `mime=handler.desktop`, the
+/// first handler of a list being the default. Added Associations are
+/// candidates, not answers, and nothing here grades them. The source is
+/// kept because the two files have different owners (the image bakes
+/// /etc's, the user wrote ~/.config's), and the alternates because a
+/// prune that drops a whole line must not take a live second handler
+/// with the dead first.
+///
+/// The person's own choice outranks the image's, so a type they gave to
+/// an app that is installed is answered, whatever the image says.
+fn missing_defaults(
+    texts: &[(&str, String)],
+    resolves: impl Fn(&str) -> bool,
+) -> (usize, Vec<MimeDefault>) {
+    let mut defaults: Vec<MimeDefault> = Vec::new();
+    let mut chosen: std::collections::HashSet<String> = Default::default();
+    for (shown, text) in texts {
+        let mut in_defaults = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_defaults = line == "[Default Applications]";
+                continue;
+            }
+            if !in_defaults || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            let Some((mime, handlers)) = line.split_once('=') else { continue };
+            let handlers: Vec<&str> =
+                handlers.split(';').map(str::trim).filter(|h| !h.is_empty()).collect();
+            let Some(handler) = handlers.first() else { continue };
+            // plain() at the door: every later surface — the report's
+            // named list, the prune Action's sed pattern, the terminal
+            // it prints in — derives from these strings, and a
+            // mimeapps.list is user-writable. Control characters are
+            // stripped once, here, the same rule every other
+            // user-sourced report string lives by.
+            let mime = plain(mime.trim());
+            if *shown == OWN_DEFAULTS && handlers.iter().any(|h| resolves(&plain(h))) {
+                chosen.insert(mime.clone());
+            }
+            defaults.push((mime, plain(handler), shown.to_string(), handlers.len() > 1));
+        }
+    }
+    defaults.retain(|(mime, _, src, _)| src != BAKED_DEFAULTS || !chosen.contains(mime));
+    let total = defaults.len();
+    defaults.retain(|(_, handler, _, _)| !resolves(handler));
+    (total, defaults)
 }
 
 /// Escape a string for a BRE used as a `\#…#` sed address: every
@@ -3417,6 +3446,27 @@ fn sed_bre(text: &str) -> String {
 #[cfg(test)]
 mod mime_tests {
     use super::*;
+
+    /// Choosing another app is what the warning says to do, so doing it
+    /// has to end the warning. Any app, and only for its own type.
+    #[test]
+    fn a_working_choice_answers_a_missing_default() {
+        let baked = "[Default Applications]\naudio/mpeg=gone.desktop\ntext/html=gone2.desktop\n";
+        let missing = |own: &str| {
+            let texts = [(BAKED_DEFAULTS, baked.to_string()), (OWN_DEFAULTS, own.to_string())];
+            let (total, missing) = missing_defaults(&texts, |h| h == "here.desktop");
+            let named: Vec<String> =
+                missing.iter().map(|(mime, app, _, _)| format!("{mime}={app}")).collect();
+            (total, named.join(" "))
+        };
+        assert_eq!(missing(""), (2, "audio/mpeg=gone.desktop text/html=gone2.desktop".into()));
+        let own = |line: &str| format!("[Default Applications]\n{line}\n");
+        assert_eq!(missing(&own("audio/mpeg=here.desktop")), (2, "text/html=gone2.desktop".into()));
+        // A choice that is itself missing answers nothing.
+        assert_eq!(missing(&own("audio/mpeg=lost.desktop")).1.matches("audio/mpeg").count(), 2);
+        // An added association is not a choice.
+        assert_eq!(missing("[Added Associations]\naudio/mpeg=here.desktop\n").1, missing("").1);
+    }
 
     #[test]
     fn the_prune_pattern_matches_only_the_literal_line() {
