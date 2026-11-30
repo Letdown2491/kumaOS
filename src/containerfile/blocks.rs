@@ -788,10 +788,11 @@ RUN said=$(bootc container lint 2>&1); rc=$?; \
 ///
 /// The files go because tmpfiles entries cannot carry them. ldconfig and
 /// appstream rebuild their caches. authselect's checksum only tells it
-/// whether its profiles changed, and it writes a new one. A lint that
+/// whether its profiles changed, and it writes a new one. dnf's repos
+/// folder only counts how often it ran. A lint that
 /// crashed lists nothing, and LINT is what decides about that.
 pub(crate) const VAR_TMPFILES: &str = r#"
-RUN rm -f /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum; \
+RUN rm -rf /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum /var/lib/dnf/repos; \
     bootc container lint --no-truncate 2>&1 | sed -nE \
         -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
         -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf

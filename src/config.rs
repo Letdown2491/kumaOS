@@ -1898,6 +1898,8 @@ pub(crate) mod tests {
         ("chmod go-w ~/.config/kuma/kuma.toml", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("kuma --version", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("chmod +x ./app.AppImage", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("chmod +x kuma-x86_64-unknown-linux-musl", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("./kuma-x86_64-unknown-linux-musl upgrade --yes", Proof::Unexecuted("CI upgrades with the installed kuma, never with a downloaded copy")),
         ("kuma doctor --report > kuma-report.json", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
         ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostrd-x86_64-unknown-linux-musl", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),

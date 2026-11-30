@@ -224,7 +224,7 @@ RUN find /run /tmp -mindepth 1 -delete; \
     find /var/log -type f -delete; \
     ! find /var/log -type f | grep -q .
 
-RUN rm -f /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum; \
+RUN rm -rf /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/lib/authselect/checksum /var/lib/dnf/repos; \
     bootc container lint --no-truncate 2>&1 | sed -nE \
         -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
         -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf

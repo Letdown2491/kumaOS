@@ -96,16 +96,17 @@ impl<'c> Emitter<'c> {
         self.block_units = block.units;
     }
 
+    /// Whether anything emitted so far leaves logs and scratch files:
+    /// dnf and dracut both do.
+    pub(crate) fn needs_sweep(&self) -> bool {
+        self.text.contains("dnf -y ") || self.text.contains("dracut --")
+    }
+
     /// Verbatim text: FROM, RUN (arbitrary shell), LABEL, comments —
     /// everything the Containerfile is that is not one of the typed
     /// facts below. COPY is a typed fact: the door refuses it, because
     /// a raw COPY is the one shape that used to drift against the
     /// staged files.
-    /// Whether anything emitted so far installs a package.
-    pub(crate) fn installs_packages(&self) -> bool {
-        self.text.contains("dnf -y install")
-    }
-
     pub(crate) fn raw(&mut self, text: &str) {
         assert!(
             !text.trim_start().starts_with("COPY "),

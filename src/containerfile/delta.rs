@@ -25,7 +25,7 @@
 
 use super::blocks::{
     self, autologin_account, dnf_install, dnf_layer, nostrd_exec_line, snapshot_script,
-    snapshot_timer, SNAPSHOT_SERVICE, SSHD_KUMA_KEYS, VAR_TMPFILES,
+    snapshot_timer, SNAPSHOT_SERVICE, SSHD_KUMA_KEYS, SWEEP, VAR_TMPFILES,
 };
 use super::emit::{self, Content, Emitter};
 use crate::config::{self, Config, Desktop};
@@ -120,9 +120,9 @@ impl Baked {
                 Some(value) => T::deserialize(value.clone()).with_context(|| {
                     format!(
                         "this kuma can't read [{key}] in the release's kuma.toml, so nothing \
-                         has changed. Get the newest kuma from \
-                         https://github.com/Letdown2491/kumaOS/releases/latest, then use it to \
-                         run `kuma build` and `kuma switch --yes`"
+                         has changed. Download the newest kuma from \
+                         https://github.com/Letdown2491/kumaOS/releases/latest, then use that \
+                         copy to run `upgrade --yes`"
                     )
                 }),
             }
@@ -166,9 +166,9 @@ fn read_and_diff(
     if baked.schema_version > declared.schema_version {
         bail!(
             "this release uses a newer kuma.toml format ({}) than this kuma writes ({}), so \
-             nothing has changed. Get the newest kuma from \
-             https://github.com/Letdown2491/kumaOS/releases/latest, then use it to run \
-             `kuma build` and `kuma switch --yes`.",
+             nothing has changed. Download the newest kuma from \
+             https://github.com/Letdown2491/kumaOS/releases/latest, then use that copy to \
+             run `upgrade --yes`.",
             baked.schema_version,
             declared.schema_version
         );
@@ -280,9 +280,7 @@ pub(crate) fn compile(
     if !refusals.is_empty() {
         bail!(
             "kuma can't put your setup on this release, so nothing has changed:\n{}\n\n\
-             Get the newest kuma from \
-             https://github.com/Letdown2491/kumaOS/releases/latest, then use it to run \
-             `kuma build` and `kuma switch --yes`.",
+             Use `kuma build` and `kuma switch --yes` instead.",
             refusals.join("\n")
         );
     }
@@ -718,9 +716,11 @@ pub(crate) fn compile(
         blocks::regenerate_initramfs(&mut e);
     }
 
-    // What the new packages keep in /var. This machine's /var is already
-    // there, so without an entry their folders never reach it.
-    if e.installs_packages() {
+    // The same cleanup as a full build, then what the new packages keep
+    // in /var. This machine's /var is already there, so without an entry
+    // their folders never reach it.
+    if e.needs_sweep() {
+        e.raw(SWEEP);
         e.raw(VAR_TMPFILES);
     }
 
