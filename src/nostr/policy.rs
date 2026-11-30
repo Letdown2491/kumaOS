@@ -597,11 +597,21 @@ impl Engine {
     /// goes with it, so even the same key imported again starts clean.
     pub fn forget_pairings(&self) {
         let mut inner = self.inner.lock().expect("the policy lock");
-        if !self.forget_locked(&mut inner, "the bunker's identity was destroyed") {
-            // The old list is still on disk. The same key would claim it
-            // again, so leave a name no key has.
-            inner.identity = Some(DESTROYED.into());
-            self.write_identity(DESTROYED);
+        self.forget_locked(&mut inner, "the bunker's identity was destroyed");
+        // A name no key has. If the list could not be saved, the same key
+        // would claim it again, and `has_identity` has to say no.
+        inner.identity = Some(DESTROYED.into());
+        self.write_identity(DESTROYED);
+    }
+
+    /// Whether this account has an identity, as far as its files say. A
+    /// locked keyring cannot answer that. Before 45.9.0 nothing recorded
+    /// one, but a paired app means there was.
+    pub fn has_identity(&self) -> bool {
+        let inner = self.inner.lock().expect("the policy lock");
+        match inner.identity.as_deref() {
+            Some(identity) => identity != DESTROYED,
+            None => !inner.apps.is_empty(),
         }
     }
 

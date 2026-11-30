@@ -12,10 +12,11 @@
 //! rare (setup, unlock, destroy), and a held D-Bus connection is one more
 //! file descriptor for the hardened unit to justify.
 //!
-//! Prompts are deliberately unimplemented. The login collection is
-//! PAM-unlocked at greetd, the hardened daemon has no portal dialog to show,
-//! and any reply that arrives as a prompt path instead of a real object is an
-//! error naming what the gate expects to have happened already.
+//! PAM unlocks the login collection at greetd with the typed password. A
+//! fingerprint sign-in has none to give it, so [`wait_for_unlock`] can ask
+//! for it, with the keyring's own prompt: the password never passes through
+//! here. Nothing else prompts. Any other reply that arrives as a prompt path
+//! instead of a real object is an error.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -28,7 +29,10 @@ const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const SERVICE_IFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_IFACE: &str = "org.freedesktop.Secret.Collection";
 const ITEM_IFACE: &str = "org.freedesktop.Secret.Item";
+const PROMPT_IFACE: &str = "org.freedesktop.Secret.Prompt";
 const DEFAULT_COLLECTION: &str = "default";
+/// How often a signer that started locked looks at the keyring again.
+pub(crate) const UNLOCK_BEAT: Duration = Duration::from_secs(5);
 const CONTENT_TYPE: &str = "application/octet-stream";
 
 /// The root path is how the API says "a prompt is needed" where an object
@@ -199,6 +203,45 @@ pub async fn load(attributes: &HashMap<String, String>) -> Result<Option<Vec<u8>
 pub(crate) async fn collection_locked() -> Result<bool> {
     let conn = connect().await?;
     default_collection_locked(&conn).await
+}
+
+/// Show the keyring's own password prompt for the default collection.
+/// It belongs to this connection.
+async fn ask_to_unlock(conn: &Connection) -> Result<()> {
+    let collection = default_collection(conn).await?;
+    let service = service_proxy(conn).await?;
+    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service
+        .call("Unlock", &(vec![collection],))
+        .await
+        .context("cannot ask the keyring to unlock")?;
+    // "/" here means it needed no prompt.
+    if prompt.as_str() != "/" {
+        let proxy = Proxy::new(conn, SERVICE, prompt.as_ref(), PROMPT_IFACE)
+            .await
+            .context("cannot address the keyring's prompt")?;
+        let () = proxy.call("Prompt", &("",)).await.context("cannot show the keyring's prompt")?;
+    }
+    Ok(())
+}
+
+/// Wait until the default collection is unlocked, by anything. Answers
+/// false once `wanted` does. With `ask`, the password prompt shows once.
+/// Canceling it only leaves the wait. One connection throughout, both
+/// for the prompt and so a long wait does not keep opening new ones.
+pub(crate) async fn wait_for_unlock(ask: bool, wanted: impl Fn() -> bool) -> Result<bool> {
+    let conn = connect().await?;
+    if ask && wanted() && default_collection_locked(&conn).await? {
+        if let Err(e) = ask_to_unlock(&conn).await {
+            eprintln!("kuma-nostrd: {e:#}");
+        }
+    }
+    while wanted() {
+        if !default_collection_locked(&conn).await? {
+            return Ok(true);
+        }
+        tokio::time::sleep(UNLOCK_BEAT).await;
+    }
+    Ok(false)
 }
 
 /// Write the payload, replacing whatever was there.

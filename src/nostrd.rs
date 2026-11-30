@@ -122,6 +122,10 @@ fn main() -> anyhow::Result<()> {
     // same way the panel's lock verb does. Off, it is nothing at all.
     Daemon::spawn_inactivity_watchdog(&daemon, std::time::Duration::from_secs(60));
 
+    // A fingerprint sign-in leaves the keyring locked. Ask for its
+    // password once, and unlock whenever the keyring does.
+    Daemon::spawn_late_unlock(&daemon, &socket_path.with_extension("asked"));
+
     // The bunker worker: relay-delivered events in, answers published
     // out. The worker is the planner — plan under the lock, in queue
     // order — and nothing else: asks and pairing burns hand their

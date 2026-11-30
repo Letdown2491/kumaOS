@@ -403,6 +403,21 @@ pub struct Daemon<S: super::vault::SecretStore> {
     /// keep-alive. Requests do not reset it: the switch's question is
     /// whether a person is present, not whether an app is talking.
     last_activity: std::time::Instant,
+    /// Started locked because the keyring was, so the signer unlocks when
+    /// the keyring does. Any unlock ends the wait, and so does any lock:
+    /// opening the keyring later must not undo one.
+    waiting: bool,
+}
+
+/// Whether this desktop session has not been asked for the keyring's
+/// password yet, and remembers that it now has. The file can outlive a
+/// session, so it names the one that was asked. If it cannot be written,
+/// the answer is no: a restarting daemon must not ask over and over.
+fn first_ask(asked: &std::path::Path, session: &str) -> bool {
+    match std::fs::read_to_string(asked) {
+        Ok(last) if last == session => false,
+        _ => std::fs::write(asked, session).is_ok(),
+    }
 }
 
 impl<S: super::vault::SecretStore> Daemon<S> {
@@ -446,6 +461,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
             relay_states: HashMap::new(),
             inactivity: None,
             last_activity: std::time::Instant::now(),
+            waiting: false,
         };
         (daemon, inbound_rx)
     }
@@ -479,6 +495,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// the vault no longer holds, then the vault's key, and the relay
     /// roads last: no relay gets a say in when the keys are gone.
     fn lock_switch(&mut self) {
+        self.waiting = false;
         self.disarm();
         self.vault.lock();
         self.drop_roads();
@@ -745,6 +762,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 // The pool stops before the key does: a bunker that can
                 // still be asked to sign while its vault is being
                 // deleted is answering with a dead identity.
+                self.waiting = false;
                 self.teardown_bunker();
                 match self.vault.destroy().await {
                     Ok(()) => {
@@ -1036,7 +1054,78 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 }
             }
         }
+        // A fingerprint sign-in gives the keyring no password, so it
+        // stays locked until somebody types one.
+        self.waiting = self.vault.keyring_locked().await == Some(true);
         Err(last.expect("the loop runs at least once"))
+    }
+
+    /// Unlock because the keyring just did. `None` when the wait is over:
+    /// it is already unlocked, or it was locked on purpose.
+    async fn late_unlock(&mut self) -> Result<Option<String>> {
+        if !self.waiting {
+            return Ok(None);
+        }
+        self.startup_unlock().await.map(Some)
+    }
+
+    /// When the signer started locked because the keyring was, unlock it
+    /// once the keyring is. Asks for the password once per desktop
+    /// session, and only for an account that has an identity. `asked`
+    /// remembers that across a restart of the daemon. The daemon's lock is
+    /// never held during the wait, so every other command still answers.
+    pub fn spawn_late_unlock(
+        daemon: &std::sync::Arc<std::sync::Mutex<Self>>,
+        asked: &std::path::Path,
+    ) -> Option<std::thread::JoinHandle<()>>
+    where
+        S: std::marker::Send + 'static,
+    {
+        let has_identity = {
+            let daemon = daemon.lock().expect("the daemon lock");
+            if !daemon.waiting {
+                return None;
+            }
+            daemon.engine.has_identity()
+        };
+        let session = std::env::var("NIRI_SOCKET").unwrap_or_default();
+        let mut ask = has_identity && first_ask(asked, &session);
+        let daemon = std::sync::Arc::clone(daemon);
+        Some(std::thread::spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime,
+                Err(e) => {
+                    eprintln!("kuma-nostrd: cannot wait for the keyring: {e}");
+                    return;
+                }
+            };
+            let wanted = || daemon.lock().expect("the daemon lock").waiting;
+            let mut failures = 0;
+            while wanted() && failures < 3 {
+                let waited = runtime.block_on(super::secrets::wait_for_unlock(ask, wanted));
+                ask = false;
+                match waited {
+                    Ok(false) => return,
+                    Ok(true) => {
+                        let mut daemon = daemon.lock().expect("the daemon lock");
+                        match runtime.block_on(daemon.late_unlock()) {
+                            Ok(Some(npub)) => {
+                                eprintln!("kuma-nostrd: the keyring opened, bunker live as {npub}");
+                                return;
+                            }
+                            Ok(None) => return,
+                            Err(e) => {
+                                failures += 1;
+                                eprintln!("kuma-nostrd: still locked: {e:#}");
+                            }
+                        }
+                    }
+                    // The keyring's daemon may be restarting.
+                    Err(_) => {}
+                }
+                std::thread::sleep(super::secrets::UNLOCK_BEAT);
+            }
+        }))
     }
 
     async fn setup(&mut self, mode: SetupMode) -> Response {
@@ -1092,6 +1181,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// with the keys: the URI is the daemon's to build and the connect
     /// echo is the bunker's to verify.
     fn arm_bunker(&mut self, key: &SecretKey) -> String {
+        self.waiting = false;
         self.teardown_bunker();
         let keys = Keys::new(key.clone());
         let pubkey = keys.public_key();
@@ -2492,6 +2582,132 @@ mod tests {
             }
             other => panic!("a revoked app's connect is refused, not paired: {other:?}"),
         }
+    }
+
+    /// A store behind a keyring that can be locked.
+    #[derive(Clone, Default)]
+    struct Keyring {
+        store: std::sync::Arc<MemoryStore>,
+        locked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Keyring {
+        fn set_locked(&self, locked: bool) {
+            self.locked.store(locked, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn is_locked(&self) -> bool {
+            self.locked.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl crate::nostr::vault::SecretStore for Keyring {
+        async fn load(&self) -> Result<Option<Vec<u8>>> {
+            if self.is_locked() {
+                return Err(anyhow!(crate::nostr::secrets::LOCKED_COLLECTION_MSG));
+            }
+            self.store.load().await
+        }
+        async fn save(&self, payload: &[u8]) -> Result<()> {
+            self.store.save(payload).await
+        }
+        async fn remove(&self) -> Result<()> {
+            self.store.remove().await
+        }
+        async fn keyring_locked(&self) -> Option<bool> {
+            Some(self.is_locked())
+        }
+    }
+
+    /// A signer with an identity, started while its keyring was locked,
+    /// the way a fingerprint sign-in starts it.
+    async fn started_behind_a_locked_keyring() -> (Daemon<Keyring>, Keyring) {
+        let keyring = Keyring::default();
+        let mut first = Daemon::new(Vault::new(keyring.clone()), vec![], None).0;
+        first.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        keyring.set_locked(true);
+        let mut daemon = Daemon::new(Vault::new(keyring.clone()), vec![], None).0;
+        daemon.startup_unlock_with_retries(1, Duration::ZERO).await.unwrap_err();
+        assert!(daemon.waiting);
+        (daemon, keyring)
+    }
+
+    #[tokio::test]
+    async fn a_keyring_opened_late_unlocks_the_signer() {
+        let (mut daemon, keyring) = started_behind_a_locked_keyring().await;
+        // Too early changes nothing and keeps waiting.
+        assert!(daemon.late_unlock().await.is_err());
+        assert!(daemon.waiting && !daemon.vault.is_unlocked());
+        keyring.set_locked(false);
+        assert!(daemon.late_unlock().await.unwrap().is_some());
+        assert!(!daemon.waiting && daemon.vault.is_unlocked());
+        // And only once: a lock after that stays.
+        daemon.handle(Request::Lock).await;
+        assert!(daemon.late_unlock().await.unwrap().is_none());
+        assert!(!daemon.vault.is_unlocked());
+    }
+
+    /// The lock verb, the panel's and the inactivity window's, and a
+    /// destroy: opening the keyring afterwards undoes none of them.
+    #[tokio::test]
+    async fn opening_the_keyring_never_undoes_a_lock() {
+        let (mut daemon, keyring) = started_behind_a_locked_keyring().await;
+        daemon.handle(Request::Lock).await;
+        keyring.set_locked(false);
+        assert!(daemon.late_unlock().await.unwrap().is_none());
+        assert!(!daemon.vault.is_unlocked());
+
+        let (mut daemon, keyring) = started_behind_a_locked_keyring().await;
+        keyring.set_locked(false);
+        daemon.handle(Request::Unlock).await;
+        assert!(!daemon.waiting);
+        daemon.with_inactivity(Some(Duration::ZERO));
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(daemon.inactivity_expired());
+        daemon.lock_switch();
+        assert!(daemon.late_unlock().await.unwrap().is_none());
+        assert!(!daemon.vault.is_unlocked());
+
+        let (mut daemon, _keyring) = started_behind_a_locked_keyring().await;
+        daemon.handle(Request::Destroy { confirm: true }).await;
+        assert!(!daemon.waiting);
+    }
+
+    /// Only a locked keyring is worth waiting for. An account with no
+    /// vault, behind an open one, has nothing to unlock.
+    #[tokio::test]
+    async fn an_open_keyring_with_no_vault_is_not_waited_for() {
+        let mut daemon = Daemon::new(Vault::new(Keyring::default()), vec![], None).0;
+        daemon.startup_unlock_with_retries(1, Duration::ZERO).await.unwrap_err();
+        assert!(!daemon.waiting);
+    }
+
+    #[test]
+    fn a_desktop_session_is_asked_for_its_password_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = dir.path().join("asked");
+        assert!(first_ask(&asked, "session one"));
+        assert!(!first_ask(&asked, "session one"), "a restarted daemon must not ask again");
+        assert!(first_ask(&asked, "session two"));
+        // No way to remember it, so no question.
+        assert!(!first_ask(&dir.path().join("missing/asked"), "session one"));
+    }
+
+    /// Who gets the prompt: an account with a key, and not one that never
+    /// had one or destroyed it.
+    #[tokio::test]
+    async fn only_an_account_with_an_identity_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Some(dir.path().to_path_buf());
+        let mut daemon = Daemon::new(Vault::new(Keyring::default()), vec![], state.clone()).0;
+        assert!(!daemon.engine.has_identity());
+        daemon.handle(decode(r#"{"cmd":"setup","mode":{"how":"generate"}}"#).unwrap()).await;
+        assert!(daemon.engine.has_identity());
+        let restarted = Daemon::new(Vault::new(Keyring::default()), vec![], state.clone()).0;
+        assert!(restarted.engine.has_identity(), "it has to survive a restart");
+        daemon.handle(Request::Destroy { confirm: true }).await;
+        assert!(!daemon.engine.has_identity());
+        let restarted = Daemon::new(Vault::new(Keyring::default()), vec![], state).0;
+        assert!(!restarted.engine.has_identity());
     }
 
     #[tokio::test]
