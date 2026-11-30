@@ -18,9 +18,10 @@ disks again, restores that pick the right backup, and a smaller image.
   desktop, build with the new kuma instead.
 - **If you have ever built your own niri system, do not use your
   installed kuma for this upgrade.** That includes `kuma update --yes`
-  and the Update button. From 45.5.0 to 45.8.0, its `kuma upgrade` can
-  leave out parts of your setup (see Fixed). Use the new kuma, which
-  has the fix. This also works if you never built your own:
+  and the Update button. In 44.15.1, 44.15.2, and 45.0.1 to 45.8.0,
+  `kuma upgrade` can leave out parts of your setup (see Fixed). Use the
+  new kuma, which has the fix. This also works if you never built your
+  own:
 
   ```console
   $ curl -LO https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64-unknown-linux-musl
