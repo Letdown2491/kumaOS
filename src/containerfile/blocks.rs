@@ -4261,8 +4261,7 @@ fn desktop_niri(e: &mut Emitter<'_>) {
     // shell's profile.d additions (brew) into everything niri spawns.
     // Idempotent by shape, not by guard: the sed's pattern only
     // matches the UNPATCHED line, so it is a no-op on a base that
-    // already carries the patch — the release image this fallback
-    // FROMs was built by this very compiler — and the assert after it
+    // already carries the patch, and the assert after it
     // keeps the loud failure if a niri update rewords the script.
     e.raw(
         "RUN sed -i 's/^    systemctl --user import-environment$/    systemctl --user import-environment PATH XDG_SESSION_ID XDG_SEAT XDG_VTNR/' /usr/bin/niri-session \\\n    && grep -q '    systemctl --user import-environment PATH XDG_SESSION_ID XDG_SEAT XDG_VTNR' /usr/bin/niri-session\n",
@@ -4320,8 +4319,7 @@ fn desktop_cosmic(e: &mut Emitter<'_>) {
         // test -f first so a moved config fails the build instead
         // of autologin silently not happening.
         // Appended once, guarded by its own marker: a base that
-        // already carries the stanza (the release image this fallback
-        // FROMs) must not carry it twice — a duplicated [initial_session]
+        // already carries the stanza must not carry it twice — a duplicated [initial_session]
         // table is a TOML parse error at greetd, not a cosmetic one.
         e.raw(&format!(
             "RUN test -f /etc/greetd/cosmic-greeter.toml && ! grep -q '^\\[initial_session\\]' /etc/greetd/cosmic-greeter.toml && printf '\\n[initial_session]\\ncommand = \"start-cosmic\"\\nuser = \"{name}\"\\n' >> /etc/greetd/cosmic-greeter.toml\n"
@@ -4464,7 +4462,7 @@ fn flatpak_sync(e: &mut Emitter<'_>) {
     );
 }
 
-fn brew(e: &mut Emitter<'_>) {
+pub(super) fn brew(e: &mut Emitter<'_>) {
     let config = e.config;
     if !(config.system.brew || !config.packages.brew.is_empty()) {
         return;
@@ -4921,6 +4919,12 @@ fn plymouth(e: &mut Emitter<'_>) {
     e.raw(
         "RUN printf '%s\\n' 'add_dracutmodules+=\" plymouth \"' > /etc/dracut.conf.d/kuma-plymouth.conf\n",
     );
+    regenerate_initramfs(e);
+}
+
+/// The image's one initramfs build. An update that changes what goes in
+/// it runs this again, after everything else.
+pub(super) fn regenerate_initramfs(e: &mut Emitter<'_>) {
     // Regenerate the initramfs IN THE BUILD, with everything above in
     // place. The one shipping in /usr/lib/modules was made during the
     // BASE COMPOSE, before this Containerfile ran a single line: no conf,
@@ -5131,7 +5135,7 @@ fn snapshots(e: &mut Emitter<'_>) {
 /// nobody but root reads it.
 pub(crate) const RESTIC_TMPFILES: &str = "d /var/cache/restic 0700 root root -\n";
 
-fn backup(e: &mut Emitter<'_>) {
+pub(super) fn backup(e: &mut Emitter<'_>) {
     let config = e.config;
     if !config.backup.enable {
         return;
@@ -5184,7 +5188,7 @@ fn vm_timezone(e: &mut Emitter<'_>) {
     e.enable(&["kuma-vm-timezone.service"]);
 }
 
-fn timezone(e: &mut Emitter<'_>) {
+pub(super) fn timezone(e: &mut Emitter<'_>) {
     let Some(tz) = e.config.system.timezone.clone() else {
         return;
     };
@@ -5225,27 +5229,8 @@ fn user(e: &mut Emitter<'_>) {
     // Unconditional, like the Containerfile lines that copy them: the
     // converger has to be present in an image that declares no account,
     // because that is the image an installer writes /var/lib/kuma/user onto.
-    let mut account = None;
-    let mut keys_primary = None;
+    let keys_primary = config.user.as_ref().is_some_and(|user| !user.ssh_keys.is_empty());
     let mut sshd_conf = None;
-    if let Some(user) = &config.user {
-        let mut decl = format!("KUMA_USER='{}'\n", user.name);
-        if let Some(shell) = &user.shell {
-            decl.push_str(&format!("KUMA_SHELL='/usr/bin/{shell}'\n"));
-        }
-        if !user.groups.is_empty() {
-            decl.push_str(&format!("KUMA_GROUPS='{}'\n", user.groups.join(" ")));
-        }
-        if let Some(hash) = &user.password_hash {
-            decl.push_str(&format!("KUMA_PASSWORD_HASH='{hash}'\n"));
-        }
-        account = Some(e.stage("kuma-user", decl));
-        if !user.ssh_keys.is_empty() {
-            let mut joined = user.ssh_keys.join("\n");
-            joined.push('\n');
-            keys_primary = Some(e.stage("kuma-user-keys", joined));
-        }
-    }
 
     // The additional accounts, one declaration file each: the same keys
     // as the primary's, the name carried by the file it lands in. They
@@ -5276,7 +5261,7 @@ fn user(e: &mut Emitter<'_>) {
     // One sshd conf covers every account's key file: the
     // AuthorizedKeysFile line serves /etc/kuma/keys/%u by name. Staged
     // once, when any account carried keys at all.
-    if keys_primary.is_some() || !keys_others.is_empty() {
+    if keys_primary || !keys_others.is_empty() {
         sshd_conf = Some(e.stage("kuma-sshd-keys.conf", SSHD_KUMA_KEYS));
     }
 
@@ -5285,17 +5270,7 @@ fn user(e: &mut Emitter<'_>) {
     e.copy(&sync_service, "/usr/lib/systemd/system/kuma-user-sync.service");
     e.enable(&["kuma-user-sync.service"]);
     if let Some(user) = &config.user {
-        // 600: only the root-run sync service reads this, and it can carry
-        // the password hash — no reason to hand that to every local user.
-        e.copy_private(account.as_ref().unwrap(), "/usr/lib/kuma/user");
-        if let Some(shell) = &user.shell {
-            // after the rpm layer, so a shell the config forgot to install
-            // fails the build instead of locking the account out at login
-            e.raw(&format!("RUN test -x /usr/bin/{shell}\n"));
-        }
-        if let Some(keys) = &keys_primary {
-            e.copy(keys, &format!("/etc/kuma/keys/{}", user.name));
-        }
+        primary_account(e, user);
     }
     // The additional accounts: same mode reasoning as the primary's
     // declaration file (a hash can ride in one), the same build-time
@@ -5311,6 +5286,33 @@ fn user(e: &mut Emitter<'_>) {
     }
     if let Some(sshd_conf) = &sshd_conf {
         e.copy(sshd_conf, "/etc/ssh/sshd_config.d/40-kuma-keys.conf");
+    }
+}
+
+/// The declared account's files: what the converger reads, and its keys.
+pub(super) fn primary_account(e: &mut Emitter<'_>, user: &crate::config::User) {
+    let mut decl = format!("KUMA_USER='{}'\n", user.name);
+    if let Some(shell) = &user.shell {
+        decl.push_str(&format!("KUMA_SHELL='/usr/bin/{shell}'\n"));
+    }
+    if !user.groups.is_empty() {
+        decl.push_str(&format!("KUMA_GROUPS='{}'\n", user.groups.join(" ")));
+    }
+    if let Some(hash) = &user.password_hash {
+        decl.push_str(&format!("KUMA_PASSWORD_HASH='{hash}'\n"));
+    }
+    let account = e.stage("kuma-user", decl);
+    // 600: only the root-run sync service reads this, and it can carry
+    // the password hash — no reason to hand that to every local user.
+    e.copy_private(&account, "/usr/lib/kuma/user");
+    if let Some(shell) = &user.shell {
+        // after the rpm layer, so a shell the config forgot to install
+        // fails the build instead of locking the account out at login
+        e.raw(&format!("RUN test -x /usr/bin/{shell}\n"));
+    }
+    if !user.ssh_keys.is_empty() {
+        let keys = e.stage("kuma-user-keys", user.ssh_keys.join("\n") + "\n");
+        e.copy(&keys, &format!("/etc/kuma/keys/{}", user.name));
     }
 }
 
@@ -5333,7 +5335,7 @@ fn system_shell(e: &mut Emitter<'_>) {
 /// keeps it. COPY, never a RUN redirect: buildah bind-mounts
 /// /etc/hostname (like /etc/hosts) into every RUN container, so a
 /// redirect writes the runtime mount and never reaches the layer.
-fn hostname(e: &mut Emitter<'_>) {
+pub(super) fn hostname(e: &mut Emitter<'_>) {
     // The same default `kuma install` falls back to, whose own doc
     // comment claims it "matches what every kuma image bakes" — an
     // invariant that was asserted and not shared.
@@ -5373,7 +5375,7 @@ fn locale(e: &mut Emitter<'_>) {
 /// `rd.vconsole.keymap`, which is how `kuma install` sets the layout the
 /// passphrase was typed in. Adding one would lock people out. Measured
 /// at the real prompt: with `KEYMAP` alone, the argument wins.
-fn keymap(e: &mut Emitter<'_>) {
+pub(super) fn keymap(e: &mut Emitter<'_>) {
     let config = e.config;
     let Some(keymap) = &config.system.keymap else {
         return;
@@ -5386,7 +5388,7 @@ fn keymap(e: &mut Emitter<'_>) {
 /// is cosmetic; what matters is that they land before anything that
 /// might need to trust them, and that update-ca-trust runs in the
 /// same layer that adds them rather than being left for a boot.
-fn ca_anchors(e: &mut Emitter<'_>) {
+pub(super) fn ca_anchors(e: &mut Emitter<'_>) {
     let config = e.config;
     // Outside the flatpak gate: trust has nothing to do with apps.
     let mut staged = Vec::new();
@@ -5404,12 +5406,6 @@ fn ca_anchors(e: &mut Emitter<'_>) {
 }
 
 fn branding_span(e: &mut Emitter<'_>) {
-    // FROM a release image, the release's own branding stands: it is
-    // the version identity this build crosses to, and the compiling
-    // binary's would stamp the old number over it.
-    if e.from_release {
-        return;
-    }
     // The renderer (os-release identity and friends) is a moved
     // namesake; this span is the door it ships through.
     e.raw(&branding());
@@ -5438,10 +5434,7 @@ fn branding_span(e: &mut Emitter<'_>) {
 /// change on every edit.
 fn kuma_binary(e: &mut Emitter<'_>) {
     // Supplied by write_context from its own parameter: the running
-    // binary, not something the walk can render. In a from_release
-    // build the COPY is dropped (the release's binary stands; the
-    // build host's would be a downgrade) and the RUN stays — it is
-    // the guard that the binary this image WILL run executes.
+    // binary, not something the walk can render.
     let kuma = e.supplied("kuma");
     e.raw("\n");
     e.copy_exec(&kuma, "/usr/bin/kuma");
@@ -5487,11 +5480,7 @@ fn labels(e: &mut Emitter<'_>) {
     // a failed unit — invisible until the failed-unit grading landed, and
     // blamed for a week on the Fedora float. The number alone, like
     // os-release's: the full stamp's home is io.kuma.builder beside it.
-    // FROM a release image, the release's version is what this image
-    // reports: the machine says the release it is crossing to, the way
-    // a delta's label already does.
-    let version =
-        e.release_version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let version = env!("CARGO_PKG_VERSION");
     e.raw(&format!("LABEL org.opencontainers.image.version=\"{version}\"\n"));
 }
 
@@ -5508,6 +5497,25 @@ fn suid_golden(e: &mut Emitter<'_>) {
     let golden = e.stage("suid-golden", SUID_GOLDEN);
     e.copy(&golden, "/usr/lib/kuma/suid.golden");
     e.raw(SUID_CHECK);
+}
+
+/// The relay's tailnet mapping, or the unit that takes an old one down.
+pub(super) fn nostr_serve(e: &mut Emitter<'_>) {
+    let config = e.config;
+    let tailscaled = config.services.enable.iter().any(|s| s == "tailscaled.service");
+    if config.nostr.serve && tailscaled {
+        let serve = e.stage("kuma-nostr-serve", NOSTR_SERVE_SCRIPT);
+        let serve_unit = e.stage("kuma-nostr-serve.service", NOSTR_SERVE_SERVICE);
+        e.copy_exec(&serve, "/usr/libexec/kuma-nostr-serve");
+        e.copy(&serve_unit, "/usr/lib/systemd/system/kuma-nostr-serve.service");
+        e.enable(&["kuma-nostr-serve.service"]);
+    } else if tailscaled {
+        let off = e.stage("kuma-nostr-serve-off", NOSTR_SERVE_OFF_SCRIPT);
+        let off_unit = e.stage("kuma-nostr-serve-off.service", NOSTR_SERVE_OFF_SERVICE);
+        e.copy_exec(&off, "/usr/libexec/kuma-nostr-serve-off");
+        e.copy(&off_unit, "/usr/lib/systemd/system/kuma-nostr-serve-off.service");
+        e.enable(&["kuma-nostr-serve-off.service"]);
+    }
 }
 
 /// The units a live session on installer media must not run, derived
@@ -5731,20 +5739,7 @@ fn nostr(e: &mut Emitter<'_>) {
     // piece. (These stay build-time enables rather than preset lines:
     // they are conditional on another unit's presence, which a preset
     // file cannot see.)
-    let tailscaled = config.services.enable.iter().any(|s| s == "tailscaled.service");
-    if config.nostr.serve && tailscaled {
-        let serve = e.stage("kuma-nostr-serve", NOSTR_SERVE_SCRIPT);
-        let serve_unit = e.stage("kuma-nostr-serve.service", NOSTR_SERVE_SERVICE);
-        e.copy_exec(&serve, "/usr/libexec/kuma-nostr-serve");
-        e.copy(&serve_unit, "/usr/lib/systemd/system/kuma-nostr-serve.service");
-        e.enable(&["kuma-nostr-serve.service"]);
-    } else if tailscaled {
-        let off = e.stage("kuma-nostr-serve-off", NOSTR_SERVE_OFF_SCRIPT);
-        let off_unit = e.stage("kuma-nostr-serve-off.service", NOSTR_SERVE_OFF_SERVICE);
-        e.copy_exec(&off, "/usr/libexec/kuma-nostr-serve-off");
-        e.copy(&off_unit, "/usr/lib/systemd/system/kuma-nostr-serve-off.service");
-        e.enable(&["kuma-nostr-serve-off.service"]);
-    }
+    nostr_serve(e);
 
     // The preset file, explicit both ways for both units: a preset with
     // no opinion leaves a unit's existing enablement standing, so the

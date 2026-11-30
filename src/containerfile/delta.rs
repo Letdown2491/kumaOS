@@ -1,27 +1,18 @@
 //! The delta compiler: a declaration, compiled onto a release image.
 //!
-//! `kuma upgrade` on a machine whose release enters from local builds
-//! pulls the published release, reads the BOOTED image's baked
-//! declaration — what the machine's last build actually honored, read
-//! from the running system — diffs the machine's declaration against
-//! it, and compiles the DIVERGENCES as a Containerfile layer stack
-//! FROM the release digest. The base image keeps its own binaries,
-//! units, and identity — the delta carries only what the declaration
-//! moved since the machine's last build.
+//! `kuma upgrade` on a machine that runs its own build pulls the
+//! published release, compares this machine's declaration with the one
+//! the release was built from, and adds the differences on top. It has
+//! to be the release's: the image is built from the release, so anything
+//! left out is missing from it. Comparing with this machine's last build
+//! dropped every setting that had not changed since (#142).
 //!
-//! The diff is declaration-shaped, not field-list-shaped: every field
-//! the compiler tolerantly reads gets diffed, and each divergence is
-//! routed through the recipe's own generators (the same dnf layer
-//! shape, the same preset grammar, the same snapshot templates a full
-//! build would use). A field the compiler cannot carry as a delta is
-//! reported to the caller (`divergences`), and the caller's fallback
-//! takes over: a FULL declaration compile FROM the release digest —
-//! the whole compiler, so `[user]`, hostname, a keymap's initramfs
-//! half, `[backup]`, CAs, timezone all ride — with the release's own
-//! binaries, version label, and branding standing. The delta lane's
-//! old hard refusal is gone: an upgrade never dead-ends on a moved
-//! declaration. Added and moved accounts in `[other_users]` ride —
-//! the dropin is runtime convergence since 44.14.
+//! The release keeps its own binaries, units, and scripts, which are
+//! newer than this kuma's. So there is no full build on top of a release:
+//! that would put this kuma's older files back over them. A feature the
+//! declaration has and the release does not comes from the same code a
+//! full build uses, and what only the release has is taken out. What
+//! cannot be done safely stops the upgrade before anything changes.
 //!
 //! Tolerance runs one way. Unknown keys at the top level and unknown
 //! top-level sections are ignored — this read happens exactly once per
@@ -33,8 +24,8 @@
 //! `schema_version` outruns the compiler's refuses for the same reason.
 
 use super::blocks::{
-    autologin_account, dnf_install, dnf_layer, nostrd_exec_line, snapshot_script, snapshot_timer,
-    SNAPSHOT_SERVICE, SSHD_KUMA_KEYS, VAR_TMPFILES,
+    self, autologin_account, dnf_install, dnf_layer, nostrd_exec_line, snapshot_script,
+    snapshot_timer, SNAPSHOT_SERVICE, SSHD_KUMA_KEYS, VAR_TMPFILES,
 };
 use super::emit::{self, Content, Emitter};
 use crate::config::{self, Config, Desktop};
@@ -128,8 +119,10 @@ impl Baked {
                 None => Ok(default()),
                 Some(value) => T::deserialize(value.clone()).with_context(|| {
                     format!(
-                        "the release image's baked [{key}] section speaks a schema this \
-                         kuma cannot read; the delta compiler refuses rather than guess"
+                        "this kuma can't read [{key}] in the release's kuma.toml, so nothing \
+                         has changed. Get the newest kuma from \
+                         https://github.com/Letdown2491/kumaOS/releases/latest, then use it to \
+                         run `kuma build` and `kuma switch --yes`"
                     )
                 }),
             }
@@ -172,9 +165,10 @@ fn read_and_diff(
     let baked = Baked::extract(&root)?;
     if baked.schema_version > declared.schema_version {
         bail!(
-            "the baseline declaration speaks schema {} while this kuma writes {}: the \
-             delta compiler predates the release. Upgrade kuma first (dnf or the release \
-             image), then `kuma upgrade`.",
+            "this release uses a newer kuma.toml format ({}) than this kuma writes ({}), so \
+             nothing has changed. Get the newest kuma from \
+             https://github.com/Letdown2491/kumaOS/releases/latest, then use it to run \
+             `kuma build` and `kuma switch --yes`.",
             baked.schema_version,
             declared.schema_version
         );
@@ -183,132 +177,81 @@ fn read_and_diff(
     Ok((baked, refusals))
 }
 
-/// The divergences the delta compiler cannot carry, read off the
-/// machine's declaration against a baseline declaration's text. Empty
-/// means a delta carries this machine; non-empty means the caller's
-/// fallback — a full compile FROM the release, which `upgrade_delta_apply`
-/// owns — is the honest road, and the vector says what moved.
-pub(crate) fn divergences(
-    declared: &Config,
-    base_text: &str,
-    units: BaseUnits,
-) -> Result<Vec<String>> {
-    Ok(read_and_diff(declared, base_text, units)?.1)
-}
-
 /// Everything the compiler refuses, collected before it emits.
 fn refusals_for(declared: &Config, baked: &Baked, units: BaseUnits) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
     if declared.system.desktop != baked.desktop {
         refusals.push(format!(
-            "  - desktop: the declaration says {:?}, the baseline declaration says \
-             {:?}. The release tag follows the declaration's desktop, so this is a \
-             release built from a differently-shaped example; `kuma update`.",
+            "  - your kuma.toml asks for the {:?} desktop, and this release has {:?}",
             declared.system.desktop, baked.desktop
         ));
     }
-    if declared.system.timezone != baked.timezone {
-        refusals.push("  - [system] timezone: `kuma update` full-rebuilds".to_string());
-    }
-    if declared.system.hostname != baked.hostname {
-        refusals.push("  - [system] hostname: `kuma update` full-rebuilds".to_string());
-    }
-    if declared.system.ca_certificates != baked.ca_certificates {
-        refusals.push("  - [system] ca_certificates: `kuma update` full-rebuilds".to_string());
-    }
-    // The keymap is the one setting a delta cannot carry at all: its
-    // initramfs half — the layout the LUKS passphrase prompt speaks —
-    // is image content, and a delta that moved the runtime layers
-    // alone would half-converge into a prompt that lies about its own
-    // keyboard. The full rebuild regenerates the initramfs; nothing
-    // lighter can.
-    if declared.system.keymap != baked.keymap {
-        refusals.push(
-            "  - [system] keymap: the initramfs half of it (the LUKS passphrase prompt's \
-             layout) is image content the delta does not carry, and a keymap moved \
-             everywhere but there leaves the prompt speaking the old one; `kuma update` \
-             full-rebuilds"
-                .to_string(),
-        );
-    }
-    // The account rides the image, and the delta carries the release's
-    // own baked [user] untouched: the machine's declaration is COPY'd
-    // in verbatim, so an account the release already names costs the
-    // delta nothing and moves nothing — user sync converges the same
-    // section it always did. A [user] the release does not name, or
-    // one that differs from it, is a move the compiler cannot carry:
-    // the full rebuild rebakes accounts, the delta does not.
-    if declared.user != baked.user {
-        refusals.push(
-            "  - [user]: an account declaration rides the image (hash, keys, autologin), \
-             and the delta compiler does not carry one that moves; `kuma update` \
-             full-rebuilds"
-                .to_string(),
-        );
-    }
-    // The additional accounts are the delta's to carry (44.14): an
-    // account the machine adds is emitted below — dropin, keys, the
-    // build-time shell guard — and one that moves re-emits, because
-    // the dropin is the live config the sync loop reads every boot.
-    // A DROPPED one refuses: the sync loop creates accounts, it never
-    // deletes them, so a removal is machine surgery the delta cannot
-    // carry without lying about convergence.
     if !declared.other_users.is_empty() && !units.user_sync_accounts {
         refusals.push(
-            "  - [other_users]: the baseline image's account converger predates additional \
-             accounts — a dropin it carried would sit ignored; `kuma update` full-rebuilds \
-             once, and every release after carries them"
-                .to_string(),
-        );
-    }
-    for name in baked.other_users.keys() {
-        if !declared.other_users.contains_key(name) {
-            refusals.push(format!(
-                "  - [other_users.{name}]: the baseline names this account and the \
-                 declaration does not; the sync creates accounts, it never deletes them, \
-                 so the delta does not carry a removal; `kuma update` full-rebuilds"
-            ));
-        }
-    }
-    // Autologin moves the greeter's own config — the [initial_session]
-    // stanza is baked image content the delta does not carry — so any
-    // account move that changes who logs straight in refuses, exactly
-    // the [user] rule one account over.
-    let baked_autologin: Option<String> =
-        baked.user.as_ref().filter(|u| u.autologin).map(|u| u.name.clone()).or_else(|| {
-            baked.other_users.iter().find(|(_, a)| a.autologin).map(|(n, _)| n.clone())
-        });
-    if autologin_account(declared).map(String::from) != baked_autologin {
-        refusals.push(
-            "  - autologin: the greeter's own config rides the image, and the delta \
-             does not carry a change to who logs straight in; `kuma update` full-rebuilds"
-                .to_string(),
-        );
-    }
-    if declared.backup != baked.backup {
-        refusals.push(
-            "  - [backup]: the repository secret rides the image with it, and the delta \
-             build carries no machine secrets; `kuma update` full-rebuilds"
-                .to_string(),
-        );
-    }
-    if declared.nostr.serve != baked.nostr.serve {
-        refusals.push(
-            "  - [nostr] serve: the tailnet face rides units the delta does not carry; \
-             `kuma update` full-rebuilds"
-                .to_string(),
-        );
-    }
-    let declared_brew = declared.system.brew || !declared.packages.brew.is_empty();
-    let baked_brew = baked.brew_flag || !baked.packages.brew.is_empty();
-    if declared_brew != baked_brew {
-        refusals.push(
-            "  - [system] brew: the machinery (setup unit, git-core, tar) is recipe \
-             content the delta does not carry; `kuma update` full-rebuilds"
+            "  - [other_users]: this release is too old to set up more than one account"
                 .to_string(),
         );
     }
     refusals
+}
+
+/// Names the block the next lines belong to, so its units are accounted
+/// for the way a full build accounts for them.
+fn enter(e: &mut Emitter<'_>, name: &str) {
+    let block = blocks::BLOCKS.iter().find(|b| b.name == name).expect("a registered block");
+    e.enter_block(block);
+}
+
+/// Turns off units the release set up and deletes their files. Only
+/// units that are there: `systemctl disable` fails on any other, and an
+/// older release may not have them all.
+fn take_out(e: &mut Emitter<'_>, units: &[&str], files: &[&str]) {
+    e.raw(&format!(
+        "\nRUN set -e; for unit in {}; do \\\n        \
+         if [ -e /usr/lib/systemd/system/$unit ]; then systemctl disable $unit; fi; \\\n    \
+         done; \\\n    rm -f {}\n",
+        units.join(" "),
+        files.join(" ")
+    ));
+}
+
+/// Every package kuma installs for this declaration on its own account.
+/// A release that also declares one is no reason to remove it.
+fn kuma_needs(config_text: &str) -> Result<HashSet<String>> {
+    let mut config: Config = toml::from_str(config_text)?;
+    config.packages.rpm.clear();
+    let recipe = super::generate(&config);
+    let installed = recipe
+        .lines()
+        .filter_map(|line| line.split_once("dnf -y install "))
+        .map(|(_, packages)| packages.split("&&").next().unwrap_or_default());
+    let manifest = crate::compose::manifest(&config);
+    let base = manifest
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- "))
+        .map(|packages| packages.split('#').next().unwrap_or_default());
+    Ok(installed
+        .chain(base)
+        .flat_map(str::split_whitespace)
+        .filter(|word| !word.starts_with('-') && *word != "\\")
+        .map(str::to_string)
+        .collect())
+}
+
+/// The tailnet unit a full build ships for these settings.
+fn serve_unit(services: &config::Services, nostr: &config::Nostr) -> Option<&'static str> {
+    if !services.enable.iter().any(|s| s == "tailscaled.service") {
+        return None;
+    }
+    Some(if nostr.serve { "kuma-nostr-serve" } else { "kuma-nostr-serve-off" })
+}
+
+/// Removes packages. dnf also removes whatever needs them, and one such
+/// chain ends at bootc, without which the image cannot be used.
+fn remove_packages(e: &mut Emitter<'_>, packages: &[String]) {
+    if !packages.is_empty() {
+        e.raw(&dnf_layer(&format!("dnf -y remove {} \\\n    && rpm -q bootc", packages.join(" "))));
+    }
 }
 
 /// Compile the declaration's divergences from the baseline
@@ -336,11 +279,10 @@ pub(crate) fn compile(
     let (baked, refusals) = read_and_diff(&declared, base_text, units)?;
     if !refusals.is_empty() {
         bail!(
-            "the delta compiler carries packages, firmware, services, [nostr] arming and \
-             relays, shell, locale, snapshots, added and moved additional accounts, and \
-             the flatpak/brew/override lists. Your declaration moves more than that:\n{}\n\n\
-             `kuma update` full-rebuilds from the declaration — it moves the base pin, so \
-             everything the release carries rides along too.",
+            "kuma can't put your setup on this release, so nothing has changed:\n{}\n\n\
+             Get the newest kuma from \
+             https://github.com/Letdown2491/kumaOS/releases/latest, then use it to run \
+             `kuma build` and `kuma switch --yes`.",
             refusals.join("\n")
         );
     }
@@ -381,36 +323,100 @@ pub(crate) fn compile(
     let declaration = e.supplied("kuma.toml");
     e.copy(&declaration, "/usr/lib/kuma/kuma.toml");
 
-    // ---- packages: the set difference, both directions ----
-    let add = diff_sets(&declared.packages.rpm, &baked.packages.rpm);
-    let remove = diff_sets(&baked.packages.rpm, &declared.packages.rpm);
+    // ---- what only the release asked for, turned off ----
+    // Before any package goes: `systemctl disable` fails on a unit
+    // whose package is already gone.
+    let off = diff_sets(&baked.services.enable, &declared.services.enable);
+    if !off.is_empty() {
+        e.raw(&format!("\nRUN systemctl disable {}\n", off.join(" ")));
+    }
+    if baked.backup.enable && !declared.backup.enable {
+        take_out(
+            &mut e,
+            &["kuma-backup.timer"],
+            &[
+                "/usr/lib/systemd/system/kuma-backup.service",
+                "/usr/lib/systemd/system/kuma-backup.timer",
+                "/usr/libexec/kuma-backup",
+            ],
+        );
+    }
+    if baked.snapshots.enable && !declared.snapshots.enable {
+        take_out(
+            &mut e,
+            &["kuma-snapshot.timer"],
+            &[
+                "/usr/lib/systemd/system/kuma-snapshot.service",
+                "/usr/lib/systemd/system/kuma-snapshot.timer",
+                "/usr/libexec/kuma-snapshot",
+            ],
+        );
+    }
+    let declared_brew = declared.system.brew || !declared.packages.brew.is_empty();
+    let baked_brew = baked.brew_flag || !baked.packages.brew.is_empty();
+    if baked_brew && !declared_brew {
+        take_out(
+            &mut e,
+            &["kuma-brew-setup.service", "kuma-brew-sync.service", "kuma-brew-sync.timer"],
+            &[
+                "/usr/lib/systemd/system/kuma-brew-setup.service",
+                "/usr/lib/systemd/system/kuma-brew-sync.service",
+                "/usr/lib/systemd/system/kuma-brew-sync.timer",
+                "/usr/lib/systemd/system/kuma-brew-sync-daily.service",
+                "/usr/libexec/kuma-brew-setup",
+                "/usr/libexec/kuma-brew-sync",
+                "/usr/lib/tmpfiles.d/kuma-brew.conf",
+                "/etc/profile.d/kuma-brew.sh",
+                "/etc/fish/conf.d/kuma-brew.fish",
+                "/usr/lib/kuma/brews",
+            ],
+        );
+    }
+    let serve = serve_unit(&declared.services, &declared.nostr);
+    let baked_serve = serve_unit(&baked.services, &baked.nostr);
+    if let Some(unit) = baked_serve.filter(|_| baked_serve != serve) {
+        take_out(
+            &mut e,
+            &[&format!("{unit}.service")],
+            &[&format!("/usr/lib/systemd/system/{unit}.service"), &format!("/usr/libexec/{unit}")],
+        );
+    }
+
+    // ---- packages and firmware ----
     // Removals first: the install's dependency resolution should see
     // the world the declaration describes, not the one plus what is
     // leaving.
-    if !remove.is_empty() {
-        e.raw(&dnf_layer(&format!("dnf -y remove {}", remove.join(" "))));
-    }
-    if !add.is_empty() {
-        e.raw(&dnf_install(&add.join(" ")));
-    }
-
-    // ---- firmware: the effective set, both directions ----
+    let needed = kuma_needs(config_text)?;
+    let mut remove = diff_sets(&baked.packages.rpm, &declared.packages.rpm);
+    remove.retain(|package| !needed.contains(package));
+    remove_packages(&mut e, &remove);
     // None means the broad set on both sides, so an untrimmed
     // declaration delta-building from a trimmed release installs the
     // trim back — the declaration wins, and "leave it alone" means the
     // broad set, not "whatever the release example chose".
     let broad = || crate::compose::FIRMWARE_PACKAGES.iter().map(|s| s.to_string()).collect();
-    let declared_fw: BTreeSet<String> =
-        declared.system.firmware.clone().unwrap_or_else(broad).into_iter().collect();
-    let baked_fw: BTreeSet<String> =
-        baked.firmware.clone().unwrap_or_else(broad).into_iter().collect();
-    let fw_remove: Vec<String> = baked_fw.difference(&declared_fw).cloned().collect();
-    let fw_add: Vec<String> = declared_fw.difference(&baked_fw).cloned().collect();
-    if !fw_remove.is_empty() {
-        e.raw(&dnf_layer(&format!("dnf -y remove {}", fw_remove.join(" "))));
-    }
+    let declared_fw: Vec<String> = declared.system.firmware.clone().unwrap_or_else(broad);
+    let baked_fw: Vec<String> = baked.firmware.clone().unwrap_or_else(broad);
+    let mut fw_remove = diff_sets(&baked_fw, &declared_fw);
+    fw_remove.retain(|package| !declared.packages.rpm.contains(package));
+    let fw_add = diff_sets(&declared_fw, &baked_fw);
+    remove_packages(&mut e, &fw_remove);
     if !fw_add.is_empty() {
         e.raw(&dnf_install(&fw_add.join(" ")));
+    }
+    // A removal can take a declared package with it, so after one every
+    // declared package is named. dnf skips what is already there.
+    let add = if remove.is_empty() && fw_remove.is_empty() {
+        diff_sets(&declared.packages.rpm, &baked.packages.rpm)
+    } else {
+        diff_sets(&declared.packages.rpm, &[])
+    };
+    if !add.is_empty() {
+        e.raw(&dnf_install(&add.join(" ")));
+    }
+    if declared_brew && !baked_brew {
+        enter(&mut e, "brew");
+        blocks::brew(&mut e);
     }
 
     // ---- shell and locale ----
@@ -437,6 +443,78 @@ pub(crate) fn compile(
         }
     }
 
+    if declared.system.hostname != baked.hostname {
+        blocks::hostname(&mut e);
+    }
+    if declared.system.timezone != baked.timezone {
+        match &declared.system.timezone {
+            Some(_) => blocks::timezone(&mut e),
+            None => e.raw("RUN rm -f /etc/localtime\n"),
+        }
+    }
+    if declared.system.ca_certificates != baked.ca_certificates {
+        let gone: Vec<String> = baked
+            .ca_certificates
+            .keys()
+            .filter(|name| !declared.system.ca_certificates.contains_key(*name))
+            .map(|name| format!("/etc/pki/ca-trust/source/anchors/{name}.crt"))
+            .collect();
+        if !gone.is_empty() {
+            e.raw(&format!("RUN rm -f {} && update-ca-trust\n", gone.join(" ")));
+        }
+        blocks::ca_anchors(&mut e);
+    }
+    if declared.system.keymap != baked.keymap {
+        match &declared.system.keymap {
+            Some(keymap) => {
+                if declared.system.desktop == Desktop::Niri {
+                    let stanza = e.stage("keymap.kdl", crate::keymap::stanza(keymap));
+                    e.copy(&stanza, crate::keymap::KEYMAP_KDL);
+                }
+                blocks::keymap(&mut e);
+            }
+            None => e.raw(&format!("RUN rm -f /etc/vconsole.conf {}\n", crate::keymap::KEYMAP_KDL)),
+        }
+    }
+
+    // ---- the declared account, and who logs straight in ----
+    let mut emitted_sshd_keys = false;
+    if declared.user != baked.user {
+        if let Some(old) = &baked.user {
+            e.raw(&format!("RUN rm -f /usr/lib/kuma/user /etc/kuma/keys/{}\n", old.name));
+        }
+        if let Some(user) = &declared.user {
+            e.raw("\n");
+            blocks::primary_account(&mut e, user);
+            if !user.ssh_keys.is_empty() && !units.sshd_kuma_keys {
+                let conf = e.stage("kuma-sshd-keys.conf", SSHD_KUMA_KEYS);
+                e.copy(&conf, "/etc/ssh/sshd_config.d/40-kuma-keys.conf");
+                emitted_sshd_keys = true;
+            }
+        }
+    }
+    let baked_autologin = baked.user.as_ref().filter(|u| u.autologin).map(|u| u.name.as_str());
+    let baked_autologin = baked_autologin.or_else(|| {
+        baked.other_users.iter().find(|(_, a)| a.autologin).map(|(name, _)| name.as_str())
+    });
+    let autologin = autologin_account(&declared);
+    let greeter = match declared.system.desktop {
+        Desktop::Niri => Some((blocks::GREETD_CONF, blocks::NIRI_SESSION)),
+        Desktop::Cosmic => Some(("/etc/greetd/cosmic-greeter.toml", blocks::COSMIC_SESSION)),
+        Desktop::None => None,
+    };
+    if let Some((conf, session)) = greeter.filter(|_| autologin != baked_autologin) {
+        // Only the login lines change, so the rest stays the release's.
+        // They are the file's last section, and two would stop greetd.
+        e.raw(&format!("RUN sed -i '/^\\[initial_session\\]/,$d' {conf}\n"));
+        if let Some(name) = autologin {
+            e.raw(&format!(
+                "RUN printf '%s\\n' '' '[initial_session]' 'command = \"{session}\"' \
+                 'user = \"{name}\"' >> {conf}\n"
+            ));
+        }
+    }
+
     // ---- accounts the declaration adds or moves ----
     // The additional accounts are runtime convergence since 44.14: the
     // dropin is the live config kuma-user-sync reads on every boot, so
@@ -450,7 +528,14 @@ pub(crate) fn compile(
     // /etc, where a set that shrank is taken back by hand — absence in
     // the new image overrides nothing (the same fact the nostr
     // preset's converger exists for).
-    let mut emitted_sshd_keys = false;
+    for name in baked.other_users.keys().filter(|n| !declared.other_users.contains_key(*n)) {
+        e.raw(&format!("RUN rm -f /usr/lib/kuma/users.d/{name}"));
+        // The primary account can take over a name, and its keys.
+        if declared.user.as_ref().map(|u| &u.name) != Some(name) {
+            e.raw(&format!(" /etc/kuma/keys/{name}"));
+        }
+        e.raw("\n");
+    }
     for (name, extra) in &declared.other_users {
         if baked.other_users.get(name) == Some(extra) {
             continue;
@@ -489,37 +574,25 @@ pub(crate) fn compile(
     // this kuma's templates — the same bytes a full build by this kuma
     // would bake. The converger scripts the base already carries stay
     // untouched; only the declaration-shaped files move.
-    if declared.snapshots != baked.snapshots {
-        // The door needs the owning block: the timer is a kuma unit,
-        // and its installer-media disposition lives in the snapshots
-        // block's units table.
-        let block = super::blocks::BLOCKS
-            .iter()
-            .find(|b| b.name == "snapshots")
-            .expect("the snapshots block is in the registry");
-        e.enter_block(block);
+    if declared.snapshots.enable && declared.snapshots != baked.snapshots {
+        enter(&mut e, "snapshots");
         e.raw("\n");
-        if declared.snapshots.enable {
-            let snapshot = e.stage("kuma-snapshot", snapshot_script(&declared));
-            let service = e.stage("kuma-snapshot.service", SNAPSHOT_SERVICE);
-            let timer =
-                e.stage("kuma-snapshot.timer", snapshot_timer(&declared.snapshots.interval));
-            e.raw(&dnf_install("btrfs-progs"));
-            e.copy_exec(&snapshot, "/usr/libexec/kuma-snapshot");
-            e.copy(&service, "/usr/lib/systemd/system/kuma-snapshot.service");
-            e.copy(&timer, "/usr/lib/systemd/system/kuma-snapshot.timer");
-            e.enable(&["kuma-snapshot.timer"]);
-        } else {
-            // The base enabled the timer and the declaration does not:
-            // take the units back out. rm over recipe-owned paths — the
-            // same paths this block's enable side just names.
-            e.raw(
-                "RUN systemctl disable kuma-snapshot.timer \\\n    \
-                 && rm -f /usr/lib/systemd/system/kuma-snapshot.service \\\n    \
-                         /usr/lib/systemd/system/kuma-snapshot.timer \\\n    \
-                         /usr/libexec/kuma-snapshot\n",
-            );
-        }
+        let snapshot = e.stage("kuma-snapshot", snapshot_script(&declared));
+        let service = e.stage("kuma-snapshot.service", SNAPSHOT_SERVICE);
+        let timer = e.stage("kuma-snapshot.timer", snapshot_timer(&declared.snapshots.interval));
+        e.raw(&dnf_install("btrfs-progs"));
+        e.copy_exec(&snapshot, "/usr/libexec/kuma-snapshot");
+        e.copy(&service, "/usr/lib/systemd/system/kuma-snapshot.service");
+        e.copy(&timer, "/usr/lib/systemd/system/kuma-snapshot.timer");
+        e.enable(&["kuma-snapshot.timer"]);
+    }
+    // The backup script names the snapshot target, so it moves with it.
+    if declared.backup.enable
+        && (declared.backup != baked.backup || declared.snapshots != baked.snapshots)
+    {
+        enter(&mut e, "backup");
+        e.raw(&dnf_install("restic"));
+        blocks::backup(&mut e);
     }
 
     // ---- nostr: one preset file, one drop-in ----
@@ -531,17 +604,15 @@ pub(crate) fn compile(
     if declared.nostr != baked.nostr {
         if declared.nostr.enable && !units.nostrd {
             bail!(
-                "the declaration arms [nostr] but the release image ships no nostr layer \
-                 ({} predates units-always releases). `kuma update` full-rebuilds once; \
-                 after that the layer is always present and upgrades delta it.",
+                "your kuma.toml turns on [nostr], but this release ({}) ships no nostr \
+                 layer. Use `kuma build` and `kuma switch --yes` instead.",
                 release.reference
             );
         }
         if declared.nostr.enable && declared.nostr.relay.enable && !units.relay {
             bail!(
-                "the declaration arms the local relay but the release image ships no \
-                 nip46-relay unit; `kuma update` full-rebuilds once, and the relay rides \
-                 every later release."
+                "your kuma.toml turns on the local Nostr relay, but this release doesn't \
+                 have it. Use `kuma build` and `kuma switch --yes` instead."
             );
         }
         let armed_nostrd = declared.nostr.enable;
@@ -570,11 +641,7 @@ pub(crate) fn compile(
             let preset = e.stage("50-kuma-nostr.preset", lines.join("\n") + "\n");
             e.raw("\n");
             e.copy(&preset, "/usr/lib/systemd/user-preset/50-kuma-nostr.preset");
-            let block = super::blocks::BLOCKS
-                .iter()
-                .find(|b| b.name == "nostr")
-                .expect("the nostr block is in the registry");
-            e.enter_block(block);
+            enter(&mut e, "nostr");
             e.preset_global(&preset_units);
         }
         // The relay set, when the daemon is armed at all: an ExecStart
@@ -600,6 +667,21 @@ pub(crate) fn compile(
         }
     }
 
+    if serve.is_some() && serve != baked_serve {
+        enter(&mut e, "nostr");
+        e.raw("\n");
+        blocks::nostr_serve(&mut e);
+    }
+    // The panel's key and link handler, which a build without [nostr]
+    // leaves out.
+    if declared.system.desktop == Desktop::Niri && baked.nostr.enable && !declared.nostr.enable {
+        e.raw(
+            "RUN sed -i '/\"kuma-shell\" \"msg\" \"nostr\"/d' \\\n        \
+             /usr/lib/kuma/niri-binds.kdl /etc/niri/config.kdl \\\n    \
+             && sed -i '/^x-scheme-handler\\/nostrconnect=/d' /etc/xdg/mimeapps.list\n",
+        );
+    }
+
     // ---- services: the set difference, both directions ----
     // User-declared units, not kuma's — the same raw shape the
     // services block uses, because they have no installer-media
@@ -612,12 +694,11 @@ pub(crate) fn compile(
     // disabled that the declaration no longer disables.
     let mut enable: Vec<String> = declared_enable.difference(&baked_enable).cloned().collect();
     enable.extend(baked_disable.difference(&declared_disable).cloned());
-    let mut disable: Vec<String> = declared_disable.difference(&baked_disable).cloned().collect();
-    disable.extend(baked_enable.difference(&declared_enable).cloned());
+    // What the release enabled is already off, above.
+    let disable: Vec<String> =
+        declared_disable.difference(&baked_disable).filter(|s| !off.contains(s)).cloned().collect();
     enable.sort();
     enable.dedup();
-    disable.sort();
-    disable.dedup();
     if !enable.is_empty() || !disable.is_empty() {
         let mut cmds: Vec<String> = Vec::new();
         if !enable.is_empty() {
@@ -627,6 +708,14 @@ pub(crate) fn compile(
             cmds.push(format!("systemctl disable {}", disable.join(" ")));
         }
         e.raw(&format!("\nRUN {}\n", cmds.join(" && ")));
+    }
+
+    // ---- the initramfs, from the finished image ----
+    // It holds firmware, and the keymap of the passphrase prompt.
+    let firmware_moved = !fw_remove.is_empty() || !fw_add.is_empty();
+    if declared.system.keymap != baked.keymap || firmware_moved {
+        e.raw("\n");
+        blocks::regenerate_initramfs(&mut e);
     }
 
     // What the new packages keep in /var. This machine's /var is already
@@ -674,10 +763,8 @@ pub(crate) fn compile(
         e.raw("\n");
         e.copy(&flatpaks, "/usr/lib/kuma/flatpaks");
     }
-    // The brew machinery's presence is a refusal field (above), so
-    // reaching here the declared and baked flags agree; a named axis
-    // re-bakes unconditionally, for the same reason as the flatpaks.
-    let declared_brew = declared.system.brew || !declared.packages.brew.is_empty();
+    // A named axis re-bakes unconditionally, for the same reason as the
+    // flatpaks.
     if declared_brew {
         if let Some(list) = crate::state::axis_opinion(config_text, crate::state::Axis::Brew)
             .map_err(|e| {
@@ -751,12 +838,6 @@ fn diff_sets(declared: &[String], base: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn declared(toml: &str) -> Config {
-        let config: Config = toml::from_str(toml).unwrap();
-        config.validate().unwrap();
-        config
-    }
 
     fn release() -> Release {
         Release {
@@ -907,7 +988,7 @@ mod tests {
         assert!(text.contains("dnf -y remove distrobox git-core tailscale"));
         // The install rides the keepcache flag the dnf layer shape
         // carries; assert the whole shape, verb to package.
-        assert!(text.contains("dnf -y install --setopt=keepcache=1 htop"));
+        assert!(text.contains("dnf -y install --setopt=keepcache=1 fish htop"));
     }
 
     #[test]
@@ -1096,77 +1177,17 @@ mod tests {
             units(),
         )
         .unwrap();
+        assert!(plan.text.contains("RUN systemctl disable cockpit.socket\n"));
         let line = plan
             .text
             .lines()
-            .find(|l| l.starts_with("RUN systemctl"))
+            .find(|l| l.starts_with("RUN systemctl enable podman.socket"))
             .expect("the services delta line");
         // podman.socket: the base disabled it and the declaration
         // enables it — one word of direction, not two.
         assert!(line.contains("systemctl enable podman.socket"));
-        assert!(line.contains("systemctl disable cockpit.socket"));
         // tailscaled is newly declared, so it is in the enable half too.
         assert!(line.contains("tailscaled.service"));
-    }
-
-    #[test]
-    fn a_divergent_refusal_field_names_itself_and_the_way_out() {
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 timezone = \"Europe/Berlin\"\n\
-                 [snapshots]\n\
-                 enable = true\n",
-            BASE,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(msg.contains("timezone"), "{msg}");
-        assert!(msg.contains("kuma update"), "{msg}");
-    }
-
-    #[test]
-    fn a_keymap_move_refuses_because_the_delta_cannot_carry_the_initramfs() {
-        // The runtime layers a delta COULD carry are three of the four;
-        // the fourth — the initramfs the LUKS passphrase prompt speaks
-        // — is image content. Carrying three would leave the prompt
-        // speaking the old layout, so the move refuses whole.
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 keymap = \"de\"\n\
-                 [snapshots]\n\
-                 enable = true\n",
-            BASE,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(msg.contains("[system] keymap"), "{msg}");
-        assert!(msg.contains("kuma update"), "{msg}");
-    }
-
-    #[test]
-    fn a_user_section_refuses_even_when_the_base_has_none() {
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 [snapshots]\n\
-                 enable = true\n\
-                 [user]\n\
-                 name = \"builder\"\n",
-            BASE,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        assert!(format!("{err:#}").contains("[user]"));
     }
 
     #[test]
@@ -1256,52 +1277,6 @@ mod tests {
     }
 
     #[test]
-    fn an_account_the_release_names_that_the_declaration_drops_refuses() {
-        // Removal semantics, ruled: the sync loop creates accounts and
-        // never deletes them, so a delta carrying a removal would
-        // promise convergence the machine would never see.
-        let base = format!("{BASE}\n[other_users.ghost]\ngroups = []\n");
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 shell = \"fish\"\n\
-                 [packages]\n\
-                 rpm = [\"fish\"]\n\
-                 [snapshots]\n\
-                 enable = true\n",
-            &base,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        assert!(format!("{err:#}").contains("[other_users.ghost]"));
-    }
-
-    #[test]
-    fn an_autologin_move_refuses() {
-        // The greeter's own config rides the image: a delta-added
-        // account claiming autologin would silently not log in.
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 shell = \"fish\"\n\
-                 [packages]\n\
-                 rpm = [\"fish\"]\n\
-                 [snapshots]\n\
-                 enable = true\n\
-                 [other_users.deltauser]\n\
-                 autologin = true\n",
-            BASE,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        assert!(format!("{err:#}").contains("autologin"));
-    }
-
-    #[test]
     fn a_base_without_the_account_machinery_refuses_additions() {
         // A pre-44.13.0 base's converger never reads users.d: a dropin
         // it carried would sit ignored, the exact silent-disagreement
@@ -1328,7 +1303,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(format!("{err:#}").contains("predates additional accounts"));
+        assert!(format!("{err:#}").contains("too old to set up more than one account"));
     }
 
     #[test]
@@ -1391,7 +1366,7 @@ mod tests {
             units(),
         )
         .unwrap_err();
-        assert!(format!("{err:#}").contains("schema 2"));
+        assert!(format!("{err:#}").contains("newer kuma.toml format (2)"));
     }
 
     #[test]
@@ -1467,23 +1442,6 @@ mod tests {
             panic!("the overrides stage is a tree");
         };
         assert_eq!(stores.len(), 2);
-    }
-
-    #[test]
-    fn brew_machinery_appearance_refuses() {
-        let err = compile(
-            "schema_version = 1\n\
-                 [system]\n\
-                 desktop = \"niri\"\n\
-                 brew = true\n\
-                 [snapshots]\n\
-                 enable = true\n",
-            BASE,
-            &release(),
-            units(),
-        )
-        .unwrap_err();
-        assert!(format!("{err:#}").contains("brew"));
     }
 
     #[test]
@@ -1578,46 +1536,138 @@ mod tests {
             + "\n"
     }
 
-    /// The baseline change is the upgrade path's contract: the diff
-    /// runs against whatever baseline the caller supplies — for
-    /// `upgrade_delta_apply`, the BOOTED image's baked declaration —
-    /// so a machine whose declaration is stable since its last build
-    /// diffs clean no matter how far it has drifted from the release
-    /// example.
-    #[test]
-    fn a_stable_declaration_diffs_clean_against_its_own_baseline() {
-        // The example's hostname is the release's; the machine's own
-        // is different and old. Against the example, the move is
-        // named; against the machine's baseline, nothing moves.
-        let cfg = declared(
-            "schema_version = 1\n\
-             [system]\n\
-             desktop = \"niri\"\n\
-             hostname = \"anvil\"\n",
-        );
-        let moves = divergences(&cfg, BASE, units()).unwrap();
-        assert!(moves.iter().any(|m| m.contains("hostname")));
-        let baseline = "schema_version = 1\n\
-                        [system]\n\
-                        desktop = \"niri\"\n\
-                        hostname = \"anvil\"\n";
-        assert!(divergences(&cfg, baseline, units()).unwrap().is_empty());
-    }
+    /// What a release bakes, and a machine that changed most of it.
+    const RELEASE: &str = "schema_version = 1\n\
+                           [system]\n\
+                           desktop = \"niri\"\n\
+                           shell = \"fish\"\n\
+                           [packages]\n\
+                           rpm = [\"fish\", \"git-core\", \"distrobox\", \"tailscale\"]\n\
+                           brew = [\"jq\"]\n\
+                           [services]\n\
+                           enable = [\"tailscaled.service\"]\n\
+                           [snapshots]\n\
+                           enable = true\n\
+                           [nostr]\n\
+                           enable = true\n";
 
-    /// A declaration that moves several uncarryable fields names them
-    /// all in one read — the fallback's inventory, not a first-error
-    /// bail.
+    /// #142: the image is built from the release, so everything the
+    /// machine declares has to be added to it, changed lately or not.
     #[test]
-    fn divergences_collect_rather_than_bail() {
-        let cfg = declared(
+    fn an_unchanged_setup_survives_an_upgrade() {
+        let plan = compile_ok(
             "schema_version = 1\n\
              [system]\n\
              desktop = \"niri\"\n\
              hostname = \"anvil\"\n\
-             timezone = \"Europe/Oslo\"\n",
+             keymap = \"de\"\n\
+             timezone = \"Europe/Oslo\"\n\
+             firmware = [\"amd-gpu-firmware\"]\n\
+             [system.ca_certificates]\n\
+             home = \"-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----\\n\"\n\
+             [packages]\n\
+             rpm = [\"fish\", \"qemu-kvm\"]\n\
+             brew = [\"jq\"]\n\
+             [snapshots]\n\
+             enable = true\n\
+             [backup]\n\
+             enable = true\n\
+             repo = \"s3:https://backup.example/kuma\"\n\
+             secret = \"backup\"\n\
+             [user]\n\
+             name = \"user\"\n\
+             shell = \"fish\"\n\
+             autologin = true\n\
+             ssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host\"]\n\
+             [nostr]\n\
+             enable = true\n",
+            RELEASE,
         );
-        let moves = divergences(&cfg, BASE, units()).unwrap();
-        assert!(moves.iter().any(|m| m.contains("hostname")));
-        assert!(moves.iter().any(|m| m.contains("timezone")));
+        for carried in [
+            "qemu-kvm",
+            "COPY hostname /etc/hostname",
+            "KEYMAP=de",
+            "COPY keymap.kdl /etc/kuma/keymap.kdl",
+            "zoneinfo/Europe/Oslo",
+            "/etc/pki/ca-trust/source/anchors/home.crt",
+            "update-ca-trust",
+            "/usr/libexec/kuma-backup\n",
+            "systemctl enable kuma-backup.timer",
+            "COPY --chmod=600 kuma-user /usr/lib/kuma/user",
+            "COPY kuma-user-keys /etc/kuma/keys/user",
+            "[initial_session]",
+            "dnf -y remove alsa-sof-firmware",
+        ] {
+            assert!(plan.text.contains(carried), "{carried} is missing:\n{}", plan.text);
+        }
+        // The passphrase prompt reads its keymap from the initramfs, so
+        // that is made last, from the finished image.
+        let dracut = plan.text.find("dracut --add-confdir").expect("a new initramfs");
+        assert!(dracut > plan.text.find("KEYMAP=de").unwrap());
+        assert!(dracut > plan.text.rfind("dnf -y").unwrap());
+        // The release's own greeter config stays, newer lines included.
+        assert!(!plan.files.contains_key("greetd-config.toml"));
+    }
+
+    /// #142, the other way: what only the release asked for goes.
+    #[test]
+    fn what_only_the_release_declares_is_taken_out() {
+        let plan = compile_ok(
+            "schema_version = 1\n\
+             [system]\n\
+             desktop = \"niri\"\n\
+             [packages]\n\
+             rpm = [\"fish\"]\n",
+            RELEASE,
+        );
+        // Off before its package goes: systemctl fails on a unit that
+        // is not there.
+        let off = plan.text.find("systemctl disable tailscaled.service").expect("turned off");
+        assert!(off < plan.text.find("dnf -y remove").expect("removed"));
+        for gone in ["kuma-snapshot.timer", "/usr/lib/kuma/brews", "kuma-brew-sync.timer"] {
+            assert!(plan.text.contains(gone), "{gone} stays:\n{}", plan.text);
+        }
+        // Removing a package removes what needs it, and one such chain
+        // ends at bootc.
+        assert!(plan.text.contains("rpm -q bootc"));
+    }
+
+    /// Brew needs git-core whether or not anyone declares it, so a
+    /// release that declares it is no reason to remove it.
+    #[test]
+    fn a_package_kuma_itself_needs_is_never_removed() {
+        let plan = compile_ok(
+            "schema_version = 1\n\
+             [system]\n\
+             desktop = \"niri\"\n\
+             shell = \"fish\"\n\
+             [packages]\n\
+             rpm = [\"fish\"]\n\
+             brew = [\"jq\"]\n\
+             [snapshots]\n\
+             enable = true\n",
+            RELEASE,
+        );
+        let removed = plan.text.lines().find(|l| l.contains("dnf -y remove")).unwrap();
+        assert!(removed.contains("distrobox") && removed.contains("tailscale"), "{removed}");
+        assert!(!removed.contains("git-core"), "{removed}");
+    }
+
+    /// tailscaled remembers what it serves across builds, so a machine
+    /// that runs it without `serve` needs the unit that turns it off.
+    #[test]
+    fn a_tailnet_machine_that_does_not_serve_says_so() {
+        let plan = compile_ok(
+            "schema_version = 1\n\
+             [system]\n\
+             desktop = \"niri\"\n\
+             shell = \"fish\"\n\
+             [packages]\n\
+             rpm = [\"tailscale\"]\n\
+             [services]\n\
+             enable = [\"tailscaled.service\"]\n",
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\nshell = \"fish\"\n",
+        );
+        assert!(plan.text.contains("systemctl enable kuma-nostr-serve-off.service"));
     }
 }

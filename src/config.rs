@@ -450,9 +450,7 @@ pub struct System {
     /// input stanza included ahead of local.kdl), the TTYs
     /// (/etc/vconsole.conf), and — because naming one regenerates the
     /// initramfs — the LUKS passphrase prompt. Unset keeps the default.
-    /// Machine-level at runtime via `kuma keymap apply`; a move here is
-    /// image content, so the delta compiler refuses it (`kuma update`
-    /// full-rebuilds).
+    /// Machine-level at runtime via `kuma keymap apply`.
     #[serde(default)]
     pub keymap: Option<String>,
 }

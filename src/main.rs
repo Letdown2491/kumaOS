@@ -2436,13 +2436,7 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
             if check {
                 upgrade_check(config_path, &deps, &inferred, false, json)
             } else if yes {
-                upgrade_delta_apply(
-                    config_path,
-                    &config,
-                    &inferred,
-                    deps.booted.digest.as_deref(),
-                    json,
-                )
+                upgrade_delta_apply(config_path, &inferred, deps.booted.digest.as_deref(), json)
             } else {
                 let actions = upgrade_preview_actions();
                 let prose = format!(
@@ -2732,7 +2726,6 @@ impl Drop for ReleaseScaffold {
 
 fn upgrade_delta_apply(
     config_path: &Path,
-    config: &Config,
     inferred: &str,
     booted_digest: Option<&str>,
     json: bool,
@@ -2847,81 +2840,19 @@ fn upgrade_delta_apply(
         sshd_kuma_keys: probed("keys"),
     };
 
-    // The diff baseline is the BOOTED image's baked declaration — what
-    // this machine's last build actually honored, readable straight off
-    // the running /usr — not the release's example. A machine whose
-    // declaration is stable since its last build diffs clean here no
-    // matter how far it has drifted from the example, and the release
-    // crossing compiles as the small delta it is. An image that predates
-    // baking carries no baseline; it diffs against the release's
-    // example, the historical behavior.
-    let baseline_text = match std::fs::read_to_string(state::BAKED_CONFIG) {
-        Ok(text) => text,
-        Err(_) => {
-            note(
-                "This machine's image carries no baked declaration; diffing against \
-                 the release's example...",
-            );
-            release_text
-        }
-    };
-
-    note("Diffing the declaration against the baseline...");
+    // Compared with the release's own declaration, because the image is
+    // built from the release. Comparing with this machine's last build
+    // left out every setting that had not changed since (#142).
+    note("Adding your setup to the release...");
     let config_text = std::fs::read_to_string(config_path)
         .with_context(|| format!("cannot read {}", config_path.display()))?;
-    let full_compile = match containerfile::delta::divergences(config, &baseline_text, units) {
-        Ok(moves) if moves.is_empty() => None,
-        Ok(moves) => {
-            note("The declaration moves what a delta cannot carry:");
-            for line in &moves {
-                note(line);
-            }
-            Some(())
-        }
-        Err(err) => {
-            note(&format!(
-                "The baseline declaration is unreadable to this compiler ({err}); \
-                 compiling the full declaration instead..."
-            ));
-            Some(())
-        }
-    };
-
     let dir = tempfile::tempdir().context("cannot create build directory")?;
     let release = containerfile::delta::Release {
         reference: inferred.to_string(),
         digest: digest.clone(),
         version: version.clone(),
     };
-    if full_compile.is_none() {
-        note("Compiling the declaration's deltas...");
-        containerfile::delta::write_context(
-            &baseline_text,
-            &release,
-            units,
-            &config_text,
-            dir.path(),
-        )?;
-    } else {
-        // The fallback that replaced the delta lane's refusal: the FULL
-        // compiler, FROM the release digest the upgrade already pulled.
-        // Everything the declaration says rides — hostname, the keymap's
-        // initramfs half, the [user] account — while the release's own
-        // binaries, version label, and branding stand (write_upgrade_context
-        // stages no binaries, so the compiling kuma never downgrades the
-        // release's). No compose env is needed: the dnf layers run in the
-        // release image's own environment, which is why a 44.x binary can
-        // build this across the 44→45 boundary.
-        note(
-            "Compiling the full declaration FROM the release (everything the \
-             declaration says rides)...",
-        );
-        let mut rebuilt: Config = toml::from_str(&config_text)
-            .with_context(|| format!("invalid config in {}", config_path.display()))?;
-        rebuilt.validate()?;
-        rebuilt.system.base = Some(pinned.clone());
-        containerfile::write_upgrade_context(&rebuilt, &config_text, &version, dir.path())?;
-    }
+    containerfile::delta::write_context(&release_text, &release, units, &config_text, dir.path())?;
 
     note("Building the upgrade image...");
     let previous = image_id(DEFAULT_TAG).ok();
@@ -2990,16 +2921,6 @@ fn upgrade_delta_apply(
         upgrade_current_response(inferred).print(json, &prose);
         return Ok(());
     }
-    // The full compile FROM'd the release image, so the lock's base
-    // story is the release now: without the rebase, the base half keeps
-    // the last FULL build's story — a 44-era content tag on a machine
-    // that boots 45 — and the next `kuma update` reads Fedora 44 off it
-    // and announces a release move that already happened (#69).
-    // record() resets the release slot; record_release restores it, so
-    // the pair lands as one base story and one release story.
-    if full_compile.is_some() {
-        lock::record(config_path, &pinned, digest.clone(), DEFAULT_TAG);
-    }
     lock::record_release(
         config_path,
         lock::Release {
@@ -3016,22 +2937,13 @@ fn upgrade_delta_apply(
             .print(json, "");
         return Ok(());
     }
-    if full_compile.is_none() {
-        println!(
-            "Delta built: your declaration compiled onto kumaOS {version} ({}). Staged; it \
-             applies on next boot, and the previous deployment stays available for `kuma \
-             rollback`. The delta carries your declaration, not the release's own package \
-             updates — your next `kuma update` picks those up.",
-            digest.chars().take(14).collect::<String>(),
-        );
-    } else {
-        println!(
-            "Rebuilt from the release: your declaration compiled in full onto kumaOS \
-             {version} ({}). Staged; it applies on next boot, and the previous deployment \
-             stays available for `kuma rollback`.",
-            digest.chars().take(14).collect::<String>(),
-        );
-    }
+    println!(
+        "Delta built: your declaration compiled onto kumaOS {version} ({}). Staged; it \
+         applies on next boot, and the previous deployment stays available for `kuma \
+         rollback`. The delta carries your declaration, not the release's own package \
+         updates — your next `kuma update` picks those up.",
+        digest.chars().take(14).collect::<String>(),
+    );
     println!();
     print_actions(&[reboot]);
     Ok(())
