@@ -5,17 +5,16 @@ carries its own terms, recorded so nobody has to guess.
 
 ## kuma-wallpaper.jpg
 
-Photograph by **Marek Piwnicki** ([@marekpiwnicki](https://unsplash.com/@marekpiwnicki)),
-misty mountain peaks at sunrise, taken in Italy.
+Photograph by **Cora Leach** ([@coramaureen](https://unsplash.com/@coramaureen)),
+sunrise at Schwabacher's Landing in Wyoming, USA.
 
-- Source: <https://unsplash.com/photos/A1IoRfRQHuk>
-- License: [Unsplash License](https://unsplash.com/license), which grants an
-  irrevocable, worldwide right to use, copy, modify, and distribute the image
-  commercially without permission or attribution. The credit above is given
-  because it is deserved, not because the license demands it.
-- Modified from the 5423x3050 original: cropped and resized to 2560x1440 and
-  re-encoded as JPEG at quality 90 with 4:4:4 chroma, which keeps the sky
-  gradient free of banding.
+- Source: <https://unsplash.com/photos/p0jz4pmnl9E>
+- License: [Unsplash License](https://unsplash.com/license), which lets
+  anyone copy, change and share the photo, including commercially, without
+  permission or credit. We credit it anyway.
+- Changed from the 5115x3653 original: cropped and resized to 2560x1440,
+  recolored in green and gold, and saved as a JPEG at quality 90 with 4:4:4
+  chroma, which helps keep the sky smooth. Metadata was removed.
 
 The license forbids two things, neither of which kuma does: selling the image
 unmodified, and compiling Unsplash images into a competing image service.

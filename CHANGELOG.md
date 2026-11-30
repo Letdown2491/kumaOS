@@ -202,6 +202,9 @@ disks again, restores that pick the right backup, and a smaller image.
   can't install packages on a read-only `/usr`. If a printer needs an
   extra driver package, add it to your declaration. Nothing started
   localsearch, a file indexer. `upower` stays.
+- **There's a new default wallpaper**, a mountain lake in green and gold.
+  On niri, the desktop's colors follow the wallpaper by default, so they
+  change too. If you chose your own wallpaper, it stays the same.
 
 ### Fixed
 

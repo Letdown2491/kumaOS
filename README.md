@@ -6,7 +6,11 @@ kumaOS is a Linux system you set up with one file. The file lists your
 apps and settings, and `kuma` uses it to build and update your computer.
 It's based on Fedora and comes with its own desktop.
 
-![The kumaOS desktop, with a bar across the top and a list of keyboard shortcuts open](docs/screenshots/niri.png)
+![The kumaOS desktop, with a bar at the top, a dock at the bottom, and a green mountain and lake wallpaper](docs/screenshots/desktop.webp)
+
+| Files | Terminal | System monitor |
+|---|---|---|
+| [![The file manager showing a folder and its details](docs/screenshots/files.webp)](docs/screenshots/files.webp) | [![A see-through terminal window](docs/screenshots/terminal.webp)](docs/screenshots/terminal.webp) | [![The system monitor showing processor, memory, disk and network use above a list of apps](docs/screenshots/monitor.webp)](docs/screenshots/monitor.webp) |
 
 - **One file describes your computer.** Keep a copy, and you can set up
   another computer the same way.
