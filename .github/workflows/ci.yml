@@ -362,8 +362,10 @@ jobs:
   #
   image:
     runs-on: ubuntu-24.04
-    # the real exposure here: it normally takes 12 to 14 minutes, and the default is six hours
-    timeout-minutes: 45
+    # 21 to 34 minutes when it builds kumaUI, which it only does when
+    # there is no saved copy. Smaller kumaUI apps will take about twice as
+    # long to build, so a slow run could need about 50 (#143).
+    timeout-minutes: 75
     # Skipped on the daily run, for the reason beside the schedule.
     #
     # Skipped on a tag because it has already run. Cutting a release means
