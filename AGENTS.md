@@ -46,8 +46,9 @@ a commit message.
 Commits are the agent's to make — the tree stays clean and every change
 is named by a commit — but `git push`, branch or tag, moves only on an
 explicit go: a branch push starts a 35-minute battery, and a `v*` tag
-starts the release road — the release page, then the niri image publish
-with its validation battery, sequential (the tag road is niri-only:
+starts the release road — the release files and the niri image publish
+with its validation battery, side by side, and whichever finishes last
+publishes the release page (the tag road is niri-only:
 publish-tag.yml has never carried a cosmic tag, and cosmic stays a
 manual publish.yml dispatch) — and neither
 is the agent's call to spend. And when a battery is red and a fix is
@@ -202,8 +203,8 @@ offer beyond the confirmation line itself.
   — the package lists AND the session niri KDL live there, so keybinds
   (screenshot, recording, media) are invisible to a search of the shell's
   source tree. An audit that missed them filed a screenshot issue for a
-  feature that shipped (Mod+Print: grim | slurp | swappy, blocks.rs ~2418;
-  closed within the hour).
+  feature that shipped (grim | slurp | swappy; search blocks.rs for
+  Mod+Print; closed within the hour).
 
 - `fs.binfmt_misc.status` reads back 0 or the word: while the misc fs
   is unregistered the sysctl is numeric, once systemd-binfmt mounts it

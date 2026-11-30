@@ -18,7 +18,8 @@ one in a release that comes after we've announced it, as explained in
 
 If any release of kuma accepted your `kuma.toml`, every later release
 will accept it too. New settings are always optional. Old settings keep
-working, and their meaning doesn't change.
+working, and their meaning doesn't change. This includes `[user]`, which
+sets up the main account.
 
 This doesn't work the other way around. An older kuma might not know
 about a newer setting. If so, it stops and tells you instead of ignoring
@@ -88,61 +89,6 @@ We don't make promises about these:
   never reads or changes your settings. If you've changed one, yours is
   used even if our default changes. This includes settings that Flatpak
   apps read from the desktop.
-
-## What 44.0 doesn't do
-
-These are choices we made for 44.0. We're not promising that they'll
-never change, and the first two have issues where we're discussing them.
-
-### NVIDIA's own driver
-
-NVIDIA cards use the open source nouveau driver. If you add
-`akmod-nvidia` to a standard kumaOS build, the build fails. That package
-isn't in the sources kuma uses.
-
-There are two main ways to add NVIDIA's driver, and both have problems.
-We could use driver files built by another project, but we'd have to
-trust files that we can't check with our own signatures. Or we could
-build the driver ourselves, but then any kernel update could make the
-build fail.
-[#138](https://github.com/Letdown2491/kumaOS/issues/138) has the
-discussion.
-
-### Other disk layouts
-
-The installer always creates three partitions: one for EFI, one for
-`/boot`, and one that uses the rest of the disk. You can choose the size
-of the first two. Hibernation relies on this layout.
-
-The installer can't add more partitions, use RAID or LVM, or install
-kumaOS next to another system.
-[#137](https://github.com/Letdown2491/kumaOS/issues/137) has the
-discussion.
-
-### More than one main account
-
-An image has at most one main account, in `[user]`. You can add as many
-others as you want in `[other_users.<name>]`. They have the same settings
-as the main account, except `name`. The name is in the section heading
-instead.
-
-The main account is the one the installer asks about. Leave it out of
-any image you share. `[user]` will always work, because older files use
-it.
-
-### Identical builds and a full parts list
-
-If you build the same `kuma.toml` twice, the images might not be exactly
-the same. We also don't publish an SBOM, which is a full list of what's
-in an image. `kuma.lock` lists package versions, but it doesn't replace
-either of these. Our [security page](../SECURITY.md#what-we-dont-do-yet)
-covers this too.
-
-### Signing your own images
-
-We sign the images we publish. kumaOS computers refuse any image from our
-address that isn't signed with our key. kuma doesn't sign images you
-build, so you'd need to do that yourself.
 
 ## How we check our promises
 

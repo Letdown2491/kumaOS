@@ -834,9 +834,9 @@ impl Config {
             // refuse rather than warn.
             if pem.contains("PRIVATE KEY") {
                 bail!(
-                    "system.ca_certificates {name:?} contains a private key. \
-                     Anchors are public certificates; a key here would be baked \
-                     world-readable into every image built from this declaration"
+                    "system.ca_certificates {name:?} contains a private key. Only add the \
+                     public certificate, because everyone who can use the system could read the \
+                     key"
                 );
             }
         }
@@ -992,8 +992,8 @@ impl Config {
             // wanting and is tracked, not smuggled into this one.
             if matches!(self.system.desktop, Desktop::None) {
                 bail!(
-                    "nostr.enable requires a desktop: the bunker's unit is a user unit \
-                     under the graphical session, and a headless machine has none"
+                    "nostr.enable requires a desktop, because the signer starts when you sign \
+                     in to one"
                 );
             }
             for relay in &self.nostr.relays {
@@ -1089,17 +1089,13 @@ pub(crate) fn validate_relay(relay: &str) -> Result<()> {
     for ch in relay.chars() {
         if !(ch.is_ascii_alphanumeric() || ":/.-_~?#[]&*+,;=".contains(ch)) {
             bail!(
-                "nostr relay {relay:?} contains {ch:?}; a relay is scheme, host, port and \
-                 path, and this character would ride the daemon's argv in a systemd unit"
+                "nostr relay {relay:?} contains {ch:?}, which isn't allowed. Use an address \
+                 like wss://relay.example.com"
             );
         }
     }
     if relay.split('/').any(|segment| segment == "..") {
-        bail!(
-            "nostr relay {relay:?} contains a `..` segment; a relay path names the \
-             daemon's own subscription road, and a dot-dot there is either a typo \
-             or a reader being pointed somewhere other than where the URL goes"
-        );
+        bail!("nostr relay {relay:?} contains a `..` segment. Use the full address without it");
     }
     let (scheme, rest) = match relay.split_once("://") {
         Some((scheme, rest)) => (scheme, rest),
@@ -1129,10 +1125,9 @@ pub(crate) fn validate_relay(relay: &str) -> Result<()> {
             let loopback = matches!(host, "127.0.0.1" | "::1" | "localhost");
             if !loopback {
                 bail!(
-                    "nostr relay {relay:?} is ws:// to a non-loopback host: that is \
-                     plaintext on the wire, and the metadata alone (which app, which \
-                     bunker, how often) is not kuma's to leak. Point wss:// at it, or \
-                     ws:// at 127.0.0.1, ::1, or localhost only"
+                    "nostr relay {relay:?} is ws:// to a non-loopback host, so others could see \
+                     which apps use your signer and when. Use wss:// instead. ws:// only works \
+                     with 127.0.0.1, ::1 or localhost"
                 );
             }
         }
@@ -1411,7 +1406,7 @@ pub(crate) mod tests {
         // encrypts the payload, and the wire still announces which app
         // talks to which bunker, how often, and how big.
         let plaintext = valid("\"ws://relay.example.com\"").unwrap_err();
-        assert!(plaintext.to_string().contains("plaintext on the wire"));
+        assert!(plaintext.to_string().contains("others could see"));
         assert!(valid("\"http://relay.example.com\"").is_err());
         assert!(valid("\"relay.example.com\"").is_err());
 
@@ -1808,18 +1803,103 @@ pub(crate) mod tests {
     fn a_release_is_the_tagged_code_built_from_nothing() {
         for file in ["release.yml", "publish.yml"] {
             let text = workflow(&format!("workflows/{file}"));
-            for cache in ["rust-cache@", "actions/cache"] {
+            for cache in ["rust-cache@", "actions/cache", "kuma-shell-cached"] {
                 assert!(!text.contains(cache), "{file} uses {cache}");
             }
         }
+        assert!(!workflow("actions/kuma-shell/action.yml").contains("uses: actions/cache"));
         let text = workflow("workflows/publish.yml");
         let plan = workflow_job(&text, "plan");
         let (_, step) = plan.split_once("- name: this version is tagged").expect("the step");
         assert!(step.contains("if: inputs.promote\n"));
         assert!(step.contains("git fetch --quiet --depth 1 origin \"refs/tags/v$VERSION\""));
-        assert!(step.contains("':(exclude).github' ':(exclude)scripts' ':(exclude)*.md')"));
+        assert!(step.contains(
+            "':(exclude).github' ':(exclude)scripts' ':(exclude)site' ':(exclude)*.md')"
+        ));
         assert!(step.contains("FETCH_HEAD HEAD -- .github/actions/kuma-shell)"));
         assert!(step.contains("if [ -n \"$changed$shell\" ]; then"));
+    }
+
+    /// A change to only the website skips kuma's tests, so nothing but
+    /// the website may be on that list. The website is still checked for
+    /// private details, and only main can publish it.
+    #[test]
+    fn only_the_website_skips_the_tests() {
+        fn ignored(text: &str) -> Vec<Vec<&str>> {
+            text.split("    paths-ignore:\n")
+                .skip(1)
+                .map(|list| {
+                    list.lines().map_while(|l| l.strip_prefix("      - ")).collect::<Vec<_>>()
+                })
+                .collect()
+        }
+        let site = "\"site/**\"";
+        let ci = workflow("workflows/ci.yml");
+        assert_eq!(ignored(&ci), [[site], [site]]);
+        assert!(!ci.contains("    paths:"));
+        let rolling = workflow("workflows/rolling.yml");
+        assert_eq!(ignored(&rolling), [["\"**.md\"", "LICENSE", site]]);
+
+        let text = workflow("workflows/site.yml");
+        assert_eq!(text.matches("      - \"site/**\"\n").count(), 2, "push and pull_request");
+        let check = workflow_job(&text, "check");
+        for (file, job) in [("ci.yml", workflow_job(&ci, "audit")), ("site.yml", check)] {
+            assert!(job.contains("fetch-depth: 50\n"), "{file}");
+            assert!(job.contains("uses: ./.github/actions/no-identity\n"), "{file}");
+            assert!(job.contains("names: ${{ secrets.IDENTITY_REGEX }}"), "{file}");
+        }
+        assert!(check.contains("scripts/check-site.py site\n"));
+        assert!(!check.contains("write"), "only publishing can change anything");
+        let publish = workflow_job(&text, "publish");
+        for needed in [
+            "needs: check\n",
+            "github.event_name != 'pull_request'",
+            "github.ref == 'refs/heads/main'",
+            "vars.PUBLISH_SITE == 'true'",
+            "git diff --quiet HEAD FETCH_HEAD -- site;",
+        ] {
+            assert!(publish.contains(needed), "publishing no longer needs {needed}");
+        }
+        assert_eq!(text.matches("pages: write").count(), 1);
+    }
+
+    /// With FFmpeg built in, kuma-files never gets the image's updates.
+    /// Jobs that reuse the program need the libraries to run it.
+    #[test]
+    fn kuma_files_is_built_to_use_the_images_ffmpeg() {
+        let action = workflow("actions/kuma-shell/action.yml");
+        assert!(action.contains("--enable-shared --disable-static"));
+        assert!(action.contains("does not use the image's $lib"));
+        for user in ["kuma-siblings", "kuma-shell-cached"] {
+            let text = workflow(&format!("actions/{user}/action.yml"));
+            assert!(text.contains("ffmpeg-libs/* /usr/local/lib/"), "{user}");
+            assert!(text.contains("sudo ldconfig"), "{user}");
+        }
+        for (file, job) in [("ci.yml", "siblings"), ("publish.yml", "build")] {
+            let text = workflow(&format!("workflows/{file}"));
+            assert!(workflow_job(&text, job).contains("/ffmpeg-libs/\n"), "{file}");
+        }
+    }
+
+    /// A release is tested with the binaries its own run built. Waiting
+    /// for another run's failed whenever there wasn't one.
+    #[test]
+    fn a_release_is_tested_with_the_binaries_it_built() {
+        let publish = workflow("workflows/publish.yml");
+        assert!(workflow_job(&publish, "build").contains("name: kuma-siblings\n"));
+        assert!(workflow_job(&publish, "validate").contains("siblings: download\n"));
+        let tests = workflow("workflows/published.yml");
+        let jobs = tests.matches("uses: ./.github/actions/install-boot").count();
+        let given = tests.matches("siblings: ${{ inputs.siblings || 'build' }}").count();
+        assert!(jobs > 0);
+        assert_eq!(given, jobs);
+
+        let files = |text: &str, dir: &str| -> Vec<String> {
+            text.lines().filter_map(|l| l.trim().strip_prefix(dir)).map(String::from).collect()
+        };
+        let ci = workflow("workflows/ci.yml");
+        let tested = files(workflow_job(&ci, "siblings"), "target/debug/");
+        assert_eq!(files(workflow_job(&publish, "build"), "target/release/"), tested);
     }
 
     /// `--published-delta` deletes root's podman storage, volumes and all.
@@ -2041,6 +2121,8 @@ pub(crate) mod tests {
         ("kuma passwd partner", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("sudo firewall-cmd --permanent --zone=public --add-service=ssh", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("sudo firewall-cmd --reload", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("podman images", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("sudo podman images", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("kuma clean", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("cd ~/my-project", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("kuma run no-home -- npm install", Proof::Unexecuted("smoke.sh runs both modes with /bin/true, and not npm")),
@@ -2091,6 +2173,7 @@ pub(crate) mod tests {
         ("kuma-nostr bunker --qr", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
         ("kuma-nostr connect '<uri>'", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
         ("kuma-nostr apps", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
+        ("kuma-nostr label <app> Phone", Proof::Unexecuted("a test parses it, and nothing runs the command")),
         ("kuma-nostr level <app> ask", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
         ("kuma-nostr prompts", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
         ("kuma-nostr approve <id>", Proof::Unexecuted("a test parses it, and the protocol tests cover the daemon; nothing runs the command")),
@@ -2811,7 +2894,7 @@ pub(crate) mod tests {
         let config: Config = toml::from_str(&with(key)).unwrap();
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("private key"), "{err}");
-        assert!(err.contains("world-readable"), "the refusal says why: {err}");
+        assert!(err.contains("could read the key"), "the refusal says why: {err}");
     }
 
     /// The whole point of naming the credential is that the credential

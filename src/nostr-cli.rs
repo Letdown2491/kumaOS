@@ -171,8 +171,8 @@ fn main() -> Result<()> {
         let status = client.status()?;
         if status["vault"]["exists"].as_bool() == Some(true) {
             anyhow::bail!(
-                "a vault already exists; destroy it first (`kuma-nostr destroy --yes`) \
-                 — replacing a key is spelled"
+                "there's already a key. Back it up first with `kuma-nostr export --output \
+                 FILE`. Then delete it with `kuma-nostr destroy --yes` and try again"
             );
         }
     }
@@ -184,10 +184,10 @@ fn main() -> Result<()> {
         let status = client.status()?;
         let vault = &status["vault"];
         if vault["exists"].as_bool() != Some(true) {
-            anyhow::bail!("no vault; nothing to export (set one up with `kuma-nostr setup`)");
+            anyhow::bail!("there's no key to export. Make or import one with `kuma-nostr setup`");
         }
         if vault["unlocked"].as_bool() != Some(true) {
-            anyhow::bail!("the vault is locked; unlock it first (`kuma-nostr unlock`)");
+            anyhow::bail!("the signer is locked; unlock it first (`kuma-nostr unlock`)");
         }
     }
 
@@ -369,7 +369,7 @@ fn ask_road() -> Result<Road> {
     match line.trim().to_ascii_lowercase().as_str() {
         "" | "g" | "generate" => Ok(Road::Generate),
         "i" | "import" => Ok(Road::Import),
-        other => anyhow::bail!("that is not one of the two roads: {other:?}"),
+        other => anyhow::bail!("{other:?} isn't one of the choices"),
     }
 }
 
@@ -396,13 +396,13 @@ fn import_line(secret: &str, passphrase: Option<&str>) -> String {
     serde_json::json!({"cmd": "setup", "mode": mode}).to_string()
 }
 
-/// Why the daemon refused, if it did.
 /// Text that may have come from an app, without the control codes that
 /// could change what else the terminal shows.
 fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// Why the daemon refused, if it did.
 fn refusal(value: &serde_json::Value) -> Option<String> {
     (value["ok"].as_bool() != Some(true)).then(|| {
         value["error"].as_str().unwrap_or("the daemon refused without saying why").to_string()

@@ -142,9 +142,7 @@ pub fn governing(axis: Axis) -> anyhow::Result<Governs> {
     // the primary account to ask, and without it "baked governs" would
     // be a guess dressed as an answer.
     let baked_text = std::fs::read_to_string(BAKED_CONFIG).map_err(|_| {
-        anyhow::anyhow!(
-            "this machine carries no baked declaration ({BAKED_CONFIG}); it is not a kuma machine"
-        )
+        anyhow::anyhow!("{BAKED_CONFIG} is missing, so this doesn't look like a kumaOS system")
     })?;
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     let local = primary_record(&Some(baked_text), &passwd);

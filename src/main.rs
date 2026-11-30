@@ -366,7 +366,8 @@ enum Cmd {
     /// Removes untagged images, abandoned build containers, old composed
     /// bases and the image left from building live media. It removes
     /// every untagged image podman has, including ones kuma did not
-    /// build. It does not ask first.
+    /// build. On a kuma machine that includes root's images. It does not
+    /// ask first.
     Clean {
         /// Report what was reclaimed as JSON (progress moves to stderr)
         #[arg(long)]
@@ -464,8 +465,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
         /// Emit a support report: the findings plus which kuma, which
-        /// image, and the declaration this machine was built from, with
-        /// the password hash removed. What to attach to a bug report.
+        /// image, and the declaration this machine was built from,
+        /// without password hashes or the values of apps' environment
+        /// variables. What to attach to a bug report. Read it first,
+        /// because it can still have private details.
         #[arg(long)]
         report: bool,
     },
@@ -1167,11 +1170,7 @@ fn print_convergence_prose(config_path: &Path) {
         let what = if mine {
             format!("{} follows this file", axis.key())
         } else if named {
-            format!(
-                "{} follows {} — not this file; the converger reads the declaration that governs",
-                axis.key(),
-                g.path.display()
-            )
+            format!("{} uses {}, not this file", axis.key(), g.path.display())
         } else {
             format!(
                 "{} follows {} (this file names no opinion on it)",
@@ -1633,12 +1632,9 @@ fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<
             }
             (Pin::Follow, Some(_), true) => {
                 bail!(
-                    "The composed base in storage no longer matches the lock, and \
-                     this lock cannot vouch for a build on it — one composed on a \
-                     stale base this way booted a greeter its glibc could not run \
-                     (#121). Run `kuma update` to recompose the base and move the \
-                     pin; if you know what is in storage and want a fresh compose \
-                     of it instead, remove the tag first (`podman rmi {declared_base}`)."
+                    "The base image on this computer doesn't match kuma.lock, so kuma can't \
+                     safely build on it. Run `kuma update` to make a new one. Or delete \
+                     it with `podman rmi {declared_base}`, then build again to make a fresh one."
                 );
             }
             (Pin::Follow, Some(_), false) => {
@@ -2209,11 +2205,7 @@ fn update_staged_response(
 /// Both lanes offer the same two commands: the question, then the act.
 fn upgrade_preview_actions() -> Vec<Action> {
     vec![
-        Action::new(
-            "check",
-            "kuma upgrade --check",
-            "ask the release tag whether a newer kumaOS exists",
-        ),
+        Action::new("check", "kuma upgrade --check", "check for a newer version of kumaOS"),
         Action::new(
             "upgrade",
             "kuma upgrade --yes",
@@ -2684,9 +2676,9 @@ fn upgrade_check(
             "upgrade",
             "kuma upgrade --yes",
             if fetch {
-                "fetch the release and stage it (applies on reboot)"
+                "download the new version. It's used after you restart"
             } else {
-                "delta-build this declaration onto the release and stage it (applies on reboot)"
+                "add your setup to the new version. It's used after you restart"
             },
         )]
     };
@@ -2708,11 +2700,9 @@ fn upgrade_check(
         println!("Your machine is current with what {origin} serves.");
     } else if verdict == DeltaVerdict::Unknown {
         println!(
-            "Whether this machine is current with {origin} cannot be told from here: it \
-             carries no upgrade record (the lock's release story), and the delta lane \
-             compiles this machine's own image, whose digest never equals the release's. \
-             Running `kuma upgrade --yes` is safe anyway — a rebuild that reproduces what \
-             the machine runs stages nothing and reports you current."
+            "kuma can't tell whether you have the latest version from {origin}, because this \
+             computer has no record of an upgrade. You can safely run `kuma upgrade --yes` to \
+             find out. If there's nothing new, it doesn't change the system."
         );
     } else if same_release {
         println!(
@@ -2825,9 +2815,7 @@ fn upgrade_delta_apply(
         .pointer("/Labels/org.opencontainers.image.version")
         .and_then(|v| v.as_str())
         .map(str::to_string)
-        .context(
-            "the release image carries no version label; the delta cannot report what it stages",
-        )?;
+        .context("the release doesn't say which version it is, so kuma can't use it")?;
     if booted_digest == Some(digest.as_str()) {
         let prose = format!("Already current: your machine is running what {inferred} serves.\n");
         upgrade_current_response(inferred).print(json, &prose);
@@ -2982,8 +2970,7 @@ fn upgrade_delta_apply(
             booted_digest.unwrap_or("unknown"),
             root_serves.trim()
         ));
-        let prose = "Already current: the rebuild reproduced the image your machine \
-             runs — nothing to stage.\n"
+        let prose = "Already up to date. The new build is the same as the system you're using.\n"
             .to_string();
         upgrade_current_response(inferred).print(json, &prose);
         return Ok(());
@@ -3005,10 +2992,9 @@ fn upgrade_delta_apply(
         return Ok(());
     }
     println!(
-        "Delta built: your declaration compiled onto kumaOS {version} ({}). Staged; it \
-         applies on next boot, and the previous deployment stays available for `kuma \
-         rollback`. The delta carries your declaration, not the release's own package \
-         updates — your next `kuma update` picks those up.",
+        "kumaOS {version} ({}) is ready, with your setup added. Restart to use it. If something \
+         goes wrong, go back with `kuma rollback --yes`. It might not have every new package. \
+         To get the rest, run `kuma update --yes` after you restart.",
         digest.chars().take(14).collect::<String>(),
     );
     println!();
@@ -4328,9 +4314,9 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     // healthy 15G swapfile unusable.
     if existing.is_none() && present && !status.active {
         bail!(
-            "{} exists but the kernel would refuse it as swap.\n\n\
-             Take it away with `kuma hibernate --off --yes` and make a new one; kuma will not \
-             reuse a file it cannot vouch for.",
+            "{} exists but the kernel can't use it as swap.\n\nkuma won't use it, because \
+             something may have changed it. Delete it with `kuma hibernate --off --yes`, then \
+             make a new one.",
             hibernate::FILE
         );
     }
@@ -6736,7 +6722,7 @@ mod tests {
         let action = Action::new(
             "upgrade",
             "kuma upgrade --yes",
-            "delta-build this declaration onto the release and stage it (applies on reboot)",
+            "add your setup to the new version. It's used after you restart",
         );
         let doc = upgrade_check_response(
             "ghcr.io/letdown2491/kuma:niri",

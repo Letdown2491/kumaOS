@@ -177,9 +177,8 @@ async fn default_collection_locked(conn: &Connection) -> Result<bool> {
 /// drift. The doctor matches on this string — it is this layer's own
 /// contract, not an upstream's mood. Public because the doctor reads
 /// it from the bin side of the crate line.
-pub const LOCKED_COLLECTION_MSG: &str = "the login collection is locked; the vault cannot \
-                                         be read behind the lock — unlock the keyring and \
-                                         retry";
+pub const LOCKED_COLLECTION_MSG: &str = "the login keyring is locked, so the Nostr key can't be \
+ read. Unlock the keyring and try again";
 
 /// Load the payload, or `None` when no vault exists here yet. A locked
 /// collection is neither: the empty search it answers is an error naming

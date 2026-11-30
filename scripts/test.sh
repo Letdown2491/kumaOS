@@ -10,7 +10,7 @@
 #
 # Usage:
 #   scripts/test.sh                    # the full suite
-#   scripts/test.sh --test golden      # any cargo test filter
+#   scripts/test.sh --test json_shapes # any cargo test filter
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

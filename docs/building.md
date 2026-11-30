@@ -70,6 +70,11 @@ that your copy of kuma uses. To find it:
    `.github/actions/kuma-shell/action.yml`.
 3. Under `kumaui-ref`, copy the long code after `default:`.
 
+**If you've built kumaUI before,** delete the `target` folder inside its
+`kumaUI` folder first. It can hold files made for an older FFmpeg, which
+can stop the build or cause video problems. If you already have the
+`kumaUI` folder, run `git fetch` in it instead of `git clone`.
+
 Replace `<commit>` with that code:
 
 ```console
@@ -165,6 +170,11 @@ There are two kinds:
 **If the image is only on your computer, a live installer can't download
 it. It installs our niri image instead of yours.** kuma warns you when
 you make the installer and before it installs.
+
+To save space, the live desktop doesn't have manuals, most documentation,
+the Nostr Git tools or an extra Chinese, Japanese and Korean font for
+terminals. Installing doesn't copy the live desktop, so these aren't
+removed from the image you install.
 
 To make an installer that includes your image:
 

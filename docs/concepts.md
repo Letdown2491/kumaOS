@@ -257,6 +257,10 @@ that, add your own settings in `/etc/ssh/sshd_config.d/`.
   session, SSH agent or Nostr signer.
 
 `no-home` lets the command use the internet, and `airlock` doesn't.
+With `no-home`, the command can also use your local network and network
+services on your computer. Neither one can use abstract sockets from
+outside the sandbox, which X11 apps use. For that, `no-home` needs a
+Linux feature called Landlock. Without it, kuma doesn't run the command.
 Neither one needs root. kuma won't run this in your home folder itself,
 in a folder that contains it, in a snapshot, or in a system folder such
 as `/proc`. That could let the command see your files. To use a project

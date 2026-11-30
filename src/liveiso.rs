@@ -380,7 +380,7 @@ rootfs="${2:-/rootfs}"
 out="${3:-/output}"
 
 dnf install -y --setopt=install_weak_deps=False \
-    squashfs-tools xorriso mtools dosfstools >/dev/null
+    squashfs-tools xorriso mtools dosfstools findutils grep >/dev/null
 
 work=$(mktemp -d)
 # Every exit cleans up, not just the success one: a failed xorriso
@@ -396,7 +396,41 @@ mkdir -p "$work"/iso-root/{images/pxeboot,LiveOS} "$work"/EFI
 kver="$(ls "$rootfs/usr/lib/modules")"
 [ "$(echo "$kver" | wc -l)" -eq 1 ] || { echo >&2 "expected exactly one kernel, got: $kver"; exit 1; }
 
+# The documentation the live session leaves out, one file per line. Some
+# packages keep their only license here, so a file stays if its name or
+# its text looks like one. Compressed files stay too, because grep can't
+# read them. If in doubt, a file stays. Names are escaped because
+# mksquashfs reads the list as patterns.
+license_name='licen[cs]|copying|copyright|copyleft|notice|legal|patent|author|credit|/(gpl|lgpl|agpl|fdl|mit|bsd|apache|ofl|eula)[^/]*$'
+license_text='permission is hereby granted|permission to use, copy|redistribution and use in source|GNU (lesser |library |affero )?general public license|GNU free documentation|apache license|mozilla public license|creative commons|SIL open font|public domain|copyright|all rights reserved|without (any )?warranty'
+packed='\.(gz|xz|bz2|zst|zip|pdf|odt|docx?)$'
+: > "$work/docs.exclude"
+if [ -d "$rootfs/usr/share/doc" ]; then
+    (cd "$rootfs" && find usr/share/doc -type f -print0) > "$work/docs.all"
+    while IFS= read -r -d '' doc; do
+        case $doc in *$'\n'*) continue ;; esac
+        status=0
+        printf '%s\n' "$doc" | LC_ALL=C grep -iE "$license_name|$packed" >/dev/null || status=$?
+        if [ "$status" -eq 1 ]; then
+            status=0
+            LC_ALL=C grep -aiqE "$license_text" "$rootfs/$doc" || status=$?
+        fi
+        case $status in
+            0) ;;
+            1) printf '%s\n' "$doc" | sed 's/[][\\*?()]/\\&/g' >> "$work/docs.exclude" ;;
+            *) echo >&2 "could not check $doc for a license"; exit 1 ;;
+        esac
+    done < "$work/docs.all"
+fi
+
 # The live root filesystem, in one file.
+#
+# It also leaves out things only an installed system needs: the Nostr Git
+# tools, manuals, most documentation, the Chinese, Japanese and Korean
+# monospace font (the regular one stays), the kernel's symbol list and
+# rpm-ostree's second package database. Installing doesn't copy this
+# filesystem, so installed systems have all of it. Firmware and license
+# files stay.
 #
 # sysroot and ostree are an installed machine's deployment machinery and
 # mean nothing to a live boot, which mounts this squashfs as / directly.
@@ -431,11 +465,23 @@ kver="$(ls "$rootfs/usr/lib/modules")"
 # account's directory in the image loses its owner too. Fedora's own
 # live media gets away with -all-root because it creates its liveuser at
 # boot on the writable overlay rather than baking one into the image.
+#
+# -wildcards matches excludes by path. Without it mksquashfs matches them
+# by inode, and identical files in an image can be hard links to each
+# other: leaving out one empty README could take every empty file with
+# it. It has to come before -ef and -e.
 mksquashfs "$rootfs" "$work/iso-root/LiveOS/squashfs.img" \
     -noappend -comp zstd -Xcompression-level 19 -b 1M \
+    -wildcards -ef "$work/docs.exclude" \
     -e sysroot ostree \
        "usr/lib/modules/$kver/initramfs.img" \
-       "usr/lib/modules/$kver/vmlinuz"
+       "usr/lib/modules/$kver/vmlinuz" \
+       "usr/lib/modules/$kver/System.map" \
+       usr/lib/sysimage/rpm-ostree-base-db \
+       usr/bin/ngit usr/bin/git-remote-nostr \
+       usr/bin/htree usr/bin/git-remote-htree \
+       usr/share/fonts/google-noto-sans-mono-cjk-vf-fonts \
+       usr/share/man usr/share/info
 
 # The boot pair GRUB actually loads. Copied from the rootfs, not the
 # squashfs, so the excludes above do not touch this.
@@ -902,6 +948,79 @@ mod tests {
         let kver = script.find("kver=\"$(ls").unwrap();
         let exclude = script.find("usr/lib/modules/$kver/initramfs.img").unwrap();
         assert!(kver < exclude, "kver must exist before the exclude list names it");
+    }
+
+    /// The live session leaves out what only an installed system needs.
+    /// Matching by path is what makes that safe: by inode, leaving out
+    /// one file can drop its hard links elsewhere.
+    #[test]
+    fn the_squashfs_leaves_out_what_only_an_installed_system_needs() {
+        let script = super::BUILD_ISO_SCRIPT;
+        let command = &script[script.find("\nmksquashfs \"$rootfs\"").unwrap()..];
+        let command = &command[..command.find("\n\n").unwrap()];
+        let (options, excludes) = command.split_once(" -e ").unwrap();
+        let wildcards = options.find("-wildcards").expect("excludes match by path");
+        assert!(wildcards < options.find("-ef \"$work/docs.exclude\"").unwrap());
+        for path in [
+            "usr/bin/ngit",
+            "usr/bin/git-remote-nostr",
+            "usr/bin/htree",
+            "usr/bin/git-remote-htree",
+            "usr/lib/sysimage/rpm-ostree-base-db",
+            "\"usr/lib/modules/$kver/System.map\"",
+            "usr/share/fonts/google-noto-sans-mono-cjk-vf-fonts",
+            "usr/share/man",
+            "usr/share/info",
+        ] {
+            assert!(excludes.split_whitespace().any(|e| e == path), "{path} is still included");
+        }
+        for word in excludes.split_whitespace().filter(|word| *word != "\\") {
+            assert!(!word.starts_with('-'), "{word} would be read as an exclude");
+            for keep in ["firmware", "licenses", "usr/share/doc", "usr/share/rpm"] {
+                assert!(!word.contains(keep), "{word} must stay");
+            }
+        }
+    }
+
+    /// Runs the part of the script that picks the documentation to leave
+    /// out. A license must stay whether its name or only its text shows
+    /// that it is one.
+    #[test]
+    fn the_live_session_keeps_every_license() {
+        let script = super::BUILD_ISO_SCRIPT;
+        let start = script.find("license_name=").unwrap();
+        let end = script.find("# The live root filesystem, in one file.").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("root/usr/share/doc/pkg");
+        std::fs::create_dir_all(&docs).unwrap();
+        for (name, text) in [
+            ("COPYING", "terms"),
+            ("README", "Copyright 2020 Example"),
+            ("manual.pdf", "packed"),
+            ("guide.md", "how to use it"),
+            ("odd [1] (a)*.txt", "how to use it"),
+            ("empty", ""),
+        ] {
+            std::fs::write(docs.join(name), text).unwrap();
+        }
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("set -euo pipefail\n{}", &script[start..end])])
+            .env("rootfs", dir.path().join("root"))
+            .env("work", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let list = std::fs::read_to_string(dir.path().join("docs.exclude")).unwrap();
+        let mut list: Vec<&str> = list.lines().collect();
+        list.sort_unstable();
+        assert_eq!(
+            list,
+            [
+                "usr/share/doc/pkg/empty",
+                "usr/share/doc/pkg/guide.md",
+                r"usr/share/doc/pkg/odd \[1\] \(a\)\*.txt",
+            ]
+        );
     }
 
     /// Found by booting: `-all-root` makes every file root-owned, and

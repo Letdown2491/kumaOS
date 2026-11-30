@@ -232,8 +232,8 @@ fn bounce_daemon() -> Vec<String> {
     let active = cmd(&["--user", "is-active", "--quiet", DAEMON_UNIT]);
     if active && !cmd(&["--user", "restart", DAEMON_UNIT]) {
         failures.push(format!(
-            "systemctl --user restart {DAEMON_UNIT} failed — the daemon may still \
-             run the image's binary until it is restarted for real"
+            "systemctl --user restart {DAEMON_UNIT} failed, so the system's copy may still be \
+             running"
         ));
     }
     failures
@@ -313,8 +313,8 @@ pub(crate) fn unit_execstart_args() -> Result<String> {
     let text = String::from_utf8_lossy(&out.stdout);
     execstart_args_from_cat(&text, &daemon_override()).ok_or_else(|| {
         anyhow::anyhow!(
-            "the image's {DAEMON_UNIT} carries no ExecStart — \
-             the override would not know what arguments to keep"
+            "the system's {DAEMON_UNIT} has no ExecStart line, so kuma doesn't know which \
+             options to keep"
         )
     })
 }
@@ -345,10 +345,8 @@ fn adopt_daemon(receipt: &Receipt) -> Result<Option<String>> {
         let baked = std::path::PathBuf::from("/usr/lib/systemd/user").join(DAEMON_UNIT);
         if baked.exists() {
             bail!(
-                "the nostr layer is on this machine ({DAEMON_UNIT} is baked), but \
-                 systemctl --user could not be asked — is there a session bus? \
-                 The daemon was NOT adopted: the override is unwritten and the \
-                 staged binary is not running"
+                "this system has {DAEMON_UNIT}, but kuma can't reach systemctl --user. Run this \
+                 while you're signed in. The signer still uses its old program"
             );
         }
         // No nostr layer on this machine: the daemon stages for an
@@ -413,9 +411,8 @@ pub fn install(checkouts: &[PathBuf], json: bool) -> Result<()> {
         if staged_sha != binary.sha256 {
             let _ = std::fs::remove_file(&new);
             bail!(
-                "{} changed between verify and stage. The receipt names \
-                 sha256 {}; the staged copy hashes to {}. Nothing moved — \
-                 rebuild and install again.",
+                "{} changed while kuma was installing it. Its sha256 should be {}, but the \
+                 copy's is {}. This program wasn't replaced. Build and install again.",
                 binary.from,
                 binary.sha256,
                 staged_sha
@@ -456,8 +453,7 @@ pub fn install(checkouts: &[PathBuf], json: bool) -> Result<()> {
         );
     }
     println!(
-        "\nThe receipt at {} is a lease: it retires itself when this machine's \
-         image reaches {}.\n",
+        "\nkuma recorded this install at {}. It's removed once this system has version {}.\n",
         receipt_path().display(),
         receipt.version()
     );
@@ -502,21 +498,19 @@ fn stage_checkout(dir: &Path, receipt: &mut Receipt) -> Result<()> {
     // executes what it verifies.
     use std::os::unix::fs::MetadataExt;
     let owner = std::fs::metadata(&release)
-        .with_context(|| format!("cannot read {} — build first", release.display()))?
+        .with_context(|| format!("cannot read {}. Build first", release.display()))?
         .uid();
     if owner != unsafe { libc::getuid() } {
         bail!(
-            "{} is owned by uid {}, not yours. `dev install` executes the \
-             build output it verifies — every target/release binary answers \
-             --version as the check itself — so it only stages a checkout \
-             this account built.",
+            "{} belongs to user ID {}, not you. `dev install` runs the programs to check their \
+             versions, so it only uses ones your account built.",
             release.display(),
             owner
         );
     }
     let mut staged = 0;
     let entries = std::fs::read_dir(&release)
-        .with_context(|| format!("cannot read {} — build first", release.display()))?;
+        .with_context(|| format!("cannot read {}. Build first", release.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() || !is_executable(&path) {
@@ -738,7 +732,7 @@ pub fn retire_if_lapsed() {
     let daemon = receipt.binaries.iter().any(|b| b.name == "kuma-nostrd");
     let retired = receipt.retire_in(&home, &receipt_file);
     note(&format!(
-        "Retired the dev install (a lease, lapsed when this image reached {}): {}.{}",
+        "Removed the dev install, because this system now has version {}: {}.{}",
         receipt.version(),
         if retired.is_empty() { "nothing left to remove".to_string() } else { retired.join(", ") },
         if daemon {

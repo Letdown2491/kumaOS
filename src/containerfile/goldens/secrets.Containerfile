@@ -10,6 +10,7 @@ COPY public.zone.xml /etc/firewalld/zones/public.xml
 COPY chrony.conf /etc/chrony.conf
 COPY kuma-mac.conf /etc/NetworkManager/conf.d/kuma-mac.conf
 COPY faillock.conf /etc/security/faillock.conf
+COPY polkit-faillock.conf /usr/lib/systemd/system/polkit-agent-helper@.service.d/10-kuma-faillock.conf
 
 RUN authselect enable-feature with-faillock && authselect apply-changes
 

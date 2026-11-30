@@ -22,8 +22,9 @@ description: >-
 #
 # No rust-cache here, deliberately. The release builds must not use one,
 # the test jobs already run one for kuma's own build, and a second scoped to the
-# kumaui workspace is an interaction this repo has never measured; the
-# shell's build is a few minutes cold, which is a price paid for now.
+# kumaui workspace is an interaction this repo has never measured. A
+# cold build takes 10 to 17 minutes, so test jobs use kuma-shell-cached,
+# which reuses the finished programs.
 
 inputs:
   kuma-dir:
@@ -46,7 +47,7 @@ runs:
     # the shell, and without one of them the build does not get past
     # configure. pkg-config, a compiler and curl are preinstalled; pam
     # is the lock screen's authenticator, the rest is what gpui links
-    # against. nasm is ffmpeg's assembler, for the step below.
+    # against.
     - name: install the shell's build dependencies
       shell: bash
       run: >
@@ -54,41 +55,29 @@ runs:
         && sudo apt-get install -y --no-install-recommends
         libfontconfig-dev libfreetype-dev libxkbcommon-dev libpam0g-dev
         libwayland-dev libvulkan-dev
-        nasm
 
-    # The libav four are kuma-files': it links libav in-process through
-    # ffmpeg-next, and the soname a binary is born with must be the
-    # soname the runtime image ships - 44's image carries ffmpeg 8.1
-    # (libavcodec 62) from rpmfusion, and a binary born on a distro
-    # libav of another era (24.04's .so.60) aborts at first exec inside
-    # the very image that ships it, with every gate green (the boot
-    # lap's ldd probe catches the class). An earlier verse satisfied
-    # this by pinning the runner to ubuntu-26.04 for its distro libav
-    # - but the runner's ground has moved under a green CI three times
-    # in five weeks, the pinned actionlint rejects the 26.04 label, and
-    # the snapshot under it broke the compose and the qemu laps both.
-    # So the libs are built here, from the 8.0 sources, and the
-    # contract stops inheriting from whichever distro the runner is
-    # rolling this week. Minimal configure: the demuxers and decoders
-    # the claimed types' common content touches, and the list is the
-    # floor under kuma-files' MimeType= line (blocks.rs MIMEAPPS) —
-    # the five video types the viewer claims must demux and decode on
-    # this build, legacy encodings included (avi demuxes; mpeg4, vp8,
-    # vorbis, mp3 and mjpeg decode), because a claim the image cannot
-    # honor is a regression for every file of the type on the disk.
-    # No programs, no network, no docs; the build is a few minutes,
-    # and the sonames come from the source, not the snapshot.
-    - name: build libav 8 against the soname the image ships
+    # kuma-files uses FFmpeg's libraries (libav). It has to use the
+    # image's copy, so that updates reach it. So these are shared
+    # libraries, and only their headers and names matter. They never go
+    # into the image, so they need no codecs and no assembly.
+    #
+    # The first number of each library's version has to match the image's
+    # (libavcodec.so.63 for FFmpeg 9), or kuma-files cannot start. The
+    # image build checks that. Fedora 45 has 9.0.2, and the runner's own
+    # FFmpeg is older, so this builds one. Change it when the image's
+    # number changes. Until 45.9.0, this made static libraries, so
+    # kuma-files carried its own FFmpeg 8.0.
+    - name: build the FFmpeg libraries kuma-files links against
       shell: bash
       run: |
         set -euo pipefail
         cd "$(mktemp -d)"
         # ffmpeg.org resets connections from Actions egress IPs (the
         # anonymous-curl lesson, again), so the sources come from the
-        # FFmpeg GitHub mirror instead. By commit (n8.0), not by tag or
+        # FFmpeg GitHub mirror instead. By commit (n9.0.2), not by tag or
         # tarball: git checks what arrives against the commit, and
         # GitHub does not promise an archive's bytes stay the same.
-        ffmpeg=140fd653aed8cad774f991ba083e2d01e86420c7
+        ffmpeg=946fcce07b6dcd0331c8cc609192aeff5e1924f8
         git init --quiet .
         for attempt in 1 2 3 4 5; do
           git fetch --quiet --depth 1 https://github.com/FFmpeg/FFmpeg "$ffmpeg" && break
@@ -96,12 +85,10 @@ runs:
           sleep 10
         done
         git checkout --quiet "$ffmpeg"
-        ./configure --prefix=/usr/local \
+        ./configure --prefix=/usr/local --enable-shared --disable-static \
           --disable-doc --disable-programs --disable-avdevice \
           --disable-network --disable-autodetect \
-          --enable-decoder=h264,hevc,vp9,av1,aac,opus,flac,mpeg4,vp8,vorbis,mp3,mjpeg \
-          --enable-demuxer=mov,matroska,webm,ogg,avi \
-          --enable-protocol=file
+          --disable-everything --disable-x86asm
         make -j"$(nproc)"
         sudo make install
         sudo ldconfig
@@ -182,7 +169,19 @@ runs:
         [ -x "target/release/kuma-files" ]
         [ -x "target/release/kuma-term" ]
         [ -x "target/release/kuma-monitor" ]
-        mkdir -p "$GITHUB_WORKSPACE/${KUMA_DIR%/}"
+        # Built in, FFmpeg would never get the image's updates.
+        needs=$(readelf -d target/release/kuma-files)
+        for lib in libavcodec libavformat libavutil libswscale libswresample; do
+          grep -q "NEEDED.*\[$lib\.so\." <<<"$needs" || {
+            echo "::error::kuma-files does not use the image's $lib"
+            exit 1
+          }
+        done
+        mkdir -p "$GITHUB_WORKSPACE/${KUMA_DIR%/}/ffmpeg-libs"
+        # `kuma build` runs kuma-files to check its version. Jobs that did
+        # not build it need these libraries for that. No image gets them.
+        ldd target/release/kuma-files | awk '$3 ~ "^/usr/local/lib/" { print $3 }' |
+          xargs cp -L -t "$GITHUB_WORKSPACE/${KUMA_DIR%/}/ffmpeg-libs"
         cp target/release/kuma-shell target/release/kuma-greeter target/release/kuma-files \
            target/release/kuma-term target/release/kuma-monitor \
            kuma-files/packaging/kuma-files.png kuma-term/packaging/kuma-term.png \

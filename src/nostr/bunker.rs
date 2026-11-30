@@ -158,14 +158,10 @@ pub fn parse_nostrconnect_uri(uri: &str) -> Result<NostrConnectParts> {
     let mut seen = std::collections::HashSet::new();
     relays.retain(|relay| seen.insert(relay.clone()));
     if relays.len() > MAX_URI_RELAYS {
-        bail!(
-            "the URI names {} relays; the cap is {MAX_URI_RELAYS} — a pairing \
-               that wants more roads edits the declaration, not the paste",
-            relays.len()
-        );
+        bail!("the link has {} relays, and the most it can have is {MAX_URI_RELAYS}", relays.len());
     }
     if relays.is_empty() {
-        bail!("the URI carries no relay to answer the client on");
+        bail!("the link has no relay, so there's no way to answer the app");
     }
     for relay in &relays {
         // The declaration's own metadata rule, restated here rather
@@ -187,17 +183,11 @@ pub fn parse_nostrconnect_uri(uri: &str) -> Result<NostrConnectParts> {
         // trusted.example, the daemon connects to evil.example.
         for ch in relay.chars() {
             if !(ch.is_ascii_alphanumeric() || ":/.-_~?#[]&*+,;=".contains(ch)) {
-                bail!(
-                    "relay {relay:?} contains {ch:?}; a relay is scheme, host, port and \
-                       path, and this character rides the daemon's argv in a systemd unit"
-                );
+                bail!("relay {relay:?} contains {ch:?}, which isn't allowed");
             }
         }
         if relay.split('/').any(|segment| segment == "..") {
-            bail!(
-                "relay {relay:?} contains a `..` segment; a relay path is the daemon's \
-                   subscription road, not a reader misdirection"
-            );
+            bail!("relay {relay:?} contains a `..` segment, which isn't allowed");
         }
         let (scheme, rest) = relay.split_once("://").ok_or_else(|| {
             anyhow!("relay {relay:?} has no scheme; relays are wss:// or ws:// to loopback")
@@ -226,15 +216,15 @@ pub fn parse_nostrconnect_uri(uri: &str) -> Result<NostrConnectParts> {
                 };
                 let loopback = matches!(host, "127.0.0.1" | "::1" | "localhost");
                 if !loopback {
-                    bail!("relay {relay:?} is ws:// to a non-loopback host: that is plaintext \
-                           on the wire, and the metadata alone is not kuma's to leak");
+                    bail!("relay {relay:?} is ws:// to a non-loopback host, so others could see \
+                     when you use the app. It needs wss://");
                 }
             }
             other => bail!("relay {relay:?} has scheme {other:?}; relays are wss://, or ws:// to loopback only"),
         }
     }
     let secret = secret.ok_or_else(|| {
-        anyhow!("the URI carries no secret, and a connect without one is a spoofed one")
+        anyhow!("the link has no secret, so kuma can't tell that it's really from the app")
     })?;
     Ok(NostrConnectParts { client_pubkey, relays, secret, perms, name, url })
 }
@@ -2534,19 +2524,22 @@ mod tests {
             let uri = format!("nostrconnect://{client}?relay={relay}&secret=x");
             parse_nostrconnect_uri(&uri).unwrap_err().to_string()
         };
-        assert!(reason("wss://host.example/a%20b").contains("argv"), "encoded space");
-        assert!(reason("wss://host.example/a%09b").contains("argv"), "encoded tab");
-        assert!(reason("wss://host.example%25h").contains("argv"), "encoded systemd specifier");
+        assert!(reason("wss://host.example/a%20b").contains("isn't allowed"), "encoded space");
+        assert!(reason("wss://host.example/a%09b").contains("isn't allowed"), "encoded tab");
         assert!(
-            reason("wss://host.example%24VAR").contains("argv"),
+            reason("wss://host.example%25h").contains("isn't allowed"),
+            "encoded systemd specifier"
+        );
+        assert!(
+            reason("wss://host.example%24VAR").contains("isn't allowed"),
             "encoded $ expands in an ExecStart word"
         );
         assert!(
-            reason("wss%3A%2F%2Ftrusted.example%40evil.example").contains("argv"),
+            reason("wss%3A%2F%2Ftrusted.example%40evil.example").contains("isn't allowed"),
             "encoded @ is userinfo authority confusion"
         );
         assert!(
-            reason("wss://host.example/a%2F..%2Fb").contains("misdirection"),
+            reason("wss://host.example/a%2F..%2Fb").contains("`..` segment"),
             "encoded dot-dot segment"
         );
         assert!(
@@ -2554,7 +2547,7 @@ mod tests {
             "an opener without its closer is not a loopback spelling"
         );
         assert!(
-            reason("wss://host.example\"quoted").contains("argv"),
+            reason("wss://host.example\"quoted").contains("isn't allowed"),
             "raw quote re-splits a unit line"
         );
 

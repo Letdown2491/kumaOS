@@ -1,0 +1,80 @@
+name: no-identity
+description: >-
+  Fail if the repository, or one of its last 50 commit messages, says who
+  built it. Needs a checkout with fetch-depth 50.
+
+inputs:
+  names:
+    description: >-
+      The IDENTITY_REGEX secret. An action can't read a secret itself.
+      Empty skips the check for names.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # What a stranger clones must say nothing about who built it.
+    #
+    # Three history rewrites established that before this repo went
+    # public, and every line of prose written afterwards put it back:
+    # sixteen in tracked files and four in commit messages, found by
+    # hand on 2026-08-22, six releases after the rule was set. A rule
+    # nothing grades is not kept, so this grades it.
+    #
+    # BY SHAPE, because a public gate cannot name the private strings
+    # without writing them into the repo it is protecting. An absolute
+    # home path has a shape, and scripts/publish-audit.sh already
+    # matches it against the built binary for the same reason;
+    # linuxbrew is excluded there and here because it is a real path
+    # that belongs to the software rather than to a person.
+    - name: no builder identity in the tree
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The allowlist is names that are deliberately not anybody's:
+        # linuxbrew is the software's own path, runner is GitHub's, and
+        # the rest are fixtures. Adding a real name here is a visible
+        # act in review, which is the point of listing them.
+        # Matched against the path at the end of the line and nothing
+        # before it, so a file's own name cannot excuse what is in it.
+        allowed=':/(var/)?home/(linuxbrew|runner|myuser|x|me|shared|mira|kai|testbox)/$'
+        # No `head` to bound the output: the early exit SIGPIPEs the
+        # grep, pipefail reads the death as a failed condition, and a
+        # tree full of paths prints the all-clear.
+        if paths=$(grep -rInoE '/(var/)?home/[a-z_][a-z0-9_-]*/' \
+              --exclude-dir=.git . | grep -vE "$allowed") && [ -n "$paths" ]; then
+          echo "::error::an absolute home path is in the tree:"; echo "$paths"; exit 1
+        fi
+        echo "no absolute home paths outside linuxbrew"
+
+    # And by name, with the names kept OUT of the repo. The needle is a
+    # regex in a secret; the gate is public and the thing it looks for
+    # is not. Absent secret means skip, so a fork and an outside pull
+    # request do not fail on something they cannot see.
+    - name: no builder identity in the messages
+      env:
+        NEEDLE: ${{ inputs.names }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -z "${NEEDLE:-}" ]; then
+          echo "::notice::IDENTITY_REGEX is not set; name check skipped"
+          exit 0
+        fi
+        # Counted, not `grep -q`: -q exits at the first match, which
+        # kills git with SIGPIPE, and pipefail reads that as no match.
+        hits=$(git log --format='%H %B' -50 | { grep -ciE "$NEEDLE" || true; })
+        if [ "$hits" -gt 0 ]; then
+          echo "::error::a commit message in the last 50 names the builder"
+          exit 1
+        fi
+        if grep -rIlqE "$NEEDLE" --exclude-dir=.git . ; then
+          # the match names itself: a red run that says only "the
+          # builder is named" sent us hunting a regex nobody could
+          # read. The file list is not secret — the needle is.
+          grep -rIlE "$NEEDLE" --exclude-dir=.git . | sed 's/^/  /' >&2
+          echo "::error::a tracked file names the builder"
+          exit 1
+        fi
+        echo "no builder identity by name"

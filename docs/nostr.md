@@ -84,7 +84,7 @@ New apps start at Ask. You can change an app's level in the signer:
 | Level | What happens |
 |---|---|
 | **Ask** | It asks you about each request. |
-| **Basic** | The app can post notes, repost, react and publish articles without asking. It still asks before anything sensitive, such as reading private messages, deleting things, or changing your profile or who you follow. |
+| **Basic** | The app can do everyday things without asking. It can post notes, comments and articles, repost, react, and change your lists and pinned notes. It can also sign receipts for payments, encrypt text with NIP-44, and download, upload or list Blossom files. It still asks before anything sensitive, such as reading private messages, deleting things, or changing your profile or who you follow. |
 | **Trust** | **The app can do everything without asking.** Only use this for an app you trust completely. |
 
 `kuma doctor` lists apps set to Trust.
@@ -96,16 +96,26 @@ $ kuma-nostr apps
 $ kuma-nostr level <app> ask
 ```
 
+To give an app a name that's easier to recognize:
+
+```console
+$ kuma-nostr label <app> Phone
+```
+
 ## Answer requests
 
 When an app asks for something, you'll see a notification. Read the
 request before you approve it. If you don't answer within five minutes,
-it's refused. You can let kuma remember your answer for up to an hour.
-To make it forget an app's remembered answers sooner, set the app's level
-again, even to the same one.
-For Blossom files, it only remembers a request for one download, upload
-or list. Deleting files, or asking for more than one action, always needs
-your approval unless the app is set to Trust.
+it's refused.
+
+When you approve a request, you can let kuma approve the same kind for up
+to an hour. To stop that sooner, set the app's level again, even to the
+same one.
+
+Blossom is a way to store files online. kuma only remembers a Blossom
+request if it's for one download, upload or list. Deleting files, or
+asking for more than one action, always needs your approval unless the
+app is set to Trust.
 
 You can answer from a terminal too:
 
@@ -215,9 +225,9 @@ you canceled, you can still open the keyring when another app asks for
 it, and the signer unlocks then too. **If you lock the signer yourself,
 it stays locked.** Opening the keyring doesn't unlock it.
 
-If it still won't unlock, run `kuma doctor`. If it says that **the
-session's keyring itself came up locked**, save your work, sign out, and
-sign in with your password.
+If it still won't unlock, run `kuma doctor`. If it says **your
+login keyring is locked**, save your work, sign out, and sign in with
+your password.
 
 If that doesn't work, you can restart the keyring yourself. This can
 interrupt other apps that use saved passwords, so close them first:

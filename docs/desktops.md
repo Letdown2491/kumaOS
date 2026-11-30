@@ -28,11 +28,18 @@ your screen may call it `Mod`.
 | `Super + O` | see all your windows and workspaces |
 | `Super + F` | make the window as wide as the screen |
 | `Super + Shift + F` | make the window full screen |
+| `Super + V` | make a window float above the others, or put it back in the row |
+| `Super + R` | switch the window between set widths |
+| `Print Screen` | take a screenshot |
 | `Super + Print Screen` | take a screenshot of part of the screen, then draw on it |
 | `Super + Alt + R` | record the screen |
+| `Super + Ctrl + N` | open the [Nostr signer](nostr.md), if it's turned on |
 | `Super + Alt + L` | lock the screen |
 | `Super + Shift + E` | sign out |
 | `Super + Shift + /` | see the list of shortcuts |
+
+The volume, microphone, brightness and media keys on your keyboard work
+too.
 
 ## Settings
 

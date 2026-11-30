@@ -26,8 +26,9 @@ changed manifest cannot reuse a stale one.
 _Avoid_: cache key, version tag
 
 **Release**:
-A published kumaOS version: what a git tag cuts and a machine runs. Distinct from the git tag that names it (immutable once cut)
-and from a moving registry tag (the upgrade lane's contract).
+A published kumaOS version: what a git tag cuts and a machine runs.
+Distinct from the git tag that names it (immutable once cut) and from a
+moving registry tag (the upgrade lane's contract).
 _Avoid_: build, version (unqualified, when the axis matters)
 
 **Upgrade**:
@@ -42,8 +43,8 @@ move, not a machine's release cadence)
 A release image used as an ingredient. The compiler compares the
 machine's declaration with the release's own, adds what differs, and
 takes out what only the release declares. What it cannot carry stops
-the upgrade. The result is a local image, and it can lack new packages and scripts from the
-release's recipe until the next `kuma update`.
+the upgrade. The result is a local image, and it can lack new packages
+and scripts from the release's recipe until the next `kuma update`.
 _Avoid_: incremental build, rebuild
 
 **Operating tools**:

@@ -47,6 +47,13 @@ on:
         required: false
         type: string
         default: ""
+      siblings:
+        description: >-
+          Where kuma and kumaUI come from. `download` uses the ones this
+          run already built, and `build` builds them in every job.
+        required: false
+        type: string
+        default: build
   workflow_dispatch:
     inputs:
       image:
@@ -77,18 +84,9 @@ env:
   CARGO_TERM_COLOR: always
 
 # Declared rather than inherited, same reason as ci.yml. publish.yml
-# calls this with `packages: write` in scope; these jobs only check out,
-# boot, and read back ci's sibling artifact for their own commit, so
-# they say so.
+# calls this; these jobs only check out and boot, so they say so.
 permissions:
   contents: read
-  # The four boot jobs consume the `kuma-siblings` artifact ci built for
-  # this commit (the Option A pass, #74): the tag road used to re-run
-  # ci's full kumaui compile — vendored gpui, release mode, no cache —
-  # once per job, ~100 minutes a lap for binaries none of the jobs
-  # change. Reading another workflow run's artifacts is the `actions:
-  # read` scope and nothing more.
-  actions: read
 
 jobs:
   install-and-boot:
@@ -96,10 +94,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: install the published image and boot the disk it wrote
         uses: ./.github/actions/install-boot
         with:
-          siblings: download-ci
+          siblings: ${{ inputs.siblings || 'build' }}
           smoke_args: --published ${{ inputs.image || 'ghcr.io/letdown2491/kuma:niri' }}
 
       - name: guest console
@@ -129,10 +129,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: install an encrypted disk, then unlock it at the console
         uses: ./.github/actions/install-boot
         with:
-          siblings: download-ci
+          siblings: ${{ inputs.siblings || 'build' }}
           smoke_args: >-
             --encrypted
             --published ${{ inputs.image || 'ghcr.io/letdown2491/kuma:niri' }}
@@ -186,6 +188,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/apt-route
 
@@ -200,7 +204,7 @@ jobs:
       - name: install an old version, upgrade it, and boot what it became
         uses: ./.github/actions/install-boot
         with:
-          siblings: download-ci
+          siblings: ${{ inputs.siblings || 'build' }}
           smoke_args: >-
             --published ${{ steps.fixture.outputs.from }}
             --upgrade-to ${{ inputs.image || 'ghcr.io/letdown2491/kuma:niri' }}
@@ -238,6 +242,8 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/apt-route
 
@@ -248,7 +254,7 @@ jobs:
       - name: upgrade a published machine through the delta lane
         uses: ./.github/actions/install-boot
         with:
-          siblings: download-ci
+          siblings: ${{ inputs.siblings || 'build' }}
           smoke_args: >-
             --published-delta ${{ steps.fixture.outputs.from }}
             --delta-target ${{ inputs.delta_target }}

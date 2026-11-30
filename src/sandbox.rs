@@ -27,10 +27,11 @@
 //! - The environment is cleared and re-allowed, not filtered: the
 //!   child gets PATH, HOME, TERM, LANG and the proxy variables, and
 //!   nothing else — and no bus address of any kind, because `/run`,
-//!   where those sockets are, isn't in the sandbox. `no-home` shares
-//!   the network, and so any abstract sockets, which have no path to
-//!   leave out. The session's sockets are contact surfaces, not
-//!   conveniences. A script that cannot see your home has no business
+//!   where those sockets are, isn't in the sandbox. Abstract sockets,
+//!   such as X11's, have no path to leave out. `airlock` has its own
+//!   network, so it can't reach them. `no-home` shares the network, so
+//!   Landlock blocks them there. The session's sockets are contact
+//!   surfaces, not conveniences. A script that cannot see your home has no business
 //!   holding your keys, and no business talking to your session
 //!   either.
 //!
@@ -201,6 +202,60 @@ pub(crate) fn bwrap_argv(mode: Mode, cwd: &Path, home: &str, command: &[String])
     args
 }
 
+/// The kernel's `struct landlock_ruleset_attr`, as of Landlock's sixth
+/// version, the first with `scoped`.
+#[repr(C)]
+struct LandlockRules {
+    access_fs: u64,
+    access_net: u64,
+    scoped: u64,
+}
+
+/// The kernel's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
+const SCOPE_ABSTRACT_SOCKETS: u64 = 1;
+
+/// Stops this thread, and everything it starts from now on, connecting
+/// to abstract sockets that were made outside. Ones made inside still
+/// work, and so do files and the network. It can't be undone.
+///
+/// No file rules are set, because any would stop bwrap from mounting.
+/// Before the kernel allows this, the thread has to give up gaining
+/// privileges, so bwrap can't be setuid. Fedora's isn't.
+fn block_abstract_sockets() -> std::io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let rules = LandlockRules { access_fs: 0, access_net: 0, scoped: SCOPE_ABSTRACT_SOCKETS };
+    let none: libc::c_ulong = 0;
+    // SAFETY: `rules` has the kernel's layout and outlives the call, and
+    // the size is its own.
+    let made = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &rules as *const LandlockRules,
+            std::mem::size_of::<LandlockRules>(),
+            none,
+        )
+    };
+    if made < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the kernel just made this descriptor, and nothing else
+    // owns it. It closes on exec, so the command never gets it.
+    let rules = unsafe { OwnedFd::from_raw_fd(made as libc::c_int) };
+    // SAFETY: these change only this thread, and use no memory of ours.
+    let applied = unsafe {
+        libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, none, none, none) == 0
+            && libc::syscall(
+                libc::SYS_landlock_restrict_self,
+                libc::c_long::from(rules.as_raw_fd()),
+                none,
+            ) == 0
+    };
+    if !applied {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Run `command` in the sandbox. The child inherits this process's
 /// stdio — its output is a stream, and the stream is the product — and
 /// its exit code is the verb's, signal deaths included (128+n, the
@@ -222,15 +277,19 @@ pub fn run(mode: Mode, command: &[String]) -> Result<()> {
     // over the tmpfs. A HOME that names nothing cannot be swapped for
     // an empty one honestly, so resolving is allowed to fail.
     let home = std::fs::canonicalize(&home)
-        .with_context(|| format!("cannot resolve HOME {home} — is it a real directory?"))?
+        .with_context(|| {
+            format!(
+                "cannot find the home folder {home}. Check that HOME is set to \
+         a real folder"
+            )
+        })?
         .display()
         .to_string();
     let cwd = std::env::current_dir().context("run needs a working directory")?;
     if defeats_empty_home(&cwd, &home) {
         bail!(
-            "run refuses to sandbox from {} — the working directory bind would put \
-             the real home directory back in, and the empty home is the point. \
-             cd into the project and run it there.",
+            "run refuses to sandbox from {}, because the command could see your home folder. Go \
+             to your project's folder and run it there.",
             cwd.display()
         );
     }
@@ -243,11 +302,18 @@ pub fn run(mode: Mode, command: &[String]) -> Result<()> {
         );
     }
     let argv = bwrap_argv(mode, &cwd, &home, command);
+    // Without this, the command could reach X11 apps, so it doesn't run.
+    if mode == Mode::NoHome {
+        block_abstract_sockets().context(
+            "cannot block access to apps outside the sandbox, so the command wasn't run. \
+             no-home needs Linux 6.12 or newer with Landlock turned on. If the command doesn't \
+             need the internet, use airlock instead",
+        )?;
+    }
     let started = std::time::Instant::now();
     let status = Command::new(&argv[0]).args(&argv[1..]).status().with_context(|| {
         format!(
-            "cannot start {} — every kuma image carries bubblewrap, so this is \
-                 neither a machine nor a kuma vm guest",
+            "cannot start {}. It comes with kumaOS. On another system, install bubblewrap",
             argv[0]
         )
     })?;
@@ -333,6 +399,54 @@ mod tests {
             assert_eq!(shown, expected);
         }
         assert!(!BREW_PARTS.contains(&"var"), "services keep their data there");
+    }
+
+    /// The real kernel rule, in its own thread because it can't be
+    /// undone. Sockets made outside are blocked. Ones made inside still
+    /// work, and so do moving and linking files between folders, which
+    /// package managers rely on and Landlock's file rules would stop.
+    #[test]
+    fn only_outside_abstract_sockets_are_blocked() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+        let name = |which: &str| {
+            let name = format!("kuma-test-{which}-{}", std::process::id());
+            SocketAddr::from_abstract_name(name).unwrap()
+        };
+        let (outside, inside) = (name("outside"), name("inside"));
+        let _outside = UnixListener::bind_addr(&outside).unwrap();
+        UnixStream::connect_addr(&outside).expect("it works before the rule");
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                match block_abstract_sockets() {
+                    Ok(()) => {}
+                    // No Landlock, turned off, or too old for this rule.
+                    Err(e)
+                        if matches!(
+                            e.raw_os_error(),
+                            Some(libc::ENOSYS | libc::EOPNOTSUPP | libc::E2BIG)
+                        ) =>
+                    {
+                        eprintln!("skipped: this kernel can't block abstract sockets: {e}");
+                        return;
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+                let refused = UnixStream::connect_addr(&outside).unwrap_err();
+                assert_eq!(refused.raw_os_error(), Some(libc::EPERM));
+                let _inside = UnixListener::bind_addr(&inside).unwrap();
+                UnixStream::connect_addr(&inside).expect("a socket made inside still works");
+
+                let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+                std::fs::create_dir(&from).unwrap();
+                std::fs::create_dir(&to).unwrap();
+                std::fs::write(from.join("file"), "x").unwrap();
+                std::fs::hard_link(from.join("file"), to.join("link")).unwrap();
+                std::fs::rename(from.join("file"), to.join("file")).unwrap();
+            });
+        });
+        UnixStream::connect_addr(&outside).expect("other threads are not affected");
     }
 
     #[test]

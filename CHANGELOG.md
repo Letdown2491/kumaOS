@@ -4,11 +4,16 @@
 
 ## v45.9.0 (2026-11-30)
 
-Security fixes for the nostr bunker, a `kuma install` that works on real
-disks again, restores that pick the right backup, and a smaller image.
+Security fixes for `kuma run`, Homebrew, the nostr bunker and more. `kuma
+install` works on real disks again, restores pick the right backup, and
+the image is smaller.
 
 **Before you update:**
 
+- **If you use Homebrew, don't open a root terminal or run `sudo kuma
+  diff` or `sudo kuma capture` until you have updated and restarted.**
+  The published niri image includes Homebrew. Don't use `kuma run` for
+  anything you don't trust until then either (see Security).
 - **The desktop's Update button does not install this release.** From
   44.6.0 to 45.8.0 it fails on an installed niri machine (see Fixed).
   Where it works, it keeps the kuma and the bunker you have. Upgrade in
@@ -54,6 +59,18 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Security
 
+- **Harmful videos could trigger memory bugs in the file manager.** On
+  niri, versions 44.7.0 to 45.8.0 had bugs in Koguma's own code. Copies
+  from our releases also had their own FFmpeg 8.0, which system updates
+  couldn't fix. One of its known bugs, CVE-2026-8461, can sometimes let
+  a video run code. Opening a folder in grid view may be enough to
+  trigger some of these bugs. Koguma now has fixes for its own bugs and
+  uses the system's FFmpeg. Until you update and restart, don't use it
+  to open videos or AVIF pictures you don't trust, or folders that
+  contain them. If you build your own image, update kuma and rebuild
+  kumaUI too. The build now stops if Koguma can't use the image's
+  FFmpeg, and the message says what to do. Your current system stays as
+  it is.
 - **The bunker checks an event's signature before it acts on it.** A
   relay could resend a captured request with a new id and date, or use
   up a paired app's rate limit.
@@ -82,6 +99,14 @@ disks again, restores that pick the right backup, and a smaller image.
   programs, and the folder you run it in. Copy anything else it needs
   into that folder. It also refuses to run in a snapshot or a system
   folder such as `/proc`.
+- **`kuma run no-home` can't connect to your X11 apps.** It now blocks
+  abstract sockets from outside the sandbox. This needs Linux 6.12 or
+  newer with Landlock turned on, which kumaOS has. On systems without
+  it, `no-home` no longer runs. `airlock` still does, but it has no
+  internet.
+- **`kuma doctor` warns about signature settings that replace the
+  system's.** With your own `policy.json`, updates might not check
+  kumaOS's signature. The warning says what to do.
 - **An app can't hide a Blossom delete behind another action.** kuma
   looked only at the first action in a request, but signed them all. At
   Basic, or with a remembered approval, an app could get permission to
@@ -104,10 +129,8 @@ disks again, restores that pick the right backup, and a smaller image.
   `sudo kuma diff` and `sudo kuma capture`. Homebrew's files belong to
   the first account (user ID 1000), so from 0.2.0 to 45.8.0 that
   account, or malware running as it, could change them and wait for root
-  to run them. Until you have updated and restarted, do not open a root
-  terminal or use `sudo` with those two commands on a computer with
-  Homebrew. Other accounts still run Homebrew, so they have to trust the
-  first one. If you changed `/etc/profile.d/kuma-brew.sh` or
+  to run them. Other accounts still run Homebrew, so they have to trust
+  the first one. If you changed `/etc/profile.d/kuma-brew.sh` or
   `/etc/fish/conf.d/kuma-brew.fish`, the update keeps your copy. After
   you restart, replace it:
 
@@ -184,8 +207,12 @@ disks again, restores that pick the right backup, and a smaller image.
 - **The suggested command includes every option you gave.** It used to
   leave out `--restore` and the account options.
 - **The live ISO carries Zen instead of Firefox**, so you try the browser
-  the examples install. It is Zen's own build, with its updater off.
-  Installed machines still get the flatpak.
+  the examples install. It is Zen's own build (1.25b), with its updater
+  off. Installed machines still get the flatpak.
+- **The live ISO is smaller.** It is packed more tightly, and leaves out
+  the Nostr Git tools, manuals, most documentation and a Chinese,
+  Japanese and Korean font for terminals. Installed systems still have
+  all of them.
 - **kuma now says which media installs your own build.** The live ISO
   can't install an image that is only on the machine that built it. The
   older ISO, from plain `kuma iso`, carries the image. 44.2.0 said
@@ -202,6 +229,10 @@ disks again, restores that pick the right backup, and a smaller image.
   restored nothing and gave no error. Every image now has it, and
   `restic`. Install refuses an image that can't restore, but can only
   check after the disk is erased. Restoring does not turn backups on.
+- **The login screen no longer waits for the network** when there's
+  nothing to restore. From 0.14.0 to 45.8.0, niri images with `[backup]`
+  waited at every startup, for up to a minute. A restore still waits for
+  the network and finishes before you can sign in.
 - **A restore uses the right computer's backup.** Install asks which
   one, or takes `--restore-host`. If you don't choose, the first boot
   uses the only computer there, or the one with this machine's name.
@@ -225,6 +256,8 @@ disks again, restores that pick the right backup, and a smaller image.
 
 - **`kuma doctor` no longer crashes** when several of your own services
   name programs that are gone. It could since 45.7.3.
+- **`kuma doctor` and other messages are easier to understand.** Scripts
+  should use `--json` fields, not message text.
 - **`update --yes`, `switch --yes`, `upgrade` and `rollback --yes` stop
   at once on a machine without bootc.**
 - **`upgrade --check --json` gains `status`**: `current`, `behind` or
@@ -263,6 +296,10 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Image
 
+- **The file manager blocks some video formats.** These include ProRes,
+  MPEG-1, MPEG-2, WMV and Theora. Videos with TrueHD or WMA sound play
+  silently if their video format is allowed. Open these files in another
+  player instead.
 - **The image download is smaller.** It carried a first initramfs that a
   later step replaced (about 234 MB), and ngit's archive (14 MB). Neither
   was in the ISO. ngit is still installed.
@@ -279,6 +316,9 @@ disks again, restores that pick the right backup, and a smaller image.
 
 ### Fixed
 
+- **Admin prompts are ready for systemd 263.** That version can stop them
+  from using the list of wrong passwords, and then even the right
+  password fails. They can now write to that list.
 - **`kuma upgrade` keeps your whole setup when you build your own
   system (#142).** It left out settings that had not changed since your
   last build and were not in the release. Packages, the account file
@@ -1866,7 +1906,7 @@ journal survey turned up.
   divergences on top, and stages the result — release binaries, local
   divergence, one image. Both lanes answer `--check` (metadata only),
   speak `--json`, gate on `--yes`, and stage without rebooting.
-  [Two axes](docs/concepts.md#two-axes-the-declaration-and-the-release)
+  [Two axes](docs/concepts.md#updates-and-upgrades)
   is the name for the whole story.
 
 - **The verbs' engines ship in the base.** Both `kuma update` (a full

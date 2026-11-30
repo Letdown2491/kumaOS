@@ -382,7 +382,7 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
         println!("Ad-hoc brews, kept as yours: {}", adhoc_brews.join(", "));
     }
     if stale_image {
-        println!("\nThe image's baked declaration is behind {}.", config_path.display());
+        println!("\nThe system was built from an older version of {}.", config_path.display());
     } else if !actions.is_empty() {
         println!();
     }
@@ -938,7 +938,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
         }
         Some(stale) => {
             let mut detail = format!(
-                "user units name binaries that are gone: {}",
+                "some of your services start programs that no longer exist: {}",
                 stale.iter().map(|(f, b)| format!("{f} → {b}")).collect::<Vec<_>>().join("; "),
             );
             truncate_to(&mut detail, 300);
@@ -946,7 +946,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
             let fix = Action::new(
                 "inspect",
                 format!("rm {} && systemctl --user daemon-reload", file),
-                "stale dev residue: the unit restarts into 203/EXEC at the next boot",
+                "delete the first one. It fails each time it starts",
             );
             report(Grade::Warn, "user units", detail, Some(fix));
         }
@@ -1498,14 +1498,10 @@ fn check_deployment(
                 Action::new(
                     "upgrade",
                     "kuma upgrade --check",
-                    "ask the release tag whether a newer kumaOS exists",
+                    "check for a newer version of kumaOS",
                 )
             } else {
-                Action::new(
-                    "update",
-                    "kuma update",
-                    "recompose against the repos' current packages and rebuild",
-                )
+                Action::new("update", "kuma update", "build again with the latest Fedora packages")
             }
         });
         report(if stale { Grade::Warn } else { Grade::Ok }, "deployment", detail, fix);
@@ -1632,7 +1628,7 @@ fn check_release_alignment(
         report(
             Grade::Ok,
             "release",
-            "could not ask the registry what the release tag serves; nothing graded on it".into(),
+            "could not ask the registry about new versions, so this wasn't checked".into(),
             None,
         );
         return;
@@ -1641,7 +1637,7 @@ fn check_release_alignment(
         Some(Action::new(
             "upgrade",
             "kuma upgrade --yes",
-            "delta-build this declaration onto the release and stage it (applies on reboot)",
+            "add your setup to the new version. It's used after you restart",
         ))
     };
     match lock_release {
@@ -1651,15 +1647,15 @@ fn check_release_alignment(
         Some(record) if record.digest == release_digest => report(
             Grade::Ok,
             "release",
-            "came home: the lock's release record matches what the release tag serves".into(),
+            "this computer's last upgrade is the latest published version".into(),
             None,
         ),
         Some(_) => report(
             Grade::Warn,
             "release",
             format!(
-                "the release tag moved past this machine's record ({release_version} is \
-                 published); the base the next build compiles onto is the old one"
+                "kumaOS {release_version} is published, and it's newer than this computer's \
+                 last upgrade"
             ),
             fix(),
         ),
@@ -1672,18 +1668,15 @@ fn check_release_alignment(
             (Some(Some(std::cmp::Ordering::Less)), Some(running)) => report(
                 Grade::Warn,
                 "release",
-                format!(
-                    "shadows a newer release: {release_version} is published, this machine \
-                     runs {running}; a local build never equalizes the digest on its own"
-                ),
+                format!("kumaOS {release_version} is published, but this computer has {running}"),
                 fix(),
             ),
             (Some(Some(std::cmp::Ordering::Equal)), Some(running)) => report(
                 Grade::Ok,
                 "release",
                 format!(
-                    "runs the release's own version ({running}) on its own build; the lock \
-                     carries no release record yet — the first `kuma upgrade --yes` records one"
+                    "has the published version ({running}), built on this computer. There's no \
+                     release record yet. `kuma upgrade --yes` makes one"
                 ),
                 None,
             ),
@@ -1691,8 +1684,8 @@ fn check_release_alignment(
                 Grade::Ok,
                 "release",
                 format!(
-                    "runs ahead of the published release ({running} vs {release_version}): \
-                     a local build between releases, exactly what the tree is for"
+                    "this computer's version ({running}) is newer than the published one \
+                     ({release_version})"
                 ),
                 None,
             ),
@@ -1700,8 +1693,8 @@ fn check_release_alignment(
                 Grade::Ok,
                 "release",
                 format!(
-                    "cannot judge: the booted image reports no version to set against \
-                     {release_version}"
+                    "cannot judge whether {release_version} is newer, because this system \
+                     doesn't say which version it is"
                 ),
                 None,
             ),
@@ -2015,13 +2008,13 @@ fn check_declared_accounts(report: &mut impl FnMut(Grade, &str, String, Option<A
         );
     } else {
         let list = missing.join(", ");
-        let fix = Action::new("sync", "kuma sync", "re-run convergence now");
+        let fix = Action::new("sync", "kuma sync", "install and update what kuma.toml lists");
         report(
             Grade::Warn,
             "accounts",
             format!(
-                "the declaration names {list} and no dropin or machine-state file carries \
-                 it — the account will not exist until the heal runs"
+                "kuma.toml has {list}, but the system is missing the settings it needs to add \
+                 them"
             ),
             Some(fix),
         );
@@ -2191,7 +2184,7 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                 None => report(Grade::Ok, name, format!("{unit} last run succeeded"), None),
             }
         } else {
-            let fix = Action::new("sync", "kuma sync", "re-run convergence now");
+            let fix = Action::new("sync", "kuma sync", "install and update what kuma.toml lists");
             let detail = match last_run_reason(&fact.invocation) {
                 Some(reason) => format!("{unit} last run: {} ({reason})", fact.result),
                 None => format!("{unit} last run: {}", fact.result),
@@ -3451,15 +3444,15 @@ fn check_mime_defaults(report: &mut impl FnMut(Grade, &str, String, Option<Actio
         Action::new(
             "prune",
             prune_command(&lines, home.as_deref()),
-            "the lines name handlers nothing installs; deleting them lets the \
-             desktop's own default answer again",
+            "remove these defaults, so the desktop can choose an installed app",
         )
     });
     report(
         Grade::Warn,
         "defaults",
         format!(
-            "mime default(s) point at handlers that are not installed — removed by convergence or by hand; pick a new default in your desktop's settings, or declare the app again: {}",
+            "some default apps aren't installed. Choose others in your desktop's settings, or \
+             add the apps to kuma.toml again: {}",
             named.join(", ")
         ),
         action,
@@ -3741,15 +3734,15 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Warn,
                     "dev install",
                     format!(
-                        "binary/binaries in ~/.local/bin differ from the image's own: {} — \
-                         staged by hand or built since the last image, and either way the \
-                         bytes PATH resolves first are bytes nothing vouched for",
+                        "these programs in ~/.local/bin are different from the system's, and \
+                         are used instead: {}. Nothing records where they came from",
                         drifted.join(", ")
                     ),
                     Some(Action::new(
                         "dev install",
                         "kuma dev install",
-                        "re-stage with a receipt, or remove the copies and run the image's",
+                        "install them again so there's a record, or delete them to use the \
+                         system's",
                     )),
                 );
             }
@@ -3758,15 +3751,14 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Warn,
                     "dev install",
                     format!(
-                        "binary/binaries in ~/.local/bin name nothing the image carries: {} — \
-                         they shadow nothing today, and nothing will flag them the day an \
-                         image ships the name and they go stale silently",
+                        "these programs in ~/.local/bin aren't in the system: {}. If a later \
+                         version includes them, the old copies would be used instead",
                         unshadowed.join(", ")
                     ),
                     Some(Action::new(
                         "dev install",
                         "kuma dev install",
-                        "receipt the binaries you meant to stage, or remove the ones you didn't",
+                        "install the ones you want so there's a record, and delete the rest",
                     )),
                 );
             }
@@ -3775,8 +3767,7 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Ok,
                     "dev install",
                     format!(
-                        "unreceipted but byte-identical to the image's own: {} — the build \
-                         script's staging, which the next image build's stamp gate verifies",
+                        "these programs in ~/.local/bin are the same as the system's: {}",
                         current.join(", ")
                     ),
                     None,
@@ -3791,7 +3782,8 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "a receipt at {} names {} staged binary/binaries, but this machine's baked declaration names no primary account to look under",
+                "the dev install record at {} lists {} program(s), but the system's kuma.toml \
+                 has no main account, so kuma can't find them",
                 crate::dev::receipt_path().display(),
                 receipt.binaries.len()
             ),
@@ -3810,13 +3802,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "the receipt names binary/binaries no longer on the machine: {} — a hand deleted them, and the receipt is the only thing left telling that story",
+                "these programs are in the dev install record, but they're gone: {}",
                 missing.join(", ")
             ),
             Some(Action::new(
                 "dev retire",
                 format!("rm {}", crate::dev::receipt_path().display()),
-                "clear a receipt whose binaries are gone",
+                "delete the old record",
             )),
         );
         return;
@@ -3840,15 +3832,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "the staged binary/binaries are not the bytes the receipt recorded: {} — \
-                 replaced by hand since the install, and every stamp the receipt carries \
-                 now describes bytes that are gone",
+                "these programs have changed since `kuma dev install` copied them: {}",
                 replaced.join(", ")
             ),
             Some(Action::new(
                 "dev install",
                 "kuma dev install",
-                "re-stage from the receipt's checkouts, or retire the receipt by hand",
+                "install them again, or delete them and the record yourself",
             )),
         );
         return;
@@ -3858,14 +3848,8 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         report(
             Grade::Warn,
             "dev install",
-            format!(
-                "the dev install is a lease and this image has reached version {version}: the image's own binaries are the ones it was staged around, and the receipt outlives its truth until someone acts"
-            ),
-            Some(Action::new(
-                "upgrade",
-                "kuma upgrade",
-                "the upgrade path retires a lapsed lease on its way through",
-            )),
+            format!("this system already has version {version}, so the dev install isn't needed"),
+            Some(Action::new("upgrade", "kuma upgrade", "upgrading also removes the dev install")),
         );
         return;
     }
@@ -3874,7 +3858,8 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         Grade::Ok,
         "dev install",
         format!(
-            "active: {} staged binary/binaries from commit(s) {} — retires when this image reaches {}",
+            "active: {} program(s) from commit(s) {}. They're removed once the system has \
+             version {}",
             receipt.binaries.len(),
             plain(&commits.join(", ")),
             plain(receipt.version())
@@ -3909,13 +3894,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             report(
                 Grade::Warn,
                 "dev install",
-                "the receipt names the nostr daemon but no dev override exists — \
-                 the daemon runs the image's binary, not the staged one"
+                "the dev install includes the Nostr signer, but the system's copy is running \
+                 instead"
                     .to_string(),
                 Some(Action::new(
                     "dev install",
                     "kuma dev install",
-                    "re-runs the adopt the busless session could not",
+                    "run it again while you're signed in to the desktop",
                 )),
             );
             return;
@@ -3932,10 +3917,10 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             report(
                 Grade::Warn,
                 "dev install",
-                "the dev override carries no ExecStart line — a truncated write \
-                 or a hand edit; it points the daemon nowhere"
+                "the dev install's settings for the Nostr signer don't say what to run. The \
+                 file may be damaged"
                     .to_string(),
-                Some(Action::new("dev install", "kuma dev install", "rewrites the override whole")),
+                Some(Action::new("dev install", "kuma dev install", "replace the settings file")),
             );
             return;
         }
@@ -3945,16 +3930,19 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "the dev override's arguments are not the unit's current ones — written at \
-                 install time, and the image's unit has since moved. The daemon runs the \
-                 stale set (the relay set is the one that hurts); override says {}, the unit says {}",
-                if override_args.is_empty() { "nothing".to_string() } else { plain(&override_args) },
+                "the dev install runs the Nostr signer with old options, which can include the \
+                 wrong relays. It uses {}, and the system uses {}",
+                if override_args.is_empty() {
+                    "nothing".to_string()
+                } else {
+                    plain(&override_args)
+                },
                 if unit_args.is_empty() { "nothing".to_string() } else { plain(&unit_args) }
             ),
             Some(Action::new(
                 "dev install",
                 "kuma dev install",
-                "re-stages and re-reads the unit's arguments onto the override",
+                "install it again with the system's options",
             )),
         );
     }
@@ -3988,14 +3976,14 @@ fn check_cargo_bin(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
         Grade::Warn,
         "cargo bin",
         format!(
-            "cargo-installed kuma binaries in ~/.cargo/bin: {} — PATH resolves them ahead of \
-             the image's binary, and no receipt or gate tells their story",
+            "Cargo installed these copies of kuma's programs: {}. They can be used instead of \
+             the system's",
             plain(&paths.join(", "))
         ),
         Some(Action::new(
             "remove",
             format!("rm {}", paths.join(" ")),
-            "the image's binary and the receipted staging area are the only authorities",
+            "delete them, so the system's copies are used",
         )),
     );
 }
@@ -4224,8 +4212,8 @@ fn check_nostr(
             UnitState::Activating => report(
                 Grade::Warn,
                 "nostr",
-                "the local relay's unit is crash-looping — systemd reports activating, \
-                 and a relay that cannot stay up is a wire the bunker cannot take"
+                "the local relay keeps stopping and starting again, so apps may not reach the \
+                 signer through it"
                     .into(),
                 Some(Action::new(
                     "read the journal",
@@ -4236,13 +4224,11 @@ fn check_nostr(
             UnitState::Inactive => report(
                 Grade::Warn,
                 "nostr",
-                "the declaration arms the local relay, but its unit is not running — \
-                 the bunker's first subscription has nothing to subscribe to"
-                    .into(),
+                "the local relay is turned on in kuma.toml, but it isn't running".into(),
                 Some(Action::new(
                     "start",
                     "systemctl --user start nip46-relay.service".to_string(),
-                    "the unit is installed; the preset arms it at login",
+                    "start it now. It normally starts when you sign in",
                 )),
             ),
             UnitState::Unknown => {}
@@ -4266,30 +4252,35 @@ fn check_nostr(
         report(
             Grade::Warn,
             "nostr",
-            "the declaration says serve, but the local relay and tailscaled are what serving needs, and one of them is not enabled"
+            "nostr.serve is on, but it also needs the local relay and Tailscale, and at least \
+             one is off"
                 .into(),
             None,
         );
     } else if serve_declared {
         match host_output(&["tailscale", "serve", "status"]) {
             Ok(status) if status.contains(":7777") => {
-                report(Grade::Ok, "nostr", "the local relay is served on the tailnet".into(), None);
+                report(
+                    Grade::Ok,
+                    "nostr",
+                    "your Tailscale devices can reach the local relay".into(),
+                    None,
+                );
             }
             Ok(_) => report(
                 Grade::Warn,
                 "nostr",
-                "the declaration says serve, and tailscale's serve config does not name the relay"
-                    .into(),
+                "nostr.serve is on, but Tailscale isn't sharing the local relay".into(),
                 Some(Action::new(
                     "converge",
                     "sudo systemctl start kuma-nostr-serve.service".to_string(),
-                    "the serve unit re-runs the mapping; convergence is the re-run",
+                    "share the relay again",
                 )),
             ),
             Err(_) => report(
                 Grade::Warn,
                 "nostr",
-                "tailscale could not be asked about the serve mapping".into(),
+                "could not ask Tailscale whether the relay is shared".into(),
                 None,
             ),
         }
@@ -4306,12 +4297,11 @@ fn check_nostr(
             Ok(status) if status.contains(":7777") => report(
                 Grade::Warn,
                 "nostr",
-                "the declaration does not arm serve, but tailscale still publishes the relay on the tailnet"
-                    .into(),
+                "nostr.serve is off, but Tailscale is still sharing the relay".into(),
                 Some(Action::new(
                     "converge",
                     "sudo systemctl start kuma-nostr-serve-off.service".to_string(),
-                    "the off unit removes the stale mapping; convergence is the re-run",
+                    "stop sharing the relay",
                 )),
             ),
             Ok(_) => {}
@@ -4328,18 +4318,16 @@ fn check_nostr(
             let (grade, detail, fix) = match unit_state("kuma-nostrd.service") {
                 UnitState::Inactive => (
                     Grade::Warn,
-                    "the bunker's daemon is not running".to_string(),
+                    "the Nostr signer is not running".to_string(),
                     Some(Action::new(
                         "start",
                         "systemctl --user start kuma-nostrd.service".to_string(),
-                        "the unit is installed and enabled; it just is not running",
+                        "start the signer",
                     )),
                 ),
                 UnitState::Activating => (
                     Grade::Warn,
-                    "the bunker's daemon is crash-looping — systemd reports activating, \
-                     which is start-after-death, not a start that works"
-                        .to_string(),
+                    "the Nostr signer keeps stopping and starting again".to_string(),
                     Some(Action::new(
                         "read the journal",
                         "journalctl --user -u kuma-nostrd.service -n 50".to_string(),
@@ -4378,11 +4366,11 @@ fn check_nostr(
                 (Some(false), _) => report(
                     Grade::Warn,
                     "nostr",
-                    "the vault is not set up yet; setup creates the bunker's identity".into(),
+                    "the Nostr signer doesn't have a key yet".into(),
                     Some(Action::new(
                         "setup",
                         "kuma-nostr setup".to_string(),
-                        "it asks which road; `kuma-nostr import` brings a key you already hold",
+                        "make a new key or import one. In a script, use `kuma-nostr import`",
                     )),
                 ),
                 (_, Some(true)) => {
@@ -4412,24 +4400,23 @@ fn check_nostr(
                         Some(true) => report(
                             Grade::Warn,
                             "nostr",
-                            "the bunker is locked, and the session's keyring itself came up \
-                             locked; it pairs but signs nothing"
+                            "the Nostr signer is locked because your login keyring is locked, \
+                             so it can't sign anything"
                                 .into(),
                             Some(Action::new(
                                 "bootstrap the keyring",
                                 "docs/nostr.md",
-                                "a locked keyring is beyond every CLI — the doc names the \
-                                 two-step unlock a password-holding human runs",
+                                "unlock the keyring first. This guide explains how",
                             )),
                         ),
                         _ => report(
                             Grade::Warn,
                             "nostr",
-                            "the bunker is locked; it pairs but signs nothing".into(),
+                            "the Nostr signer is locked, so it can't sign anything".into(),
                             Some(Action::new(
                                 "unlock",
                                 "kuma-nostr unlock".to_string(),
-                                "the keyring is open in this session, so unlocking costs nothing",
+                                "unlock the signer. Your keyring is already open",
                             )),
                         ),
                     }
@@ -4437,7 +4424,7 @@ fn check_nostr(
                 _ => report(
                     Grade::Warn,
                     "nostr",
-                    "the daemon's status did not say whether the vault is open".into(),
+                    "the Nostr signer didn't say whether it's unlocked".into(),
                     None,
                 ),
             }
@@ -4479,13 +4466,13 @@ fn check_nostr(
             report(
                 Grade::Warn,
                 "nostr",
-                format!("the daemon did not answer a status ask: {e}"),
+                format!("the Nostr signer didn't give its status: {e}"),
                 if keyring_shut {
                     Some(Action::new(
                         "bootstrap the keyring",
                         "docs/nostr.md",
-                        "the vault read died on the locked login collection; `kuma-nostr \
-                         unlock` cannot open a locked keyring — the doc names the road",
+                        "unlock your login keyring first, because `kuma-nostr unlock` can't. \
+                         This guide explains how",
                     ))
                 } else {
                     None
@@ -4507,7 +4494,7 @@ fn check_nostr(
                 Some(Action::new(
                     "review",
                     "kuma-nostr apps".to_string(),
-                    "the levels are the panel's toggles and the doctor keeps them visible",
+                    "check which apps you trust, and change any you don't",
                 )),
             );
         }
@@ -4523,10 +4510,7 @@ fn trust_warning_wording(trusted: &[String]) -> String {
     } else {
         (format!("{} apps", trusted.len()), "hold")
     };
-    format!(
-        "{subject} {holds} Trust: a standing grant, signing without asking: {}",
-        trusted.join(", ")
-    )
+    format!("{subject} {holds} Trust, and can sign anything without asking: {}", trusted.join(", "))
 }
 
 /// The reachability fact's wording: what a person with a phone that
@@ -4558,17 +4542,16 @@ fn wire_grades(
     if relays.is_empty() {
         grades.push((
             Grade::Warn,
-            "the daemon runs NO relays — it cannot hear a sign request; the unit's ExecStart \
-             arguments carry the relay set, and an override or drop-in that dropped them is \
-             this state's first suspect"
+            "the Nostr signer has no relays, so apps can't reach it. Other settings for its \
+             service may have removed them"
                 .to_string(),
         ));
     } else if connected.is_empty() {
         grades.push((
             Grade::Warn,
             format!(
-                "none of the daemon's {} relay(s) report a live connection — the wire is down, \
-                 or the roads cannot be reached",
+                "the Nostr signer isn't connected to any of its {} relay(s). Check your \
+                 connection and the relay addresses",
                 relays.len()
             ),
         ));
@@ -4576,7 +4559,7 @@ fn wire_grades(
         grades.push((
             Grade::Ok,
             format!(
-                "{} of the daemon's {} relay(s) report a live connection",
+                "the Nostr signer is connected to {} of its {} relay(s)",
                 connected.len(),
                 relays.len()
             ),
@@ -4595,9 +4578,8 @@ fn wire_grades(
         grades.push((
             Grade::Warn,
             format!(
-                "the daemon's relay set is not the declaration's: missing {}, unexpected {} — \
-                 a dev override or a delta drop-in is the suspect, and `systemctl --user cat \
-                 kuma-nostrd` names which fragment moved",
+                "the Nostr signer's relays don't match kuma.toml. Missing: {}. Not expected: \
+                 {}. To see which settings it uses, run `systemctl --user cat kuma-nostrd`",
                 named(&missing),
                 named(&extra)
             ),
@@ -4611,11 +4593,12 @@ fn wire_grades(
 fn pairings_finding(status: &serde_json::Value) -> Option<(String, Action)> {
     let fault = status["pairings_unreadable"].as_str()?;
     Some((
-        format!("{fault}; no app is paired or can pair, and the file is left as it was found"),
+        format!("{fault}; no app is paired or can pair. kuma left the file alone"),
         Action::new(
             "repair",
             "docs/nostr.md",
-            "the list also holds the apps you revoked; the doc says how to repair it or start over",
+            "this file also lists the apps you blocked. This guide explains how to repair it or \
+             start over",
         ),
     ))
 }
@@ -4631,11 +4614,11 @@ fn signer_grade(connected: Option<&[String]>) -> (Grade, String) {
     match connected {
         Some([]) => (
             Grade::Warn,
-            "the vault is open and the daemon answers, but no relay reports a \
-             connection — the bunker signs nothing over a dead wire"
+            "the Nostr signer is unlocked, but it isn't connected to any relays, so apps can't \
+             reach it"
                 .to_string(),
         ),
-        _ => (Grade::Ok, "the vault is open and the bunker answers".to_string()),
+        _ => (Grade::Ok, "the Nostr signer is unlocked and working".to_string()),
     }
 }
 
@@ -4646,12 +4629,13 @@ fn reachability_wording(relays: &[String]) -> String {
     // line must not spend before the socket has spoken. The wire's own
     // grades, from the status document, are the runtime half.
     if relays.is_empty() {
-        "the bunker is local-only by declaration: no relays declared, so only this machine can reach it"
+        "kuma.toml has no Nostr relays on the internet, so only this computer can reach the \
+         signer"
             .into()
     } else if tailnet {
-        "the declaration serves the bunker on the tailnet and the declared relays".into()
+        "kuma.toml lets apps reach the signer through Tailscale and the relays it lists".into()
     } else {
-        "the declaration points the bunker at the declared public relays".into()
+        "kuma.toml lets apps reach the signer through the relays it lists".into()
     }
 }
 
@@ -4732,8 +4716,8 @@ fn check_boot_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         report(
             Grade::Warn,
             "boot health",
-            "greenboot not in this image; automatic rollback of failed boots arrives with the next rebuild".into(),
-            Some(Action::new("update", "kuma update", "rebuild on a kuma that bakes boot health")),
+            "this system can't go back by itself if an update won't start".into(),
+            Some(Action::new("update", "kuma update", "build with a newer kuma to add this")),
         );
         return;
     }
@@ -5128,6 +5112,39 @@ fn sigstore_attachments_cover(text: &str, repo: &str) -> bool {
     false
 }
 
+/// Signature settings that podman may use instead of the system's, and
+/// that don't ask for the same key for `repo`. Settings that do ask for
+/// it are fine, however they treat other images. A file that can't be
+/// read can't be shown to ask for it, so it counts.
+fn weaker_policies(candidates: Vec<PathBuf>, repo: &str, key: &str) -> Vec<PathBuf> {
+    let mut weaker: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|path| path.symlink_metadata().is_ok())
+        .filter(|path| {
+            let asked = read_untrusted(path).and_then(|text| signature_key_for(&text, repo));
+            asked.as_deref() != Some(key)
+        })
+        .collect();
+    weaker.sort();
+    weaker.dedup();
+    weaker
+}
+
+/// Where podman may look before /etc, for the main account, for whoever
+/// runs doctor, and for root. Only root can see root's file.
+fn other_policy_files() -> Vec<PathBuf> {
+    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let homes = [crate::state::primary_home(), set("HOME"), Some(PathBuf::from("/root"))];
+    let mut files: Vec<PathBuf> = homes
+        .into_iter()
+        .flatten()
+        .map(|home| home.join(".config/containers/policy.json"))
+        .collect();
+    files.extend(set("XDG_CONFIG_HOME").map(|dir| dir.join("containers/policy.json")));
+    files.extend(set("CONTAINERS_POLICY_JSON"));
+    files
+}
+
 fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     let repo = crate::published_repo();
     let rebuild =
@@ -5185,6 +5202,25 @@ fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Ac
             "signatures",
             format!("policy requires a signature for {repo} but nothing tells it where signatures live; updates would be refused"),
             rebuild(),
+        );
+        return;
+    }
+    let weaker = weaker_policies(other_policy_files(), repo, key);
+    if !weaker.is_empty() {
+        let files: Vec<String> =
+            weaker.iter().map(|path| plain(&path.display().to_string())).collect();
+        report(
+            Grade::Warn,
+            "signatures",
+            format!(
+                "Podman may use these settings instead of the system's, and then updates might \
+                 not check kumaOS's signature: {}. If you don't need a file, move it out of its \
+                 folder. Otherwise, copy the rule for {repo} into it from \
+                 /etc/containers/policy.json. If CONTAINERS_POLICY_JSON is set, remove it or \
+                 use a file with that rule",
+                files.join(", ")
+            ),
+            None,
         );
         return;
     }
@@ -5271,19 +5307,13 @@ fn oo7_posture(present: bool, enabled: bool) -> Option<(Grade, &'static str)> {
     if enabled {
         Some((
             Grade::Warn,
-            "oo7-daemon is present AND enabled — the dual-daemon posture the F45 \
-             rebase's research named the shipped symptom: two Secret Service \
-             providers on one session, gnome-keyring's PAM lines beside a live \
-             oo7. An image that enabled the unit without kuma deciding it is the \
-             drift this check exists to catch; issue #43's adopt lane owns the \
-             surface",
+            "oo7-daemon is turned on at the same time as gnome-keyring. They both store \
+             passwords, so apps may not find yours",
         ))
     } else {
         Some((
             Grade::Ok,
-            "oo7-daemon rides the image (a transitive pull) and is held inert: \
-             no user-unit enablement, so the Secret Service surface stays \
-             gnome-keyring's — the stay lane issue #43 maintains on purpose",
+            "oo7-daemon is installed but turned off, so gnome-keyring stores your passwords",
         ))
     }
 }
@@ -5438,7 +5468,7 @@ mod tests {
             matches!(inert_grade, Grade::Ok),
             "the maintained posture is healthy: {inert_grade:?}"
         );
-        assert!(inert_detail.contains("held inert"), "{inert_detail}");
+        assert!(inert_detail.contains("turned off"), "{inert_detail}");
         assert!(
             inert_detail.contains("gnome-keyring"),
             "the message names what owns the surface: {inert_detail}"
@@ -5448,7 +5478,7 @@ mod tests {
             matches!(flip_grade, Grade::Warn),
             "the machine boots; the posture is what moved: {flip_grade:?}"
         );
-        assert!(flip_detail.contains("dual-daemon"), "{flip_detail}");
+        assert!(flip_detail.contains("turned on"), "{flip_detail}");
     }
 
     /// The enablement detector against the shapes a bootc image or a
@@ -6369,10 +6399,12 @@ mod tests {
     #[test]
     fn the_reachability_wording_says_what_a_dead_phone_needs() {
         let none: Vec<String> = Vec::new();
-        assert!(reachability_wording(&none).contains("local-only"));
-        assert!(reachability_wording(&["wss://machine.tailnet.ts.net".into()]).contains("tailnet"));
+        assert!(reachability_wording(&none).contains("only this computer"));
         assert!(
-            reachability_wording(&["wss://relay.nip46.com".into()]).contains("public relays"),
+            reachability_wording(&["wss://machine.tailnet.ts.net".into()]).contains("Tailscale")
+        );
+        assert!(
+            reachability_wording(&["wss://relay.nip46.com".into()]).contains("the relays it lists"),
             "a public set is named as one"
         );
         // And the wording stays declarative: this line is the
@@ -6390,7 +6422,7 @@ mod tests {
         // The 45.2.1 shape, and the whole point: a daemon active, a
         // vault open, an EMPTY relay set graded Ok here for a release.
         let grades = wire_grades(&[], &[], &["wss://relay.nip46.com".into()]);
-        assert!(grades.iter().any(|(g, w)| *g == Grade::Warn && w.contains("NO relays")));
+        assert!(grades.iter().any(|(g, w)| *g == Grade::Warn && w.contains("has no relays")));
 
         // All roads dark with a set configured: a different silent
         // state with the same green doctor read before this.
@@ -6399,7 +6431,9 @@ mod tests {
             &[],
             &["wss://relay.nip46.com".into(), "ws://127.0.0.1:7777".into()],
         );
-        assert!(grades.iter().any(|(g, w)| *g == Grade::Warn && w.contains("live connection")));
+        assert!(grades
+            .iter()
+            .any(|(g, w)| *g == Grade::Warn && w.contains("isn't connected to any")));
 
         // Healthy: one Ok line naming the count, no warning.
         let grades = wire_grades(
@@ -6419,7 +6453,7 @@ mod tests {
             &["wss://my-share.brainstick.wtf".into(), "ws://127.0.0.1:7777".into()],
         );
         assert!(grades.iter().any(|(g, w)| *g == Grade::Warn
-            && w.contains("not the declaration's")
+            && w.contains("don't match kuma.toml")
             && w.contains("my-share.brainstick.wtf")
             && w.contains("127.0.0.1:7777")
             && w.contains("systemctl --user cat")));
@@ -6457,13 +6491,13 @@ mod tests {
         // signs nothing — Warn, not Ok.
         let (grade, wording) = signer_grade(Some(&[]));
         assert_eq!(grade, Grade::Warn);
-        assert!(wording.contains("no relay reports a connection"));
+        assert!(wording.contains("isn't connected to any relays"));
 
         // A live connection: the old Ok line, unchanged for the good
         // case — the wording is a pinned story.
         let (grade, wording) = signer_grade(Some(&["wss://relay.nip46.com".into()]));
         assert_eq!(grade, Grade::Ok);
-        assert_eq!(wording, "the vault is open and the bunker answers");
+        assert_eq!(wording, "the Nostr signer is unlocked and working");
 
         // No connected field at all (an older daemon across a dev
         // install): absent facts are not failing ones — Ok, silent.
@@ -6509,12 +6543,12 @@ mod tests {
         let one = vec!["npub1trusted".to_string()];
         assert_eq!(
             trust_warning_wording(&one),
-            "1 app holds Trust: a standing grant, signing without asking: npub1trusted"
+            "1 app holds Trust, and can sign anything without asking: npub1trusted"
         );
         let three: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         assert_eq!(
             trust_warning_wording(&three),
-            "3 apps hold Trust: a standing grant, signing without asking: a, b, c"
+            "3 apps hold Trust, and can sign anything without asking: a, b, c"
         );
     }
 
@@ -6555,6 +6589,45 @@ mod tests {
         let clean = doctor_json(&[]);
         assert_eq!(clean["ok"], true);
         assert!(clean.get("error").is_none());
+    }
+
+    #[test]
+    fn signature_settings_that_replace_the_systems_must_ask_for_the_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = crate::published_repo();
+        let key = crate::containerfile::COSIGN_PUB_PATH;
+        let rule = |key: &str| {
+            format!(
+                r#"{{"default":[{{"type":"reject"}}],"transports":{{"docker":{{"{repo}":[
+                {{"type":"sigstoreSigned","keyPath":"{key}"}}]}}}}}}"#
+            )
+        };
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let same = file("same", &rule(key));
+        let other = file("other", &rule("/tmp/other.pub"));
+        let open = file("open", r#"{"default":[{"type":"insecureAcceptAnything"}]}"#);
+        let broken = file("broken", "not json");
+        let missing = dir.path().join("missing");
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+
+        let fine = vec![same.clone(), missing.clone()];
+        assert!(weaker_policies(fine, repo, key).is_empty());
+        let mixed = vec![
+            same,
+            other.clone(),
+            open.clone(),
+            open.clone(),
+            broken.clone(),
+            folder.clone(),
+            missing,
+        ];
+        // Sorted by path, and each one only once.
+        assert_eq!(weaker_policies(mixed, repo, key), [broken, folder, open, other]);
     }
 
     /// Doctor must read the policy kuma ships, and the two live in
@@ -7047,7 +7120,7 @@ mod tests {
         };
         let (grade, detail, fix) = aligned(&slot("45.8.0"), Some(Some(release())), Some(&record));
         assert_eq!(grade, Grade::Ok);
-        assert!(detail.contains("came home"), "{detail}");
+        assert!(detail.contains("latest published version"), "{detail}");
         assert!(fix.is_none());
         // A moved tag with a record: Behind, even at the same version —
         // the same-release-republish shape --check names.

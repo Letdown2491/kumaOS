@@ -480,16 +480,16 @@ pub fn write_context(
         let files_desktop = desktop_asset(parent, "kuma-files.desktop");
         std::fs::copy(&files_desktop, dir.join("kuma-files.desktop")).with_context(|| {
             format!(
-                "staging kuma-files.desktop: it is not beside the running kuma ({}) — \
-                 the app's entry ships from the kumaui tree beside its binary",
+                "staging kuma-files.desktop: it is not beside the running kuma ({}). The file \
+                 manager needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
         let files_icon = desktop_asset(parent, "kuma-files.png");
         std::fs::copy(&files_icon, dir.join("kuma-files.png")).with_context(|| {
             format!(
-                "staging kuma-files.png: it is not beside the running kuma ({}) — \
-                 the entry names this icon, so the icon rides with it",
+                "staging kuma-files.png: it is not beside the running kuma ({}). The file \
+                 manager needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
@@ -507,16 +507,16 @@ pub fn write_context(
         let term_desktop = desktop_asset(parent, "kuma-term.desktop");
         std::fs::copy(&term_desktop, dir.join("kuma-term.desktop")).with_context(|| {
             format!(
-                "staging kuma-term.desktop: it is not beside the running kuma ({}) — \
-                 the terminal's entry ships from the kumaui tree beside its binary",
+                "staging kuma-term.desktop: it is not beside the running kuma ({}). The \
+                 terminal needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
         let term_icon = desktop_asset(parent, "kuma-term.png");
         std::fs::copy(&term_icon, dir.join("kuma-term.png")).with_context(|| {
             format!(
-                "staging kuma-term.png: it is not beside the running kuma ({}) — \
-                 the entry names this icon, so the icon rides with it",
+                "staging kuma-term.png: it is not beside the running kuma ({}). The terminal \
+                 needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
@@ -535,16 +535,16 @@ pub fn write_context(
         let monitor_desktop = desktop_asset(parent, "kuma-monitor.desktop");
         std::fs::copy(&monitor_desktop, dir.join("kuma-monitor.desktop")).with_context(|| {
             format!(
-                "staging kuma-monitor.desktop: it is not beside the running kuma ({}) — \
-                 the monitor's entry ships from the kumaui tree beside its binary",
+                "staging kuma-monitor.desktop: it is not beside the running kuma ({}). The \
+                 system monitor needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
         let monitor_icon = desktop_asset(parent, "kuma-monitor.png");
         std::fs::copy(&monitor_icon, dir.join("kuma-monitor.png")).with_context(|| {
             format!(
-                "staging kuma-monitor.png: it is not beside the running kuma ({}) — \
-                 the entry names this icon, so the icon rides with it",
+                "staging kuma-monitor.png: it is not beside the running kuma ({}). The system \
+                 monitor needs this file. It comes from the same kumaUI build",
                 kuma_binary.display()
             )
         })?;
@@ -1716,11 +1716,22 @@ mod tests {
                 "COPY chrony.conf /etc/chrony.conf",
                 "COPY kuma-mac.conf /etc/NetworkManager/conf.d/kuma-mac.conf",
                 "COPY faillock.conf /etc/security/faillock.conf",
+                "COPY polkit-faillock.conf \
+                 /usr/lib/systemd/system/polkit-agent-helper@.service.d/10-kuma-faillock.conf",
                 "authselect enable-feature with-faillock",
             ] {
                 assert!(out.contains(named), "{named} missing for: {declaration}");
             }
         }
+    }
+
+    /// The helper may write the failure counts and nothing else. Without
+    /// the "-", a missing folder would stop every admin prompt.
+    #[test]
+    fn admin_prompts_can_write_only_the_failure_counts() {
+        let settings: Vec<&str> =
+            POLKIT_FAILLOCK.lines().filter(|line| !line.starts_with('#')).collect();
+        assert_eq!(settings, ["[Service]", "ReadWritePaths=-/run/faillock"]);
     }
 
     /// The zone carries the lane, not the world. The distinction is
@@ -3336,6 +3347,39 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         }
     }
 
+    /// systemd checks a unit's conditions only after what it waits for.
+    /// So a unit before the login screen that waits for the network
+    /// delays every boot, even one that then skips it.
+    #[test]
+    fn the_login_screen_does_not_wait_for_the_network() {
+        let dir = tempfile::tempdir().unwrap();
+        context(EVERYTHING_ON, dir.path());
+        let mut checked = Vec::new();
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            if !name.ends_with(".service") {
+                continue;
+            }
+            let unit = std::fs::read_to_string(entry.path()).unwrap();
+            let names = |key: &str, wanted: &str| {
+                unit.lines()
+                    .filter_map(|line| line.strip_prefix(key))
+                    .any(|units| units.split_whitespace().any(|u| u == wanted))
+            };
+            if !names("Before=", "greetd.service")
+                && !names("Before=", "systemd-user-sessions.service")
+            {
+                continue;
+            }
+            for slow in ["network-online.target", "NetworkManager-wait-online.service"] {
+                assert!(!names("After=", slow), "{name} makes the login screen wait for {slow}");
+            }
+            checked.push(name);
+        }
+        assert!(checked.iter().any(|name| name == "kuma-restore.service"), "{checked:?}");
+    }
+
     /// The unit that puts a home directory back on a machine that has
     /// just been installed, and the one ordering constraint that makes
     /// it possible at all.
@@ -3368,6 +3412,11 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
                 "ReadWritePaths must grant restic's metadata pass the parent {parent}: {RESTORE_SERVICE}"
             );
         }
+        // Nobody can sign in until it is done.
+        assert!(RESTORE_SERVICE.contains("\nBefore=greetd.service\n"));
+        // The wait for the network is part of the restore, so a boot
+        // with nothing to restore skips it.
+        assert!(RESTORE_SERVICE.contains("\nExecStartPre=-/usr/bin/nm-online -s -q -t 60\n"));
         // A home directory over a slow link outlasts any default.
         assert!(RESTORE_SERVICE.contains("TimeoutStartSec=infinity"));
         // The credential is PARSED by systemd, never executed by a
@@ -3795,9 +3844,9 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     fn an_account_can_have_any_valid_name() {
         let out = generate(&config(
             "schema_version = 1\n\
-             [user]\nname = \"mira\"\nssh_keys = [\"ssh-ed25519 AAAA mira@host\"]\n\
+             [user]\nname = \"mira\"\nssh_keys = [\"ssh-ed25519 AAAA user@host\"]\n\
              [other_users.sync]\n[other_users.keys]\n[other_users.keys-alex]\n\
-             [other_users.alex]\nssh_keys = [\"ssh-ed25519 AAAA alex@host\"]\n",
+             [other_users.alex]\nssh_keys = [\"ssh-ed25519 AAAA user@host\"]\n",
         ));
         for name in ["sync", "keys", "keys-alex", "alex"] {
             let copy = format!("COPY --chmod=600 kuma-user.{name} /usr/lib/kuma/users.d/{name}\n");

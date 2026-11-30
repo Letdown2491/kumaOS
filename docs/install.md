@@ -19,6 +19,10 @@ first.
 - An internet connection. The installer downloads kumaOS, and your apps
   download the first time you start it.
 
+The installer uses the whole disk. It doesn't support RAID or LVM, and it
+can't add extra partitions. You can follow the plans for other disk
+layouts in [#137](https://github.com/Letdown2491/kumaOS/issues/137).
+
 NVIDIA cards use nouveau, the open source driver. We've only tested one,
 a GTX 970. NVIDIA's own driver isn't included.
 

@@ -1,0 +1,22 @@
+name: kuma-siblings
+description: >-
+  Get the kuma and kumaUI programs that another job of this run built.
+
+runs:
+  using: composite
+  steps:
+    # If they are missing, this fails at once.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: kuma-siblings
+        path: target/debug
+    # Artifacts are zips, which lose the exec bits. Every file without a
+    # dot in its name is a program.
+    - name: make them run
+      shell: bash
+      run: |
+        find target/debug -maxdepth 1 -type f ! -name '*.*' -exec chmod +x {} +
+        sudo cp target/debug/ffmpeg-libs/* /usr/local/lib/
+        sudo ldconfig
+        target/debug/kuma --version
+        target/debug/kuma-files --version

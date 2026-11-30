@@ -155,8 +155,9 @@ kumaOS already includes FUSE 2, which many AppImages need.
 ## NVIDIA graphics
 
 kumaOS uses nouveau, the open source driver. NVIDIA's own driver isn't
-available yet. You can follow the plans in
-[#138](https://github.com/Letdown2491/kumaOS/issues/138).
+available yet. Don't add `akmod-nvidia` to your `kuma.toml`. kuma's
+package sources don't have it, so the build will fail. You can follow the
+plans in [#138](https://github.com/Letdown2491/kumaOS/issues/138).
 
 ## Report a problem
 

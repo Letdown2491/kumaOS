@@ -3,6 +3,11 @@
 Status: accepted (45.7.2, refined 45.7.3). Supersedes the dbus-activation
 story that #116's cut retired.
 
+Updated in 45.9.0: a fingerprint sign-in gives PAM no password, so the
+keyring stays locked. kuma now asks for the password once per sign-in,
+if there is a key, and unlocks the signer when the keyring opens. The
+parts below that say nothing prompts describe 45.7.3.
+
 ## The architecture
 
 The login keyring's unlock belongs to PAM, and its bus name belongs to

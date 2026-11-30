@@ -1,0 +1,76 @@
+name: site
+
+# getkumaos.com, from site/. Pull requests are checked and never
+# published. Nothing is published until the repository variable
+# PUBLISH_SITE is "true".
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - "scripts/check-site.py"
+      - ".github/workflows/site.yml"
+      - ".github/actions/no-identity/**"
+  pull_request:
+    paths:
+      - "site/**"
+      - "scripts/check-site.py"
+      - ".github/workflows/site.yml"
+      - ".github/actions/no-identity/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - run: python3 -I scripts/check-site.py site
+      # ci.yml does not run when only site/ changed, so this has to.
+      - uses: ./.github/actions/no-identity
+        with:
+          names: ${{ secrets.IDENTITY_REGEX }}
+
+  publish:
+    needs: check
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && vars.PUBLISH_SITE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One at a time, and never stopped halfway.
+    concurrency:
+      group: site-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Running an old run again must not bring back an old website.
+      - name: site/ is still what main has
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth 1 origin refs/heads/main
+          if ! git diff --quiet HEAD FETCH_HEAD -- site; then
+            echo "::error::main has a different site/ now, so this would publish an old one"
+            exit 1
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

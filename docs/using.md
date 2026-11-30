@@ -38,12 +38,12 @@ For a command line tool, use Homebrew:
 $ brew install ripgrep
 ```
 
-**Don't run Homebrew's tools as root.** The first account created on the
-computer (user ID 1000) owns them and can change them, so a changed tool
-could take over the whole system. Root terminals don't set up Homebrew.
-To open one, use `sudo -i` or `su -`, not plain `su`, which can keep your
-account's list of places to look for programs. If you use another account,
-only use Homebrew if you trust the first one.
+**Don't run Homebrew's tools as root, such as with `sudo`.** The first
+account created on the computer (user ID 1000) can change those tools, so
+a changed one could take over the whole system. If you need a root
+terminal, open it with `sudo -i` or `su -`. Plain `su` might still find
+Homebrew's tools. If you use a different account, only use Homebrew if
+you trust the first one.
 
 kumaOS keeps apps you install this way, and updates them with the others.
 
@@ -341,7 +341,20 @@ is locked for a day. To unlock it, use
 
 ### Free up space
 
-Builds leave files behind. To delete the ones you don't need:
+Builds leave files behind. `kuma clean` deletes the ones kuma doesn't
+need. **It also deletes leftover build containers and every Podman image
+without a name, even ones you made yourself. It doesn't ask first.** On
+kumaOS, this includes images that belong to root. It keeps images that a
+container is using. If you use Podman for other things, look for images
+called `<none>` first:
+
+```console
+$ podman images
+$ sudo podman images
+```
+
+If you want to keep one, give it a name with `podman tag`, or `sudo
+podman tag` if it belongs to root. Then run:
 
 ```console
 $ kuma clean
@@ -360,6 +373,8 @@ $ kuma run no-home -- npm install
 
 The command can change files in that project, and it can use the
 internet. To block the internet too, use `airlock` instead of `no-home`.
+On a system other than kumaOS, `no-home` needs Linux 6.12 or newer with
+Landlock turned on.
 You can't run this from your home folder itself, a folder that contains
 it, a snapshot, or a system folder such as `/proc`.
 

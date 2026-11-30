@@ -4704,6 +4704,12 @@ smoke_boot() {
         || bad "faillock.conf lost its deny count"
     guest 'grep -q "^unlock_time = 86400" /etc/security/faillock.conf' \
         || bad "faillock.conf lost its unlock time"
+    # Admin prompts count failures too, in a folder their unit could
+    # otherwise find read-only.
+    value=$(guest 'systemctl show -P ReadWritePaths polkit-agent-helper@smoke.service') \
+        || bad "could not read the admin prompt service's settings"
+    [ "$value" = "-/run/faillock" ] \
+        || bad "admin prompts can write to '$value', not just /run/faillock"
     ok "login brute force is capped"
 
     # The login screen has its own PAM file. A file in /etc would win
@@ -4780,7 +4786,7 @@ smoke_boot() {
     fi
 
     # The full libav, wherever the binary that needs it rode along. On
-    # the same Fedora the free and full builds share the soname (62), so
+    # the same Fedora the free and full builds share the soname, so
     # ldconfig cannot tell them apart and package presence is the only
     # honest codec check. Both halves of the swap, then: the full build
     # in — the compose's --allowerasing resolved — and the stripped free
@@ -4881,6 +4887,45 @@ for mode in no-home airlock; do
 done
 PROBE
     ) || bad "kuma run shows a command the wrong files: $out"
+    # X11's socket has no path to hide. The first connection proves the
+    # test's own socket works, so being refused afterwards means something.
+    out=$(ssh "${ssh_opts[@]}" bash -s 2>&1 <<'PROBE'
+command -v python3 >/dev/null || { echo "no python3"; exit 0; }
+dir=$(mktemp -d) && cd "$dir" || exit 1
+cat > socket-test.py <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+if sys.argv[1] == "listen":
+    s.bind("\0kuma-smoke")
+    s.listen()
+    open("ready", "w").close()
+    time.sleep(120)
+try:
+    s.connect("\0kuma-smoke")
+    print("connected")
+except PermissionError:
+    print("blocked")
+except ConnectionRefusedError:
+    print("not there")
+PY
+python3 -I socket-test.py listen </dev/null >/dev/null 2>&1 &
+listener=$!
+trap 'kill $listener 2>/dev/null' EXIT
+for _ in $(seq 50); do [ -e ready ] && break; sleep 0.2; done
+out=$(python3 -I socket-test.py connect)
+[ "$out" = "connected" ] || { echo "the test socket doesn't work: $out"; exit 1; }
+out=$(kuma run no-home -- python3 -I socket-test.py connect </dev/null 2>&1)
+[ "$out" = "blocked" ] || { echo "no-home: $out"; exit 1; }
+out=$(kuma run airlock -- python3 -I socket-test.py connect </dev/null 2>&1)
+[ "$out" = "not there" ] || { echo "airlock: $out"; exit 1; }
+echo "both blocked"
+PROBE
+    ) || bad "kuma run can reach sockets outside the sandbox: $out"
+    case $out in
+        "both blocked") ok "kuma run can't reach sockets such as X11's" ;;
+        "no python3") note "no python3 in this image, so kuma run's socket test was skipped" ;;
+        *) bad "could not check kuma run's sockets: $out" ;;
+    esac
     out=$(ssh "${ssh_opts[@]}" 'unshare -U true' 2>&1) \
         || bad "the guest denies unprivileged user namespaces, which bwrap needs: $out"
     # The refusal rides STDERR (bail! -> anyhow -> stderr), and guest()

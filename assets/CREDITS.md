@@ -120,5 +120,3 @@ repository.
   `gh attestation verify <archive> --repo mmalmi/hashtree`, and check
   that both binaries are still under `hashtree/`. Use a `vX.Y.Z` tag:
   "latest" can be a different package.
-
-## The rest

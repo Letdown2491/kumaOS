@@ -876,7 +876,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 // promises one would be a lie.
                 if self.bunker.is_none() {
                     return err_response(anyhow!(
-                        "the bunker is locked; unlock it and the pairing can land"
+                        "the bunker is locked; unlock it, then pair the app again"
                     ));
                 }
                 if let Some(fault) = self.engine.pairings_fault() {
@@ -977,7 +977,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 // beside a closed gate is a URI nobody can answer.
                 if self.bunker.is_none() {
                     return err_response(anyhow!(
-                        "the bunker is locked; unlock it and the pairing URI comes with it"
+                        "the bunker is locked; unlock it to get the pairing link"
                     ));
                 }
                 if let Some(fault) = self.engine.pairings_fault() {
@@ -1015,8 +1015,16 @@ impl<S: super::vault::SecretStore> Daemon<S> {
     /// running locked — the doctor will say so too.
     pub async fn startup_unlock(&mut self) -> Result<String> {
         self.vault.unlock().await?;
-        let key =
-            self.vault.key().ok_or_else(|| anyhow!("unlocked the vault and found no key"))?.clone();
+        let key = self
+            .vault
+            .key()
+            .ok_or_else(|| {
+                anyhow!(
+                    "the keyring is unlocked, but there's no key \
+             in it"
+                )
+            })?
+            .clone();
         self.touch();
         Ok(self.arm_bunker(&key))
     }
@@ -1171,7 +1179,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                     let pubkey = self.arm_bunker(&key);
                     Response::Ok(OkResponse::Unlock { ok: true, pubkey })
                 }
-                None => err_response(anyhow!("unlocked the vault and found no key")),
+                None => err_response(anyhow!("the keyring is unlocked, but there's no key in it")),
             },
             Err(e) => err_response(anyhow!("{e}")),
         }

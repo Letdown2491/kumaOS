@@ -77,9 +77,20 @@ $ cosign verify --key cosign.pub ghcr.io/letdown2491/kuma:niri
 
 ### Automatic checks
 
-Every kumaOS system has that public key. It only installs an image from
-`ghcr.io/letdown2491/kuma` if it's signed with our key. `kuma doctor`
-makes sure this check is working.
+Every kumaOS system has that public key. With its standard settings,
+it only installs an image from `ghcr.io/letdown2491/kuma` if it's signed
+with our key. `kuma doctor` makes sure this check is set up.
+
+**Your own signature settings can replace ours.** Podman can use
+`~/.config/containers/policy.json` instead of
+`/etc/containers/policy.json`. If your file doesn't ask for our
+signature, `kuma upgrade` might not check it when it adds your setup to a
+new version. `kuma doctor` warns you and says how to fix it. Root can
+have its own file too. To check that one, run `sudo kuma doctor`.
+
+If you use kuma to install kumaOS from another Linux system, that
+system's signature settings are used, and they may not check for our
+signature. To check the image first, use the `cosign` command above.
 
 This doesn't check images from anywhere else, including Fedora's. It also
 doesn't check images you build, because kuma doesn't sign them.

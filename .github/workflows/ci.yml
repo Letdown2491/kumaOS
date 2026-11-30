@@ -11,7 +11,13 @@ on:
       - main
     tags:
       - "v*"
+    # site.yml checks these. GitHub ignores path filters for tags. Add
+    # nothing else here: what this lists is not tested.
+    paths-ignore:
+      - "site/**"
   pull_request:
+    paths-ignore:
+      - "site/**"
   workflow_dispatch:
     # The tier switch, by hand. The full battery is what a dispatch is
     # FOR -- but a release branch wants its fast tier green before the
@@ -24,8 +30,9 @@ on:
   # Two things change while this tree sits still. A dependency becomes
   # vulnerable on the day the advisory lands, and a Fedora update can
   # break a boot that was green yesterday. So the audit and the heavy
-  # tier both run daily. The image job opts out below: nothing it builds
-  # changes.
+  # tier both run daily. The image job opts out below: the heavy tier
+  # already builds niri, minimal is for advanced users, and COSMIC is
+  # going away.
   schedule:
     - cron: "0 5 * * *"
 
@@ -53,6 +60,12 @@ env:
 # and nothing here needs more than the checkout.
 permissions:
   contents: read
+
+# A new push to a pull request stops the run for the old one. Every other
+# run has a group of its own, so nothing stops it or makes it wait.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   # Whether the heavy jobs run. One job decides, so they cannot each
@@ -91,33 +104,30 @@ jobs:
   # The siblings build, once per head (#74's Option A): kuma plus the
   # five kumaui binaries beside it, as one artifact every booting job of
   # this run downloads instead of re-running the full sibling compile
-  # itself. Before this, every install-boot job paid the kumaui build —
-  # vendored gpui, release mode, no cache — for binaries the run had
-  # already built an hour earlier one job over, and the tag road paid it
-  # four times across its own jobs. The expensive build now happens
-  # exactly once per head, here.
+  # itself. kumaUI is only built here when there is no saved copy of it.
   #
-  # The tag push is in the condition beside the heavy runs: the road's
-  # jobs consume this artifact across the workflow boundary, and without
-  # the tag-triggered build there would be nothing to consume — ci runs
-  # its fast tier on tags, and no other run of this sha builds siblings.
+  # Not on a tag. publish.yml tests a release with the binaries it built.
   siblings:
     runs-on: ubuntu-24.04
     needs: when
-    if: needs.when.outputs.heavy == 'true' || startsWith(github.ref, 'refs/tags/')
-    timeout-minutes: 120
+    if: needs.when.outputs.heavy == 'true'
+    # 12 to 15 minutes when kumaUI has to be built
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --locked
-      - uses: ./.github/actions/kuma-shell
+      - uses: ./.github/actions/kuma-shell-cached
         with:
           kuma-dir: target/debug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kuma-siblings
-          # The fifteen files `kuma build`'s staging gate resolves beside
+          # FFmpeg's libraries, which kuma-files needs to run here, and
+          # the fifteen files `kuma build`'s staging gate resolves beside
           # the running kuma: kuma itself, the five kumaui shells, the
           # nostr road's three (its stamps carry the crate version, not
           # a commit — the gate holds them to the version), and the
@@ -144,6 +154,7 @@ jobs:
             target/debug/kuma-files.png
             target/debug/kuma-term.png
             target/debug/kuma-monitor.png
+            target/debug/ffmpeg-libs/
           if-no-files-found: error
           retention-days: 7
 
@@ -158,6 +169,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           components: clippy, rustfmt
@@ -240,6 +253,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # v7 runs on node24, which v5 only reached by the runner forcing it
@@ -292,6 +307,22 @@ jobs:
             NIP46_RATE_LIMIT=5 NIP46_EVICTION_WAIT_SECS=90 \
             cargo test --locked --test interop -- --nocapture
 
+  # Cargo.toml says which Rust is the oldest that can build kuma. Every
+  # other job uses the newest, so this is the only one that checks it.
+  oldest-rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          [ -n "$oldest" ] || { echo "::error::Cargo.toml has no rust-version"; exit 1; }
+          rustup toolchain install "$oldest" --profile minimal
+          cargo "+$oldest" check --locked
+
   # Doc-tests as their own required check: nextest does not run
   # them, and a battery job that also carried the docs would make
   # "docs required" mean "everything required". Same shape as the
@@ -301,6 +332,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - run: cargo test --locked --doc
 
@@ -331,12 +364,9 @@ jobs:
     runs-on: ubuntu-24.04
     # the real exposure here: it normally takes 12 to 14 minutes, and the default is six hours
     timeout-minutes: 45
-    # Skipped on the daily run: this builds a real image with
-    # podman, and the tree it builds from is the same one it built last
-    # week. The boot job below does run on the daily one, because its
-    # input is the moving base rather than the tree.
+    # Skipped on the daily run, for the reason beside the schedule.
     #
-    # Skipped on a tag for the same reason. Cutting a release means
+    # Skipped on a tag because it has already run. Cutting a release means
     # pushing main, waiting for it to go green, and tagging the commit
     # that went green, so the tag names a tree this job has already built;
     # rebuilding three composed images to reach the same answer only
@@ -346,10 +376,12 @@ jobs:
     if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --locked
-      - uses: ./.github/actions/kuma-shell
+      - uses: ./.github/actions/kuma-shell-cached
         with:
           kuma-dir: target/debug
       - name: smoke (check + image)
@@ -409,6 +441,8 @@ jobs:
         example: [niri]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: smoke (install + boot)
         uses: ./.github/actions/install-boot
         with:
@@ -463,6 +497,8 @@ jobs:
     timeout-minutes: 105
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: smoke (boot + delta upgrade)
         uses: ./.github/actions/install-boot
         with:
@@ -491,6 +527,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: smoke (boot + customized upgrade)
         uses: ./.github/actions/install-boot
         with:
@@ -537,6 +575,8 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: install the image this tree builds, and boot it
         uses: ./.github/actions/install-boot
         with:
@@ -601,6 +641,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: install with a swapfile, hibernate under Secure Boot, resume
         uses: ./.github/actions/install-boot
         with:
@@ -641,6 +683,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: install, back up, destroy, restore, boot
         uses: ./.github/actions/install-boot
         with:
@@ -683,17 +727,14 @@ jobs:
   # switched attaching on once this had gone green on a hosted runner.
   iso:
     runs-on: ubuntu-24.04
-    needs: when
+    needs: [when, siblings]
     if: needs.when.outputs.heavy == 'true'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --locked
-      - uses: ./.github/actions/kuma-shell
         with:
-          kuma-dir: target/debug
+          persist-credentials: false
+      - uses: ./.github/actions/kuma-siblings
 
       # For qemu and OVMF. The ISO is UEFI-only: it carries an EFI System
       # Partition and no BIOS boot image, so a firmware-less qemu falls
@@ -760,11 +801,9 @@ jobs:
     # the #99 class in its worst form, a false green published to the
     # thread. The red counter below counts skipped, and the audit's
     # Nov 2026 full-audit flagged exactly that shape here.
-    needs: [when, siblings, test, interop, doc-tests, audit, boot, boot-delta, upgrade-setup, install, hibernate, dead-disk, iso]
-    if: >-
-      always() &&
-      needs.when.outputs.heavy == 'true' &&
-      github.event_name == 'schedule'
+    needs: [when, siblings, test, interop, oldest-rust, doc-tests, audit, boot, boot-delta, upgrade-setup, install, hibernate, dead-disk, iso]
+    # Even if `when` fails. Then nothing else runs, and this says so.
+    if: always() && github.event_name == 'schedule'
     # The whole job is one gh call on the open thread; anything longer
     # is a bug.
     timeout-minutes: 10
@@ -783,12 +822,19 @@ jobs:
         run: |
           set -euo pipefail
           title="[nightly] main's boot laps went red"
-          number=$(gh issue list -R "$REPO" --state open --search "$title in:title" --json number --jq '.[0].number' || true)
-          verdicts=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.key != "when") | "\(.key): \(.value.result)"] | join(", ")')
+          # Only an issue this job opened, with exactly this title. If the
+          # list cannot be read, stop, or it could open a second one.
+          # gh's own --app filter finds none of them, so jq does it.
+          number=$(gh issue list -R "$REPO" --state open --limit 1000 \
+            --json number,title,author |
+            jq -r --arg title "$title" 'map(select(
+              .title == $title and .author.login == "app/github-actions"
+            ))[0].number // empty')
+          verdicts=$(echo "$NEEDS" | jq -r '[to_entries[] | "\(.key): \(.value.result)"] | join(", ")')
           # skipped counts as red: it means a precondition lap failed
           # and this lap never ran, which is a red night wearing a
           # shrug — never a green one.
-          red=$(echo "$NEEDS" | jq '[to_entries[] | select(.key != "when") | .value.result | select(. == "failure" or . == "cancelled" or . == "skipped")] | length')
+          red=$(echo "$NEEDS" | jq '[to_entries[] | .value.result | select(. == "failure" or . == "cancelled" or . == "skipped")] | length')
           if [ "$red" -gt 0 ]; then
             body="the nightly battery went red at $(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
@@ -826,6 +872,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           # The message check below reads 50 commits. The default depth
           # is one, so until 45.9.0 it only ever read the newest.
           fetch-depth: 50
@@ -835,65 +882,6 @@ jobs:
           tool: cargo-audit
       - run: cargo audit ${{ github.event_name == 'schedule' && '--deny yanked' || '' }}
 
-      # What a stranger clones must say nothing about who built it.
-      #
-      # Three history rewrites established that before this repo went
-      # public, and every line of prose written afterwards put it back:
-      # sixteen in tracked files and four in commit messages, found by
-      # hand on 2026-08-22, six releases after the rule was set. A rule
-      # nothing grades is not kept, so this grades it.
-      #
-      # BY SHAPE, because a public gate cannot name the private strings
-      # without writing them into the repo it is protecting. An absolute
-      # home path has a shape, and scripts/publish-audit.sh already
-      # matches it against the built binary for the same reason;
-      # linuxbrew is excluded there and here because it is a real path
-      # that belongs to the software rather than to a person.
-      - name: no builder identity in the tree
-        run: |
-          set -euo pipefail
-          # The allowlist is names that are deliberately not anybody's:
-          # linuxbrew is the software's own path, runner is GitHub's, and
-          # the rest are fixtures. Adding a real name here is a visible
-          # act in review, which is the point of listing them.
-          # Matched against the path at the end of the line and nothing
-          # before it, so a file's own name cannot excuse what is in it.
-          allowed=':/(var/)?home/(linuxbrew|runner|myuser|x|me|shared|mira|kai|testbox)/$'
-          # No `head` to bound the output: the early exit SIGPIPEs the
-          # grep, pipefail reads the death as a failed condition, and a
-          # tree full of paths prints the all-clear.
-          if paths=$(grep -rInoE '/(var/)?home/[a-z_][a-z0-9_-]*/' \
-                --exclude-dir=.git . | grep -vE "$allowed") && [ -n "$paths" ]; then
-            echo "::error::an absolute home path is in the tree:"; echo "$paths"; exit 1
-          fi
-          echo "no absolute home paths outside linuxbrew"
-
-      # And by name, with the names kept OUT of the repo. The needle is a
-      # regex in a secret; the gate is public and the thing it looks for
-      # is not. Absent secret means skip, so a fork and an outside pull
-      # request do not fail on something they cannot see.
-      - name: no builder identity in the messages
-        env:
-          NEEDLE: ${{ secrets.IDENTITY_REGEX }}
-        run: |
-          set -euo pipefail
-          if [ -z "${NEEDLE:-}" ]; then
-            echo "::notice::IDENTITY_REGEX is not set; name check skipped"
-            exit 0
-          fi
-          # Counted, not `grep -q`: -q exits at the first match, which
-          # kills git with SIGPIPE, and pipefail reads that as no match.
-          hits=$(git log --format='%H %B' -50 | { grep -ciE "$NEEDLE" || true; })
-          if [ "$hits" -gt 0 ]; then
-            echo "::error::a commit message in the last 50 names the builder"
-            exit 1
-          fi
-          if grep -rIlqE "$NEEDLE" --exclude-dir=.git . ; then
-            # the match names itself: a red run that says only "the
-            # builder is named" sent us hunting a regex nobody could
-            # read. The file list is not secret — the needle is.
-            grep -rIlE "$NEEDLE" --exclude-dir=.git . | sed 's/^/  /' >&2
-            echo "::error::a tracked file names the builder"
-            exit 1
-          fi
-          echo "no builder identity by name"
+      - uses: ./.github/actions/no-identity
+        with:
+          names: ${{ secrets.IDENTITY_REGEX }}

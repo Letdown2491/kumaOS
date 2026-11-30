@@ -71,6 +71,26 @@ still have things like your username and where your backups go.
 
 ### Computer states
 
+`kuma --json` gives one of these in `state`:
+
+| State | What it means |
+|---|---|
+| `live` | it's running from the installer |
+| `no-config` | there's no `kuma.toml` yet |
+| `config-invalid` | `kuma.toml` has a mistake |
+| `not-built` | `kuma.toml` hasn't been built on this computer |
+| `edited` | `kuma.toml` has changed since the last build |
+| `stale-build` | the image needs to be built again, such as when a different kuma built it |
+| `built` | the image is ready, but this computer isn't using it |
+| `built-ahead` | there's a newer build than the system that's running |
+| `staged` | a new system is waiting for a restart |
+| `converging` | it's still setting itself up |
+| `drifted` | something is different from `kuma.toml` |
+| `in-sync` | it matches its settings, and nothing is waiting |
+
+Later versions can add states. If you don't know one, use `actions` to
+see what to do. Some states need more care:
+
 - **`live`** means it's running from the installer. Nothing you do there
   is saved, and most `doctor` checks don't apply. The only action is
   `kuma install`. It doesn't include a disk, because it asks which one
@@ -79,7 +99,6 @@ still have things like your username and where your backups go.
   apps the first time it starts. This can take several minutes. Don't run
   `kuma sync`, because it's already running. Wait, then run `kuma --json`
   again.
-- **`drifted`** means something is different from `kuma.toml`.
 
 ### Updates
 
@@ -292,6 +311,10 @@ These commands make changes:
 
 | Command | What it does |
 |---|---|
+| `generate` | makes a new key |
+| `import` | imports a key from standard input. For an `ncryptsec`, send the passphrase on the second line. |
+| `export` | makes an encrypted copy of the key. With `--json`, it's in the response instead of a file. |
+| `touch` | restarts the automatic lock timer, without unlocking the signer |
 | `bunker --json` | makes a one-time pairing link. It's in `uri`. |
 | `connect --json '<nostrconnect-uri>'` | pairs an app using its own link |
 | `revoke` | blocks an app but keeps its record |

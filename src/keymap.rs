@@ -107,10 +107,9 @@ pub(crate) fn validate(layout: &str) -> Result<()> {
     for ch in layout.chars() {
         if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() && ch != '-' && ch != '_' {
             bail!(
-                "keymap name {layout:?} contains {ch:?}; a keymap is spelled from \
-                 lowercase letters, digits, '-' and '_' (see `localectl list-keymaps`). \
-                 XKB variants are not keymap names — the same value has to work for \
-                 the console and the session both."
+                "keymap name {layout:?} contains {ch:?}. Only use lowercase letters, digits, \
+                 '-' and '_'. To see the names you can use, run `localectl list-keymaps`. \
+                 Desktop layout variants don't work, because text consoles use this name too."
             );
         }
     }
@@ -385,7 +384,7 @@ pub(crate) fn write_stanza_file(path: &Path, layout: &str) -> Result<()> {
     let tmp = dir.join(".keymap.kdl.kuma-tmp");
     std::fs::write(&tmp, stanza(layout)).with_context(|| {
         format!(
-            "cannot write {}: kuma keymap apply needs root — `sudo kuma keymap apply {layout}`",
+            "cannot write {}: this needs root. Run `sudo kuma keymap apply {layout}`",
             path.display()
         )
     })?;
@@ -427,7 +426,7 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
              root, and the name has to be in `localectl list-keymaps`)"
         )
     })?;
-    note(&format!("localectl set-keymap: the TTYs speak {layout:?} now"));
+    note(&format!("localectl set-keymap: text consoles now use {layout:?}"));
 
     // The boot layer, read back now that the write landed: the include
     // tells the caller whether this image's session could follow at
@@ -437,8 +436,8 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
     let layers = Layers::read();
     if !layers.wired {
         note(
-            "this image's session config predates the keymap include: the session and the \
-             greeter pick the layout up on the next image that carries the include",
+            "this system is too old to change the desktop and login screen's keyboard layout \
+             right away. A newer system will use the layout you chose",
         );
     }
     match &layers.boot {
@@ -509,8 +508,8 @@ pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
     match &layers.boot {
         Some(boot) => println!("disk passphrase prompt: {boot} (set when this was installed)"),
         None => println!(
-            "the initramfs (the LUKS passphrase prompt) speaks the baked layout: a runtime \
-             apply cannot move it, a compose carrying [system].keymap can"
+            "the disk password prompt still uses the old layout. To change it there, set \
+             [system].keymap in kuma.toml and build again"
         ),
     }
     for drift in &drifts {

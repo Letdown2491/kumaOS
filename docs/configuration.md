@@ -66,8 +66,10 @@ accept one.
 
 ## [user]
 
-This is the computer's main account. If someone else will use the built
-system, leave it out. The kumaOS installer will ask them for their own.
+This is the computer's main account. You can only have one, but you can
+add as many [other accounts](#other_users) as you want. If someone else
+will use the built system, leave this section out. The kumaOS installer
+will ask them for their own account.
 
 | Setting | Default | What it does |
 |---|---|---|

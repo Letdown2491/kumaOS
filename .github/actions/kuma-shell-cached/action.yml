@@ -1,0 +1,69 @@
+name: kuma-shell-cached
+description: >-
+  The kuma-shell action for tests. It reuses the last build of the same
+  kumaUI commit.
+
+# Building kumaUI and its libav takes 10 to 17 minutes, and neither
+# changes until the kuma-shell action does. So that file is the key.
+# If anything else that goes into the build changes, such as the runner,
+# raise the number in the key.
+#
+# For tests only. Anything released is built from nothing, so release.yml
+# and publish.yml use the kuma-shell action itself. A test checks that.
+
+inputs:
+  kuma-dir:
+    description: >-
+      Directory, relative to the workspace, holding the kuma binary that
+      `kuma build` will run as.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Not in target/, which rust-cache cleans and saves.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: saved
+      with:
+        path: kumaui-built
+        key: kumaui-1-ubuntu-24.04-${{ hashFiles('.github/actions/kuma-shell/action.yml') }}
+
+    # A saved copy that does not run here is built again, not trusted.
+    # Its commit is checked later, by `kuma build`.
+    - name: check the saved copy
+      id: check
+      shell: bash
+      run: |
+        usable=true
+        if [ -d kumaui-built/ffmpeg-libs ]; then
+          sudo cp kumaui-built/ffmpeg-libs/* /usr/local/lib/
+          sudo ldconfig
+        fi
+        for bin in kuma-shell kuma-greeter kuma-files kuma-term kuma-monitor; do
+          "kumaui-built/$bin" --version || usable=false
+        done
+        for app in kuma-files kuma-term kuma-monitor; do
+          [ -s "kumaui-built/$app.desktop" ] || usable=false
+          [ -s "kumaui-built/$app.png" ] || usable=false
+        done
+        echo "usable=$usable" >> "$GITHUB_OUTPUT"
+        [ "$usable" = true ] || echo "::notice::no usable saved copy of kumaUI, so this job builds it"
+
+    - uses: ./.github/actions/kuma-shell
+      if: steps.check.outputs.usable != 'true'
+      with:
+        kuma-dir: kumaui-built
+
+    # Saved now rather than when the job ends, so a test that fails later
+    # does not cost the next run this build.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: steps.check.outputs.usable != 'true' && steps.saved.outputs.cache-hit != 'true'
+      with:
+        path: kumaui-built
+        key: ${{ steps.saved.outputs.cache-primary-key }}
+
+    - name: put kumaUI beside kuma
+      shell: bash
+      env:
+        KUMA_DIR: ${{ inputs.kuma-dir }}
+      run: cp -r kumaui-built/* "${KUMA_DIR%/}/"

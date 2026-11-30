@@ -132,7 +132,8 @@ fn heal_from(
             if let Some(schema) = value.get("schema_version").and_then(|v| v.as_integer()) {
                 if schema as u32 > config::CURRENT_SCHEMA {
                     bail!(
-                        "the baked declaration speaks schema {schema}, this kuma understands {}",
+                        "the system's kuma.toml uses schema {schema}, but this kuma only \
+                         understands up to {}",
                         config::CURRENT_SCHEMA
                     );
                 }
@@ -142,9 +143,9 @@ fn heal_from(
                 .map(|v| {
                     config::read_value::<BTreeMap<String, config::AdditionalUser>>(v.clone())
                         .context(
-                            "the baked declaration's [other_users] speaks a schema this \
-                                  kuma cannot read",
-                        )
+                        "this kuma cannot read [other_users] in the system's kuma.toml. It may \
+                             need a newer kuma",
+                    )
                 })
                 .transpose()?
                 .unwrap_or_default()

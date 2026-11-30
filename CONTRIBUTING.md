@@ -18,7 +18,7 @@ This script runs the tests in a container that has one:
 
 ```console
 $ scripts/test.sh
-$ scripts/test.sh --test golden
+$ scripts/test.sh --test json_shapes
 ```
 
 The container uses the Rust tools and downloads in your home folder. If
@@ -107,14 +107,22 @@ in each other's way:
 | `scripts/smoke.sh --install` | Also installs to a disk image and checks it. Needs `sudo`. |
 | `scripts/smoke.sh --boot` | Also starts each example in a virtual machine. Needs `sudo` and KVM. |
 | `scripts/smoke.sh --boot niri` | Does this only for the niri example. |
+| `scripts/smoke.sh --iso` | Builds the live installer and starts it in a virtual machine. |
 | `scripts/smoke.sh --published ghcr.io/letdown2491/kuma:niri` | Installs and starts an image we've published. |
 
 Some options add to those tests:
 
 - With `--published`, `--upgrade-to <image>` tests an upgrade.
 - With `--published`, `--encrypted` tests an encrypted disk.
+- With `--published`, `--hibernate` tests hibernation. Add
+  `--secure-boot` to check that Secure Boot blocks it.
 - With `--boot`, `--delta` tests `kuma upgrade` on a system that was
   built locally.
+
+The comments at the top of the script explain the other options.
+**`--published-delta` deletes all of root's Podman images, containers and
+volumes.** It only runs on GitHub's own runners. Don't change the check
+that stops it from running anywhere else.
 
 Tests that use `sudo` can leave files owned by root in `vm-smoke/`. If
 those stop your next container build from working, delete the folder.
@@ -123,14 +131,25 @@ those stop your next container build from working, delete the folder.
 
 The files in `.github/workflows/` are the full reference:
 
-- **`ci.yml`** runs the quicker tests on every push and pull request.
-  It also builds every example, except on tags. Longer virtual machine
+- **`ci.yml`** runs the quicker tests on version tags, pushes to `main`
+  and pull requests, unless they only change `site/`. It also builds
+  every example, except on tags. Longer virtual machine
   tests run each day, or when someone starts them by hand. They cover
   starting, installing, upgrading, hibernating, restoring and the live
-  installer. A daily report treats a skipped test as a failure.
+  installer. A daily report treats a skipped test as a failure. A new
+  push to a pull request stops its older run. Tests reuse the last
+  kumaUI build until `.github/actions/kuma-shell/action.yml` changes.
+  Releases always build it again.
 - **`rolling.yml`** tests making a release each time something other
-  than a Markdown file or the license changes on `main`. It doesn't
-  publish anything.
+  than a Markdown file, the license or `site/` changes on `main`. It
+  doesn't publish anything.
+- **`site.yml`** checks the website in `site/` for broken links, missing
+  images, private names, and anything loaded from another site. Pull
+  requests are never published. Changes on `main` are published to
+  getkumaos.com only if the repository variable `PUBLISH_SITE` is
+  `true`. To check it yourself, run
+  `python3 -I scripts/check-site.py site`. This doesn't check for
+  private names, so look for those before you push.
 - **`release.yml`** makes the release files.
 - **`publish-tag.yml`** and **`publish.yml`** build, test and publish
   the niri image for each version tag.
@@ -229,11 +248,11 @@ To fix a published version, release a new one. If the code needs a fix
 before the image is published, release a new version for that too.
 Otherwise, the release files and the image won't come from the same code.
 
-The release has five downloads: `kuma`,
-`kuma-nostrd`, `kuma-nostr`, `nip46-relay` and the live installer. Each
-one has a checksum and a signature, so there are 15 files in all. The
-release page isn't published until it has all of them. The filenames don't include a
-version, so links to the latest release keep working.
+The release has five downloads: `kuma`, `kuma-nostrd`, `kuma-nostr`,
+`nip46-relay` and the live installer. Each one has a checksum and a
+signature, so there are 15 files in all. The release page isn't published
+until it has all of them. The filenames don't include a version, so links
+to the latest release keep working.
 
 ### Practice a release
 
@@ -242,17 +261,15 @@ These don't publish a release or change the image tags people use:
 - **The release files:** run `release.yml` from a branch with
   `attach_iso` turned on.
 - **The image:** run `publish.yml` with `promote` turned off. It builds
-  the image, signs it, and tests it using a temporary tag. Run `ci.yml`
-  on the same commit first, with the longer tests turned on. `publish.yml`
-  uses files from that run.
+  the image, signs it, and tests it using a temporary tag.
 
 ### Publish an image by hand
 
 Use this if the image for a tagged version wasn't published. **If the
 problem was in the workflow, and not in kuma, start `publish.yml` from
 `main`.** A tag uses the workflow from when it was made, without any
-later fixes. Everything else has to match the tag, except `scripts/` and
-Markdown files. The `kuma-shell` action has to match too, because it
+later fixes. Everything else has to match the tag, except `scripts/`,
+`site/` and Markdown files. The `kuma-shell` action has to match too, because it
 chooses which kumaUI goes in the image. If something else has changed,
 `publish.yml` stops before it builds. Release a new version instead.
 

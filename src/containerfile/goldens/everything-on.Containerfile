@@ -43,6 +43,11 @@ COPY kuma-files.png /usr/share/icons/hicolor/256x256/apps/kuma-files.png
 RUN desktop-file-validate /usr/share/applications/kuma-files.desktop \
     && test -x /usr/bin/kuma-files \
     && test -f /usr/share/icons/hicolor/256x256/apps/kuma-files.png
+RUN libs=$(ldd /usr/bin/kuma-files 2>&1 || true) \
+    && if [ -z "$libs" ] || echo "$libs" | grep 'not found'; then \
+        echo "kuma-files can't use this image's libraries. Use a newer kumaOS release, or build kumaUI again on the same Fedora version as the image." >&2; \
+        exit 1; \
+    fi
 COPY --chmod=755 kuma-term /usr/bin/kuma-term
 COPY kuma-term.desktop /usr/share/applications/kuma-term.desktop
 COPY kuma-term.png /usr/share/icons/hicolor/256x256/apps/kuma-term.png
@@ -156,6 +161,7 @@ COPY public.zone.xml /etc/firewalld/zones/public.xml
 COPY chrony.conf /etc/chrony.conf
 COPY kuma-mac.conf /etc/NetworkManager/conf.d/kuma-mac.conf
 COPY faillock.conf /etc/security/faillock.conf
+COPY polkit-faillock.conf /usr/lib/systemd/system/polkit-agent-helper@.service.d/10-kuma-faillock.conf
 
 RUN authselect enable-feature with-faillock && authselect apply-changes
 

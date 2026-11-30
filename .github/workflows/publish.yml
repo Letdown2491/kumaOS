@@ -145,8 +145,8 @@ jobs:
       - uses: ./.github/actions/apt-route
         if: inputs.promote
       # It also has to be the tag's code. Not always its commit: a fix to
-      # the workflow itself is published from main. So workflows, scripts
-      # and Markdown may differ, because none of them is in the image.
+      # the workflow itself is published from main. So workflows, scripts,
+      # the website and Markdown may differ: none of them is in the image.
       # The kuma-shell action may not, because it picks the kumaUI build.
       - name: this version is tagged, and not published yet
         if: inputs.promote
@@ -162,7 +162,7 @@ jobs:
           }
           git fetch --quiet --depth 1 origin "refs/tags/v$VERSION"
           changed=$(git diff --no-renames --name-only FETCH_HEAD HEAD -- . \
-            ':(exclude).github' ':(exclude)scripts' ':(exclude)*.md')
+            ':(exclude).github' ':(exclude)scripts' ':(exclude)site' ':(exclude)*.md')
           shell=$(git diff --no-renames --name-only FETCH_HEAD HEAD -- .github/actions/kuma-shell)
           if [ -n "$changed$shell" ]; then
             printf '%s\n' "$changed" "$shell"
@@ -264,6 +264,30 @@ jobs:
             podman volume rm -f kuma-compose-cache >/dev/null 2>&1 || true
             sleep 120
           done
+
+      # For the jobs that test the image, so they do not build these too.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kuma-siblings
+          path: |
+            target/release/kuma
+            target/release/kuma-shell
+            target/release/kuma-greeter
+            target/release/kuma-files
+            target/release/kuma-term
+            target/release/kuma-monitor
+            target/release/kuma-nostrd
+            target/release/kuma-nostr
+            target/release/nip46-relay
+            target/release/kuma-files.desktop
+            target/release/kuma-term.desktop
+            target/release/kuma-monitor.desktop
+            target/release/kuma-files.png
+            target/release/kuma-term.png
+            target/release/kuma-monitor.png
+            target/release/ffmpeg-libs/
+          if-no-files-found: error
+          retention-days: 3
 
       # podman compresses the layers as it saves them, so the artifact's
       # own zip would only cost time.
@@ -485,15 +509,15 @@ jobs:
   # change.
   validate:
     needs: publish
-    # A called workflow gets no more than its caller grants. published.yml
-    # reads ci's sibling artifact for its own commit, which is `actions:
-    # read`. Without it the whole run dies before a job exists, which was
-    # 45.2.0's first publish-tag red.
     permissions:
       contents: read
-      actions: read
     uses: ./.github/workflows/published.yml
     with:
+      # What this run's build job made. These used to come from a ci run
+      # of the same commit. A publish from main often has none, so its
+      # tests waited an hour for one and failed (2026-11-21 and
+      # 2026-11-24).
+      siblings: download
       image: ${{ needs.publish.outputs.repo }}@${{ needs.publish.outputs.digest }}
       # The delta gate (#45) rides the same call: its machine is the
       # published N-1 and its release is these bytes, so a machine the
