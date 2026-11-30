@@ -74,11 +74,23 @@ COPY gtk3-settings.ini /etc/gtk-3.0/settings.ini
 COPY gtk4-settings.ini /etc/gtk-4.0/settings.ini
 COPY mimeapps.list /etc/xdg/mimeapps.list
 COPY dconf-profile /etc/dconf/profile/user
+RUN --mount=type=bind,source=greetd.fedora,target=/tmp/greetd.fedora,relabel=shared \
+    test ! -e /etc/pam.d/greetd \
+    && { grep -q kuma-empty-password /usr/lib/pam.d/greetd \
+        || [ "$(cat /usr/lib/pam.d/greetd)" = "$(cat /tmp/greetd.fedora)" ]; } \
+    && test -f /etc/pam.d/postlogin \
+    && ! grep -qE '^[[:space:]]*-?auth[[:space:]]' /etc/pam.d/postlogin \
+    && test -f /usr/lib64/security/pam_exec.so \
+    && test -f /usr/lib64/security/pam_faillock.so \
+    && test -f /usr/lib64/security/pam_fprintd.so
+COPY --chmod=755 kuma-empty-password /usr/libexec/kuma-empty-password
+COPY greetd.pam /usr/lib/pam.d/greetd
 RUN test -f /usr/lib64/security/pam_gnome_keyring.so \
     && grep -q pam_gnome_keyring /etc/pam.d/greetd /usr/lib/pam.d/greetd 2>/dev/null
 RUN rm -f /usr/share/dbus-1/services/org.freedesktop.secrets.service \
     && test ! -e /usr/share/dbus-1/services/org.freedesktop.secrets.service
 COPY kuma-lock /etc/pam.d/kuma-lock
+COPY kuma-lock-touch /usr/lib/pam.d/kuma-lock-touch
 COPY dconf-kuma-dark /etc/dconf/db/local.d/10-kuma-dark
 COPY dconf-kuma-blueman /etc/dconf/db/local.d/10-kuma-blueman
 RUN dconf update
@@ -104,8 +116,7 @@ RUN sed -i 's/^    systemctl --user import-environment$/    systemctl --user imp
     && grep -q '    systemctl --user import-environment PATH XDG_SESSION_ID XDG_SEAT XDG_VTNR' /usr/bin/niri-session
 RUN systemctl set-default graphical.target && systemctl enable greetd.service firewalld.service power-profiles-daemon.service bluetooth.service cups.service avahi-daemon.service chronyd.service
 RUN systemctl enable polkit-agent-helper.socket \
-    && chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1 \
-    && sed -i '/pam_fprintd.so/d' /etc/authselect/system-auth
+    && chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1
 RUN curl --fail -Lo /etc/flatpak/remotes.d/flathub.flatpakrepo https://dl.flathub.org/repo/flathub.flatpakrepo \
     && systemctl mask flatpak-add-fedora-repos.service
 COPY flatpaks /usr/lib/kuma/flatpaks

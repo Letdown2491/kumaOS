@@ -213,7 +213,10 @@ Every image has these security settings. You can't turn them off in
 - **The clock** is set by servers that prove who they are, using NTS.
 - **Wi-Fi** uses a different hardware address for each network, but the
   same one each time you join that network.
-- **Sign-in** locks an account for a day after 50 wrong passwords.
+- **Sign-in** locks an account for a day after 50 wrong passwords. On
+  niri's login and lock screens, failed fingerprints don't count.
+  `kuma doctor` warns you if changes on your computer have turned off
+  this limit.
 
 Many of these come from [secureblue](https://secureblue.dev/). We left
 out some of its settings. One would turn off hibernation, another can

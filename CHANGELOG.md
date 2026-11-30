@@ -248,6 +248,21 @@ disks again, restores that pick the right backup, and a smaller image.
   you sign in. The bunker unlocks when the keyring opens, even if you
   canceled and another app opens it later. If you lock the bunker, or
   it locks for inactivity, opening the keyring does not unlock it.
+- **A typed password no longer waits for the fingerprint reader on
+  niri's login screen.** With authselect's `with-fingerprint` on, the
+  reader went first, and the login screen gave up before it sent your
+  password. Now a password is checked at once. To use a saved
+  fingerprint, leave the password empty, press Enter and touch the
+  reader. This works with `with-fingerprint` on or off. Wrong passwords
+  count toward the 50 that lock an account, and failed touches don't.
+  An account without a password can't sign in there. Automatic sign-in
+  still works.
+- **A saved fingerprint can unlock the screen on niri.** It only worked
+  with `with-fingerprint` on, and kumaOS ships with it off. Failed
+  touches there don't count toward locking your account.
+- **Doctor warns when a computer has lost the limit on wrong
+  passwords.** Sign-in settings changed on a computer stay through
+  updates, so it can miss the limit. Doctor doesn't change them.
 - **The bunker has enough memory to open its vault.** Its limit is now
   512M. At 256M it could be killed, or swap while it held the key.
 - **A pairing list the bunker can't read is kept.** It used to be

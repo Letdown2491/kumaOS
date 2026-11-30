@@ -4662,18 +4662,31 @@ smoke_boot() {
         || bad "faillock.conf lost its unlock time"
     ok "login brute force is capped"
 
+    # The login screen has its own PAM file. A file in /etc would win
+    # over it. The helper picks between a password and the reader, and
+    # only an empty password may pick the reader.
+    guest 'test ! -e /etc/pam.d/greetd' \
+        || bad "/etc/pam.d/greetd exists; it replaces the image's login screen settings"
+    guest 'grep -q /usr/libexec/kuma-empty-password /usr/lib/pam.d/greetd' \
+        || bad "greetd's PAM file is not kuma's; a typed password can wait for the reader"
+    guest 'printf "" | /usr/libexec/kuma-empty-password' \
+        || bad "an empty password does not choose the fingerprint reader"
+    guest 'if printf x | /usr/libexec/kuma-empty-password; then exit 1; fi' \
+        || bad "a typed password chooses the fingerprint reader"
+    guest 'grep -q pam_fprintd /usr/lib/pam.d/kuma-lock-touch' \
+        || bad "the lock screen's fingerprint service is missing"
+    ok "the login screen keeps passwords and fingerprints apart"
+
     # The polkit agent is the shell's, and its helper rides the socket:
     # the setuid spawn path retired with mate-polkit under niri. The
-    # fprintd absence is a tripwire, not a feature: authselect's boot
-    # apply-changes preserves the removal today, but a profile update
-    # in a future authselect-libs would reapply the line, and PAM logs
-    # the missing module on every authentication.
+    # image leaves authselect's fingerprint feature off, so nothing but
+    # a changed default can put the reader ahead of passwords here.
     guest 'systemctl is-enabled --quiet polkit-agent-helper.socket' \
         || bad "polkit-agent-helper.socket is not enabled; the agent falls back to a setuid spawn"
     guest 'test ! -u /usr/lib/polkit-1/polkit-agent-helper-1' \
         || bad "the polkit helper is setuid again; the socket is not the only path"
     guest '! grep -q pam_fprintd /etc/pam.d/system-auth' \
-        || bad "the fprintd reference came back to system-auth; authselect reapplied its profile"
+        || bad "system-auth asks for a fingerprint; authselect's with-fingerprint is on"
     ok "the polkit helper rides the socket, setuid-free, and PAM is quiet"
 
     # The Wi-Fi MAC conf is a file the VM cannot exercise (the lane is

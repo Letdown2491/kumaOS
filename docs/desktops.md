@@ -51,6 +51,16 @@ you make to your displays are in `~/.config/niri/local.kdl`. You can put
 your own niri settings there too. System updates don't change either
 file.
 
+### Signing in with a fingerprint
+
+First, save a fingerprint by running `fprintd-enroll` in a terminal. On
+the login screen, enter your username, leave the password empty, press
+Enter and touch the reader. On the lock screen, just touch the reader.
+You can always type your password instead.
+
+After you sign in with a fingerprint, you may be asked for your password
+to open your saved passwords.
+
 ### Screen locking
 
 By default, the screen locks after 15 minutes and turns off a minute

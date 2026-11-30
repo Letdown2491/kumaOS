@@ -996,6 +996,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
         check_encryption(&mut report);
         check_hibernate(&mut report);
         check_etc_drift(&mut report, baked.as_ref());
+        check_faillock(Path::new("/usr"), Path::new("/"), &mut report);
         check_keymap(config_path, &mut report);
         check_mime_defaults(&mut report);
         check_oo7_posture(&mut report);
@@ -3234,6 +3235,79 @@ fn check_etc_drift(
     }
 }
 
+/// Whether a PAM file has all three faillock lines: the check, the
+/// count, and the reset after a sign-in.
+fn has_faillock(text: &str) -> bool {
+    let has = |kind: &str, option: Option<&str>| {
+        text.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            words.first() == Some(&kind)
+                && words.contains(&"pam_faillock.so")
+                && option.is_none_or(|option| words.contains(&option))
+        })
+    };
+    has("auth", Some("preauth")) && has("auth", Some("authfail")) && has("account", None)
+}
+
+/// The shared PAM files where the image limits wrong passwords and this
+/// machine may not. None if the image limits neither.
+///
+/// The image's copies are read from authselect's own folder. The ones in
+/// pam.d are links to /etc/authselect, so under /usr/etc they would lead
+/// back to this machine's files.
+fn faillock_gaps(image_root: &Path, live_root: &Path) -> Option<Vec<&'static str>> {
+    let limited: Vec<&str> = ["system-auth", "password-auth"]
+        .into_iter()
+        .filter(|name| {
+            std::fs::read_to_string(image_root.join("etc/authselect").join(name))
+                .is_ok_and(|text| has_faillock(&text))
+        })
+        .collect();
+    if limited.is_empty() {
+        return None;
+    }
+    Some(
+        limited
+            .into_iter()
+            .filter(|name| {
+                !std::fs::read_to_string(live_root.join("etc/pam.d").join(name))
+                    .is_ok_and(|text| has_faillock(&text))
+            })
+            .collect(),
+    )
+}
+
+/// Sign-in settings changed on this machine stay through updates, so it
+/// can miss the limit on wrong passwords that every image has.
+///
+/// It only warns. Someone may have turned the limit off on purpose. It
+/// offers no command either: with authselect's fingerprint feature on,
+/// turning faillock on also counts failed touches.
+fn check_faillock(
+    image_root: &Path,
+    live_root: &Path,
+    report: &mut impl FnMut(Grade, &str, String, Option<Action>),
+) {
+    let Some(gaps) = faillock_gaps(image_root, live_root) else { return };
+    if gaps.is_empty() {
+        report(Grade::Ok, "faillock", "wrong passwords are limited".into(), None);
+        return;
+    }
+    let files: Vec<String> = gaps.iter().map(|name| format!("/etc/pam.d/{name}")).collect();
+    report(
+        Grade::Warn,
+        "faillock",
+        format!(
+            "can't find the limit on wrong passwords in {}. This computer's sign-in settings \
+             differ from the image's, and updates keep them. system-auth is for sudo, text \
+             logins and password prompts. password-auth is for SSH and typed passwords on the \
+             lock screen. Kuma hasn't changed anything",
+            files.join(" or ")
+        ),
+        None,
+    );
+}
+
 /// The keymap's layers against each other: the stanza file the session
 /// includes and the greeter's wrapper appends, the TTYs' vconsole.conf,
 /// and the layout the image baked into its initramfs — the LUKS
@@ -5235,6 +5309,62 @@ mod tests {
         assert!(clause.contains("moved since install"), "{clause}");
         // A stamp an empty file would make must not read as a base.
         assert!(base_moved(Some("x"), Some("")).is_none(), "an empty stamp is the absence");
+    }
+
+    #[test]
+    fn faillock_is_graded_only_where_the_image_has_it() {
+        let limited = "auth required pam_faillock.so preauth silent\n\
+                       auth sufficient pam_unix.so nullok\n\
+                       auth required pam_faillock.so authfail\n\
+                       account required pam_faillock.so\n";
+        let open = "auth sufficient pam_fprintd.so\nauth sufficient pam_unix.so nullok\n";
+        assert!(has_faillock(limited));
+        assert!(!has_faillock(open));
+        // any one line missing, or only in a comment, is not a limit
+        for line in limited.lines().filter(|line| line.contains("faillock")) {
+            assert!(!has_faillock(&limited.replace(line, "")), "{line}");
+            assert!(!has_faillock(&limited.replace(line, &format!("# {line}"))), "{line}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (image, live) = (dir.path().join("usr"), dir.path().join("live"));
+        let shipped = image.join("etc/authselect");
+        let local = live.join("etc/pam.d");
+        std::fs::create_dir_all(&shipped).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        let write = |dir: &Path, system: &str, password: &str| {
+            std::fs::write(dir.join("system-auth"), system).unwrap();
+            std::fs::write(dir.join("password-auth"), password).unwrap();
+        };
+        let grade = || {
+            let mut found = Vec::new();
+            check_faillock(&image, &live, &mut |grade, _, detail, fix| {
+                assert!(fix.is_none(), "it only warns");
+                found.push((grade, detail));
+            });
+            assert!(found.len() <= 1);
+            found.pop()
+        };
+
+        // no image copy to compare with, then an image without the limit
+        write(&local, open, open);
+        assert!(grade().is_none());
+        write(&shipped, open, open);
+        assert!(grade().is_none());
+
+        write(&shipped, limited, limited);
+        let (warned, detail) = grade().unwrap();
+        assert!(matches!(warned, Grade::Warn));
+        assert!(detail.contains("/etc/pam.d/system-auth or /etc/pam.d/password-auth"));
+
+        write(&local, limited, open);
+        assert_eq!(faillock_gaps(&image, &live).unwrap(), ["password-auth"]);
+        write(&local, limited, limited);
+        assert!(matches!(grade().unwrap().0, Grade::Ok));
+
+        // a file that can't be read is not one that limits anything
+        std::fs::remove_file(local.join("system-auth")).unwrap();
+        assert_eq!(faillock_gaps(&image, &live).unwrap(), ["system-auth"]);
     }
 
     #[test]

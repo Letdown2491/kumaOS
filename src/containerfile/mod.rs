@@ -1626,15 +1626,13 @@ mod tests {
         // in the kuma-shell action, kumaui #65/#68), so the mate
         // agent's spawn and its autostart off-switch are asserted gone
         // while the package stays - the cosmic arm's agent lives in
-        // it. The helper rides the socket with the setuid bit dropped,
-        // and the fprintd reference leaves the authselect stack.
+        // it. The helper rides the socket with the setuid bit dropped.
         assert!(out.contains("COPY autostart-blueman /etc/xdg/autostart/blueman.desktop"));
         assert!(out.contains("mate-polkit"));
         assert!(!out.contains("/etc/xdg/autostart/polkit-mate"));
         assert!(!NIRI_EXTRAS.contains("polkit"));
         assert!(out.contains("systemctl enable polkit-agent-helper.socket"));
         assert!(out.contains("chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1"));
-        assert!(out.contains("sed -i '/pam_fprintd.so/d' /etc/authselect/system-auth"));
         assert!(NIRI_EXTRAS.contains("spawn-at-startup \"blueman-applet\""));
         assert!(autostart_off("x").contains("Hidden=true"));
     }
@@ -2136,6 +2134,169 @@ mod tests {
             !cosmic.contains("kuma-lock"),
             "the PAM service rides the shell's desktop, not the image:\n{cosmic}"
         );
+    }
+
+    /// The lines of one type, without comments, spacing or the `-`.
+    fn pam_lines(text: &str, kind: &str) -> Vec<String> {
+        text.lines()
+            .map(|line| line.trim().trim_start_matches('-'))
+            .filter(|line| line.split_whitespace().next() == Some(kind))
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    /// Where a jump on line `from` lands: the auth line after the ones
+    /// it skips.
+    fn pam_jump(auth: &[String], from: &str) -> String {
+        let at = auth.iter().position(|line| line.contains(from)).unwrap();
+        let skip: usize = auth[at]
+            .split("[success=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap()
+            .parse()
+            .unwrap();
+        auth[at + skip + 1].clone()
+    }
+
+    /// An added or removed auth line moves where the jumps land, and the
+    /// wrong landing can skip the password check.
+    #[test]
+    fn greetd_checks_a_password_or_a_touch_but_never_both() {
+        let auth = pam_lines(GREETD_PAM, "auth");
+        let at = |module: &str| auth.iter().position(|line| line.contains(module)).unwrap();
+
+        assert!(pam_jump(&auth, "pam_exec.so").contains("pam_fprintd.so"));
+        assert!(pam_jump(&auth, "pam_unix.so").contains("pam_gnome_keyring.so"));
+        // only these two jump
+        let jumps = |line: &&String| {
+            line.split("[success=").nth(1).is_some_and(|r| r.starts_with(|c: char| c.is_numeric()))
+        };
+        assert_eq!(auth.iter().filter(jumps).count(), 2);
+
+        // a wrong password is counted, and ends there
+        assert_eq!(auth[at("pam_unix.so") + 1], "auth [default=die] pam_faillock.so authfail");
+        assert!(at("preauth silent") < at("pam_exec.so"));
+        assert!(auth[at("preauth silent")].starts_with("auth required "));
+        // the password path ends before the reader, which ends the touch
+        // path, and neither reaches the other
+        assert_eq!(auth[at("pam_fprintd.so") - 1], "auth [success=done default=die] pam_permit.so");
+        assert_eq!(auth[at("pam_fprintd.so")], "auth [success=done default=die] pam_fprintd.so");
+        assert_eq!(auth.last().unwrap(), "auth required pam_deny.so");
+        assert_eq!(auth.len(), at("pam_fprintd.so") + 2);
+
+        // an empty password cannot sign in or reach the keyring
+        assert!(!auth.iter().any(|line| line.contains("nullok")));
+        assert!(auth.iter().all(|line| !line.contains("system-auth")));
+        assert!(at("pam_gnome_keyring.so") < at("pam_fprintd.so"));
+    }
+
+    #[test]
+    fn greetd_keeps_the_rest_of_fedoras_pam_file() {
+        for kind in ["password", "session"] {
+            let fedora = pam_lines(FEDORA_GREETD_PAM, kind);
+            assert!(!fedora.is_empty());
+            assert_eq!(pam_lines(GREETD_PAM, kind), fedora, "{kind}");
+        }
+        let mut account = vec!["account required pam_faillock.so".to_string()];
+        account.extend(pam_lines(FEDORA_GREETD_PAM, "account"));
+        assert_eq!(pam_lines(GREETD_PAM, "account"), account);
+        // `-` keeps the modules that are not installed out of the log
+        for line in FEDORA_GREETD_PAM.lines().filter(|line| line.starts_with("-session")) {
+            assert!(GREETD_PAM.lines().any(|ours| ours == line), "{line}");
+        }
+    }
+
+    /// COSMIC signs in through its own service, so it gets none of this.
+    #[test]
+    fn niri_checks_fedoras_greetd_file_before_replacing_it() {
+        let toml = "schema_version = 1\n[system]\ndesktop = \"niri\"\n";
+        let dir = tempfile::tempdir().unwrap();
+        context(toml, dir.path());
+        for (name, text) in [
+            ("greetd.pam", GREETD_PAM),
+            ("greetd.fedora", FEDORA_GREETD_PAM),
+            ("kuma-empty-password", EMPTY_PASSWORD),
+            ("kuma-lock-touch", KUMA_LOCK_TOUCH_PAM),
+        ] {
+            assert_eq!(std::fs::read_to_string(dir.path().join(name)).unwrap(), text, "{name}");
+        }
+        let out = generate(&config(toml));
+        let check = out.find(GREETD_PAM_CHECK).expect("the check");
+        let copy = out.find("COPY greetd.pam /usr/lib/pam.d/greetd\n").expect("the copy");
+        assert!(check < copy);
+        assert!(out.contains("source=greetd.fedora,target=/tmp/greetd.fedora"));
+        // a rebuild on top of a release finds kuma's file, not Fedora's
+        assert!(GREETD_PAM_CHECK.contains("grep -q kuma-empty-password /usr/lib/pam.d/greetd"));
+        assert!(GREETD_PAM.contains(" /usr/libexec/kuma-empty-password\n"));
+        assert!(
+            out.contains("COPY --chmod=755 kuma-empty-password /usr/libexec/kuma-empty-password\n")
+        );
+        assert!(out.contains("COPY kuma-lock-touch /usr/lib/pam.d/kuma-lock-touch\n"));
+
+        let cosmic = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
+        assert!(!cosmic.contains("greetd.pam"));
+        assert!(!cosmic.contains("kuma-empty-password"));
+    }
+
+    #[test]
+    fn the_lock_screens_touch_service_never_counts_a_touch() {
+        let auth = pam_lines(KUMA_LOCK_TOUCH_PAM, "auth");
+        assert_eq!(
+            auth,
+            [
+                "auth required pam_env.so",
+                "auth required pam_faillock.so preauth silent",
+                "auth [success=done default=die] pam_fprintd.so",
+                "auth required pam_deny.so",
+            ]
+        );
+        assert_eq!(
+            pam_lines(KUMA_LOCK_TOUCH_PAM, "account"),
+            ["account required pam_faillock.so", "account required pam_unix.so"]
+        );
+    }
+
+    /// Only empty input succeeds. Success skips the password check.
+    #[test]
+    fn only_an_empty_password_chooses_the_reader() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("kuma-empty-password");
+        std::fs::write(&script, EMPTY_PASSWORD).unwrap();
+        let long = "x".repeat(511);
+        for (input, empty) in [
+            ("", true),
+            ("hunter2", false),
+            (" ", false),
+            ("\n", false),
+            ("0", false),
+            ("é", false),
+            (long.as_str(), false),
+        ] {
+            let mut child = Command::new("bash")
+                .arg("-p")
+                .arg(&script)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.success(), empty, "{input:?}");
+            assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{input:?} was printed");
+        }
+        // a read error is not an empty password
+        let unreadable = Command::new("bash")
+            .arg("-p")
+            .arg(&script)
+            .stdin(std::fs::File::open(dir.path()).unwrap())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!unreadable.success());
     }
 
     #[test]
