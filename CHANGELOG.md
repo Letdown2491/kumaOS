@@ -214,6 +214,12 @@ disks again, restores that pick the right backup, and a smaller image.
   on top of the release, which could put older scripts back. If it
   cannot upgrade safely, it stops and says what to do. If an earlier
   upgrade left something out, this one puts it back.
+- **Default apps are ones you have.** On niri, Zen and Celluloid were
+  set as default apps even when your `kuma.toml` left them out. Now a
+  Flatpak app is only a default if you list it, after a build or an
+  upgrade. Doctor also accepts another installed app you chose, so
+  choosing one ends its warning. Live media sets its own browser as the
+  default, and Celluloid, which it does not have, no longer is.
 - **An update now creates the folders its new packages keep in `/var`**,
   including packages you add. Only a new install used to get them.
   Permissions you have changed stay as they are.

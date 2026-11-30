@@ -82,7 +82,10 @@ including many from Flathub, use their own.
 It also has support for sound, graphics, printers, fingerprint readers
 and fonts for many languages. Zen Browser and the Celluloid video player
 come from Flathub, and they're in our niri example. You can remove them
-from your `kuma.toml`.
+from your `kuma.toml`. After your next build or upgrade, kuma stops
+using them as default apps. Your desktop then uses another installed app
+that can open the file, if there is one. You can also choose one
+yourself.
 
 To see every package in your system, look for the `dnf install` lines in:
 
