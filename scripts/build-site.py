@@ -19,6 +19,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent.parent
 OUT = DOCS / 'site'
 GH = 'https://github.com/Letdown2491/kumaOS'
+SITE = 'https://getkumaos.com'
 
 GUIDES = [  # doc, page, menu name
     ('docs/install.md', 'install', 'Install kumaOS'),
@@ -32,6 +33,14 @@ GUIDES = [  # doc, page, menu name
     ('docs/contract.md', 'promises', 'Our promises'),
 ]
 PAGE = {Path(d).name: p for d, p, _ in GUIDES}
+
+# For guides whose first paragraph makes no sense on its own in search
+# results and link previews.
+SUMMARIES = {
+    'moving': 'Find out how to move to kumaOS from the system you have now, what to back up, and how to go back.',
+    'backups': 'Use snapshots and backups to protect your files, and find out how to get them back.',
+    'troubleshooting': 'Find out what’s wrong with kumaOS and how to fix it.',
+}
 
 
 def slug(s):
@@ -158,7 +167,7 @@ def page_html(page, title, lead, body, guides=True):
             f'<a href="{p}.html"' + (' aria-current="page"' if p == page else '') + f'>{n}</a>'
             for _, p, n in GUIDES) + '\n</nav>'
     text = '\n'.join(body)
-    summary = html.escape(' '.join(html.unescape(re.sub(r'<[^>]+>', '', lead)).split()))
+    summary = html.escape(SUMMARIES.get(page) or ' '.join(html.unescape(re.sub(r'<[^>]+>', '', lead)).split()))
     (OUT / f'{page}.html').write_text(f'''<!doctype html>
 <html lang="en">
 <head>
@@ -166,6 +175,21 @@ def page_html(page, title, lead, body, guides=True):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="{summary}">
 <title>{title} | kumaOS</title>
+<link rel="canonical" href="{SITE}/{page}.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="kumaOS">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{summary}">
+<meta property="og:url" content="{SITE}/{page}.html">
+<meta property="og:image" content="{SITE}/images/preview.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Mountains and dark pine trees at sunrise, with the words: kumaOS, getkumaos.com">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="images/icon.png" type="image/png" sizes="96x96">
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
 </head>

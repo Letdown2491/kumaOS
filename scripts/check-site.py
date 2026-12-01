@@ -2,7 +2,7 @@
 """Check the website: scripts/check-site.py site
 
 Looks for broken links, missing files, things loaded from other sites,
-and basic page problems. It never uses the network, so it does not check
+missing link previews, and basic page problems. It never uses the network, so it does not check
 links to other sites.
 """
 
@@ -16,6 +16,13 @@ from urllib.parse import unquote, urlsplit
 LOADS = {"src", "srcset", "poster", "data"}
 # <link> types that only describe the page.
 DESCRIBES = {"canonical", "alternate", "me", "license"}
+SITE = "https://getkumaos.com/"
+# What apps use to show a preview of a link. Each page needs one of each.
+PREVIEW = [
+    "og:type", "og:site_name", "og:title", "og:description", "og:url",
+    "og:image", "og:image:type", "og:image:width", "og:image:height",
+    "og:image:alt", "twitter:card",
+]
 
 
 class Page(HTMLParser):
@@ -23,6 +30,7 @@ class Page(HTMLParser):
         super().__init__()
         self.problems, self.links, self.loads = [], [], []
         self.ids, self.css = set(), []
+        self.meta, self.canonical, self.icons = {}, [], set()
         self.lang = self.viewport = self.doctype = False
         self.title, self.headings = "", 0
         self.inside = None
@@ -39,6 +47,14 @@ class Page(HTMLParser):
             self.problems.append("<base> changes where every link goes")
         self.lang |= tag == "html" and bool(names.get("lang"))
         self.viewport |= tag == "meta" and names.get("name") == "viewport"
+        if tag == "meta":
+            name = names.get("property") or names.get("name")
+            self.meta.setdefault(name, []).append((names.get("content") or "").strip())
+        if tag == "link":
+            kinds = (names.get("rel") or "").lower().split()
+            self.icons |= {"icon", "apple-touch-icon"} & set(kinds)
+            if "canonical" in kinds:
+                self.canonical.append(names.get("href"))
         self.headings += tag == "h1"
         if names.get("id"):
             if names["id"] in self.ids:
@@ -85,6 +101,33 @@ class Page(HTMLParser):
             if not ok:
                 self.problems.append(problem)
         return self.problems
+
+    def check_preview(self, name, root):
+        for key in ["description", *PREVIEW]:
+            found = self.meta.get(key, [])
+            if len(found) != 1 or not found[0]:
+                self.problems.append(f"needs one {key} <meta> with text in it")
+        for kind in sorted({"icon", "apple-touch-icon"} - self.icons):
+            self.problems.append(f'no <link rel="{kind}">')
+
+        def first(key):
+            return self.meta.get(key, [""])[0]
+
+        url = SITE + ("" if name == "index.html" else name)
+        if self.canonical != [url]:
+            self.problems.append(f"needs one canonical link, to {url}")
+        if first("og:url") != url:
+            self.problems.append(f"og:url should be {url}")
+        if self.title.strip() not in (first("og:title"), first("og:title") + " | kumaOS"):
+            self.problems.append("og:title does not match <title>")
+        if first("og:description") != first("description"):
+            self.problems.append("og:description does not match the description")
+        # Apps load this from outside the website, so it has to be a full
+        # address. It also has to be one of our own files.
+        image = first("og:image")
+        path = (root / image.removeprefix(SITE)).resolve()
+        if not image.startswith(SITE) or root not in path.parents or not path.is_file():
+            self.problems.append(f"og:image {image} is not a file on this website")
 
 
 def css_loads(css):
@@ -140,6 +183,7 @@ def main(root):
             problems.append(f"{name}: nothing on that page has the id in {url}")
 
     for path, page in pages.items():
+        page.check_preview(path.relative_to(root).as_posix(), root)
         problems += [f"{path.relative_to(root)}: {problem}" for problem in page.check()]
         for url in page.links:
             follow(path, url, False)
