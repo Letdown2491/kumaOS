@@ -255,9 +255,12 @@ If something is wrong after an update, go back, then restart:
 $ kuma rollback --yes
 ```
 
-This changes the system, not your personal files. If you have an update
-waiting for a restart, this cancels it. Run the same command again to
-switch back to the newer system.
+This changes the system, not your personal files. Run the same command
+again to switch back to the newer system.
+
+Don't use this just to cancel an update that's waiting for a restart. It
+cancels the update, but your next restart also starts the previous
+system, not the one you're using now.
 
 If the computer won't start, pick the previous system from the boot menu.
 After an update, kumaOS also checks whether the new system starts
