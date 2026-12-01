@@ -2,9 +2,7 @@
 
 [![ci](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml/badge.svg)](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml)
 
-kumaOS is a Linux system you set up with one file. The file lists your
-apps and settings, and `kuma` uses it to build and update your computer.
-It's based on Fedora and comes with its own desktop.
+kumaOS is a Linux desktop based on Fedora. Put your apps and system settings in a simple config file, and `kuma` builds your system from it. You don't have to write one, though. You can use kumaOS as it comes.
 
 ![The kumaOS desktop, with a bar at the top, a dock at the bottom, and a green mountain and lake wallpaper](docs/screenshots/desktop.webp)
 
