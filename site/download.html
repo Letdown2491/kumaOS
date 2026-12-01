@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Download the kumaOS installer, check that it’s ours, and try it from a USB stick.">
+<title>Download kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html">Help</a>
+<a href="about.html">About</a>
+<a href="download.html" aria-current="page">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap two">
+<div class="stack">
+<h1>Download kumaOS</h1>
+<p class="lead quiet">Put it on a USB stick, and you can try it before you install it.</p>
+<a class="button" href="https://github.com/Letdown2491/kumaOS/releases/latest/download/kuma-x86_64.iso">Download the installer</a>
+<p class="small quiet">About 1.8 GB. <a href="#usb">See what to do next</a></p>
+</div>
+<div class="card gold light">
+<h2 class="medium">Back up your files first</h2>
+<p><strong>Installing kumaOS erases the whole disk you choose.</strong> You can’t install it next to Windows or another Linux system on the same disk.</p>
+<p>Making the USB stick erases everything on the stick too. Trying kumaOS from the stick doesn’t change your computer’s disk.</p>
+</div>
+</div>
+</section>
+
+<section class="band light sand">
+<div class="wrap column">
+<div class="spread">
+<h2>About this release</h2>
+<a class="strong-link target" href="whats-new.html">See what’s new</a>
+</div>
+<dl class="facts">
+<div><dt>Version</dt><dd class="strong">45.9.0, based on Fedora 45</dd></div>
+<div><dt>Size</dt><dd class="strong">About 1.8 GB</dd></div>
+<div><dt>File</dt><dd class="strong">kuma-x86_64.iso</dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band light sky">
+<div class="wrap column">
+<h2>What you need</h2>
+<dl class="needs">
+<div class="stack tight"><dt>Computer</dt><dd>A 64-bit Intel or AMD processor, and UEFI mode. Most computers from the last ten years have both.</dd></div>
+<div class="stack tight"><dt>Disk</dt><dd>At least 16 GB. Use a bigger one if you can, so there’s room for your apps and files.</dd></div>
+<div class="stack tight"><dt>USB stick</dt><dd>At least 4 GB.</dd></div>
+<div class="stack tight"><dt>Internet</dt><dd>The installer uses it to download kumaOS. Your apps download the first time you start the new system.</dd></div>
+</dl>
+<p class="measure"><strong>NVIDIA graphics cards:</strong> kumaOS uses the open source nouveau driver. We’ve only tested one card, a GTX 970. NVIDIA’s own driver isn’t included.</p>
+</div>
+</section>
+
+<section class="band light pale" id="usb">
+<div class="wrap column">
+<h2>From download to desktop</h2>
+<ol class="steps">
+<li class="two step">
+<h3>Check the download</h3>
+<p class="measure">This shows that the installer came from us. <a href="#check">The steps are below</a>. If the check fails, don’t use the file.</p>
+</li>
+<li class="two step">
+<h3>Make the USB stick</h3>
+<p class="measure">Use an app like <a href="https://github.com/FedoraQt/MediaWriter">Fedora Media Writer</a>, which works on Windows, macOS and Linux. Choose the option to use your own file, then select the installer. <strong>This erases the stick.</strong></p>
+</li>
+<li class="two step">
+<h3>Try kumaOS</h3>
+<p class="measure">Restart with the stick plugged in, then choose it from the boot menu. The key for that menu is often F12, F10, F8 or Esc. Check your Wi-Fi, sound, screen and touchpad. Nothing you do here is saved when you restart.</p>
+</li>
+<li class="two step">
+<h3>Install it</h3>
+<div class="stack measure">
+<p>Connect to the internet, then press Super + T to open a terminal. Super is usually the Windows key. Type this and press Enter:</p>
+<pre>kuma install</pre>
+<p>The installer shows you everything you chose before it starts. <strong>Nothing is erased until you type <code>erase</code>.</strong> Type anything else to cancel. When it’s done, restart and take out the stick.</p>
+</div>
+</li>
+</ol>
+</div>
+</section>
+
+<section class="band light sky" id="check">
+<div class="wrap column">
+<h2>How to check the download</h2>
+<p class="measure">Install <a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>. Download the installer and its signature, <a href="https://github.com/Letdown2491/kumaOS/releases/latest/download/kuma-x86_64.iso.bundle">kuma-x86_64.iso.bundle</a>, into the same folder. On Linux or macOS, open a terminal in that folder and run:</p>
+<pre>cosign verify-blob \
+  --bundle kuma-x86_64.iso.bundle \
+  --certificate-identity-regexp '^https://github.com/Letdown2491/kumaOS/\.github/workflows/release\.yml@refs/tags/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  kuma-x86_64.iso</pre>
+<p class="measure"><strong>Verified OK</strong> means the installer came from one of our releases. The .sha256 file can’t prove that on its own, because someone who replaced the installer could replace that file too.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap two">
+<h2>Already use Linux?</h2>
+<div class="stack measure quiet">
+<p>From Ubuntu, Fedora Workstation, Arch and most others, you’ll need to install kumaOS from scratch. That erases the disk.</p>
+<p>From Bluefin, Bazzite, Silverblue and similar systems, you may be able to switch and keep your files. We don’t test switching from every system, so back up first either way.</p>
+<p><a href="help.html">Find the guides and get help</a></p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

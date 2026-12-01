@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Learn how kumaOS is signed and protected, whose software it uses, and how to report a security problem.">
+<title>kumaOS security</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html" aria-current="page">Security</a>
+<a href="help.html">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap two">
+<div class="stack">
+<h1>Check that your download is really ours</h1>
+<p class="lead quiet">Every file in a release is signed. The signature shows that the file came from our release process. It can’t show that the software has no bugs.</p>
+<p><a href="download.html#check">See how to check a download</a></p>
+</div>
+<div class="card gold light">
+<h2 class="medium">System images are signed too</h2>
+<p>They use a different key. kumaOS comes set up to check for our signature when it downloads them. If you use your own signature settings, those may apply instead.</p>
+<p>This doesn’t cover images from anywhere else, or images you build yourself.</p>
+</div>
+</div>
+</section>
+
+<section class="band light pale">
+<div class="wrap column">
+<h2>What’s protected from the start</h2>
+<div class="rows">
+<div class="row"><h3 class="plain">System files</h3><p>Apps can’t directly change the main system files in /usr. Updates replace them when you restart.</p></div>
+<div class="row"><h3 class="plain">Remote access</h3><p>The firewall blocks SSH from most networks. <a href="using.html#remote-access-with-ssh">See how to allow it</a>.</p></div>
+<div class="row"><h3 class="plain">Linux kernel</h3><p>Kernel modules must be signed. Memory is cleared when it’s no longer needed, which can make the computer a few percent slower.</p></div>
+<div class="row"><h3 class="plain">Wi-Fi</h3><p>Your computer uses a different hardware address on each network. It uses the same one when you join that network again.</p></div>
+<div class="row"><h3 class="plain">Clock</h3><p>The time comes from servers that prove who they are.</p></div>
+<div class="row"><h3 class="plain">Where these settings come from</h3><p>Many come from <a href="https://secureblue.dev/">secureblue</a>. We left out some, including ones that can stop programs from working.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band light sky">
+<div class="wrap two">
+<h2>You can encrypt your disk</h2>
+<div class="stack measure">
+<p>The installer asks if you want to. Encryption protects your files if someone steals your computer while it’s turned off. It doesn’t protect them while you’re using it.</p>
+<p><strong>If you forget the passphrase, nobody can get your files back.</strong> There’s no recovery key.</p>
+<p>The startup files aren’t encrypted. Someone who can get to your computer more than once could change them to steal your passphrase. kumaOS can’t prevent that yet.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap column">
+<div class="stack measure">
+<h2>Whose software you’re trusting</h2>
+<p class="quiet">kumaOS includes other people’s software. These are the main sources. The <a href="https://github.com/Letdown2491/kumaOS/blob/main/SECURITY.md">security page on GitHub</a> has more details.</p>
+</div>
+<dl class="rows">
+<div class="row"><dt>Fedora</dt><dd class="quiet">Most of the system. Its package signatures are checked.</dd></div>
+<div class="row"><dt>kumaOS and kumaUI</dt><dd class="quiet">The kuma command, system settings, Nostr programs and desktop.</dd></div>
+<div class="row"><dt>RPM Fusion and Cisco</dt><dd class="quiet">Software that helps play video. Cisco’s comes through a Fedora source.</dd></div>
+<div class="row"><dt>Flathub and app makers</dt><dd class="quiet">Desktop apps, including Zen Browser and Celluloid.</dd></div>
+<div class="row"><dt>Homebrew and tool makers</dt><dd class="quiet">Command line tools. The Homebrew download uses HTTPS, but its signature isn’t checked.</dd></div>
+<div class="row"><dt>ngit and htree</dt><dd class="quiet">Git tools for Nostr.</dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band light gold">
+<div class="wrap two">
+<div class="stack">
+<h2 class="medium">Stay up to date</h2>
+<p>We only fix security problems in the newest version of kumaOS. You can get Fedora’s security fixes between versions. Restart to use either kind of update.</p>
+<p><a class="strong-link" href="help.html#updates">How to update</a></p>
+<p><a class="strong-link" href="https://github.com/Letdown2491/kumaOS/security/advisories">Security advisories on GitHub</a></p>
+</div>
+<div class="stack" id="report">
+<h2 class="medium">Found a security problem?</h2>
+<p>Please don’t post it publicly. One person maintains kumaOS. You should hear back within days, but we can’t promise how long it will take.</p>
+<a class="button" href="https://github.com/Letdown2491/kumaOS/blob/main/SECURITY.md#reporting-a-vulnerability">Report it privately on GitHub</a>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

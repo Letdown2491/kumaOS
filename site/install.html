@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="This guide takes you from a USB stick to your new desktop. If your computer already runs Linux, read Moving from another Linux system first.">
+<title>Install kumaOS | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Install kumaOS</h1>
+<p>This guide takes you from a USB stick to your new desktop. If your
+computer already runs Linux, read
+<a href="#moving-from-another-linux-system">Moving from another Linux system</a>
+first.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#what-you-need">What you need</a>
+<a href="#1-make-the-usb-stick">1. Make the USB stick</a>
+<a href="#2-try-it-first">2. Try it first</a>
+<a href="#3-install-it">3. Install it</a>
+<a href="#4-start-it-for-the-first-time">4. Start it for the first time</a>
+<a href="#moving-from-another-linux-system">Moving from another Linux system</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html" aria-current="page">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<div class="warn"><p><strong>Installing kumaOS erases the whole disk you choose.</strong> You can’t
+install it next to Windows or another Linux system on the same disk.
+Back up your files first.</p></div>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>A computer with a 64-bit Intel or AMD processor that starts in UEFI
+mode. Most computers from the last ten years can.</li>
+<li>A disk of at least 16 GB. Use a bigger one if you can: your apps and
+files need room too.</li>
+<li>A USB stick of at least 4 GB. Everything on it will be erased.</li>
+<li>An internet connection. The installer downloads kumaOS, and your apps
+download the first time you start it.</li>
+</ul>
+<p>The installer uses the whole disk. It doesn’t support RAID or LVM, and it
+can’t add extra partitions. You can follow the plans for other disk
+layouts in <a href="https://github.com/Letdown2491/kumaOS/issues/137">#137</a>.</p>
+<p>NVIDIA cards use nouveau, the open source driver. We’ve only tested one,
+a GTX 970. NVIDIA’s own driver isn’t included.</p>
+<h2 id="1-make-the-usb-stick">1. Make the USB stick</h2>
+<p>Download the installer:</p>
+<pre tabindex="0">curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso</pre>
+<p>You can also <a href="https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso">download it in your browser</a>.
+To make sure it really came from us, follow the steps in
+<a href="download.html#check">Security</a>.</p>
+<p>Write the file to your USB stick with an app such as
+<a href="https://github.com/FedoraQt/MediaWriter">Fedora Media Writer</a>, which
+runs on Windows, macOS and Linux. Choose its option for using your own
+image file.</p>
+<p>You can use the terminal on Linux instead. First, find your USB stick’s
+name:</p>
+<pre tabindex="0">lsblk</pre>
+<p>Then replace <code>sdX</code> with that name. Use the whole stick, like <code>sdb</code>, not
+one of its partitions, like <code>sdb1</code>. <strong>Check it twice. This command erases
+whatever disk you name, without asking.</strong></p>
+<pre tabindex="0">sudo dd if=kuma-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync</pre>
+<h2 id="2-try-it-first">2. Try it first</h2>
+<p>Put the USB stick in the computer, restart, and choose the stick from the
+boot menu. The key that opens this menu depends on the computer. It’s
+often F12, F10, F8 or Esc.</p>
+<p>kumaOS starts from the stick and doesn’t change your disk. Check that
+your Wi-Fi, sound, screen and touchpad work. Nothing you do here is saved
+when you restart.</p>
+<p>These shortcuts help you get around. <code>Super</code> is usually the key with the
+Windows logo:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead>
+<tbody>
+<tr><td><code>Super + D</code></td><td>open the app menu</td></tr>
+<tr><td><code>Super + T</code></td><td>open a terminal</td></tr>
+<tr><td><code>Super + Q</code></td><td>close a window</td></tr>
+<tr><td><code>Super + Shift + /</code></td><td>see all the shortcuts</td></tr>
+</tbody></table></div>
+<h2 id="3-install-it">3. Install it</h2>
+<ol>
+<li>Connect to the internet. For Wi-Fi, click the network icon in the top
+bar.</li>
+<li>Press <code>Super + T</code> to open a terminal.</li>
+<li><p>Type this and press Enter:</p>
+<pre tabindex="0">kuma install</pre></li>
+</ol>
+<p>The installer asks you for:</p>
+<ol>
+<li><strong>The disk</strong> to install on.</li>
+<li><strong>Your keyboard layout.</strong> You can type something to check it.</li>
+<li><strong>Disk encryption.</strong> This protects your files if the computer is lost
+or stolen. You’ll type a passphrase each time it starts. <strong>If you
+forget the passphrase, nobody can get your files back.</strong> To turn
+encryption on later, you’d have to install kumaOS again.</li>
+<li><strong>Hibernation.</strong> This saves what you have open and turns the computer
+off. It doesn’t work with Secure Boot on. Without disk encryption,
+anyone who gets the disk could read what it saved. You can change this
+later with <code>kuma hibernate</code>.</li>
+<li><strong>Your username and password,</strong> and a name for the computer.</li>
+<li><strong>Your city or country,</strong> to set the clock.</li>
+<li><strong>Your Wi-Fi,</strong> if you’re using it. If you keep the connection, the
+new system can use it on the first start. Its password is saved on the
+new disk, where only an administrator can read it.</li>
+</ol>
+<p>If there’s a suggested answer, press Enter to use it. At the end, you’ll
+see everything you chose. <strong>Nothing is erased until you type <code>erase</code>.</strong>
+Type anything else to cancel.</p>
+<p>kuma checks the disk again just before it erases it. It stops if the
+disk is in use, or shares a Btrfs filesystem with another disk. <strong>If any
+of your Btrfs filesystems use more than one disk, connect all of those
+disks first.</strong> kuma can’t check a disk that isn’t connected. If it can’t
+read a connected disk, it also stops. Follow the message it shows. Don’t
+unplug a disk that’s part of a Btrfs filesystem to get past it.</p>
+<p>The installer then downloads kumaOS and installs it. How long this takes
+depends on your internet connection. When it’s done, restart and take out
+the USB stick.</p>
+<p>If your keyboard layout isn’t in the list, pick one that is and use it to
+type your passphrase. After you install, run
+<code>sudo kuma keymap apply &lt;layout&gt;</code> to use yours everywhere else. The
+passphrase screen keeps the layout you picked in the installer.</p>
+<h2 id="4-start-it-for-the-first-time">4. Start it for the first time</h2>
+<p>If you turned on encryption, type your passphrase. Then sign in with the
+username and password you chose.</p>
+<p>Your apps download in the background, about 1 GB in total. This can take
+several minutes, so some apps might not show up right away. To see how
+it’s going, open a terminal and run:</p>
+<pre tabindex="0">kuma</pre>
+<p><code>converging</code> means it’s still working. <code>in-sync</code> means everything is
+ready.</p>
+<p><strong>You’re done.</strong> You can start using your computer. When you want to add
+apps or change the system, go to
+<a href="using.html">Using kumaOS</a>.</p>
+<h2 id="moving-from-another-linux-system">Moving from another Linux system</h2>
+<p><strong>Back up your files before you start, whichever way you choose.</strong></p>
+<h3 id="from-ubuntu-fedora-workstation-arch-and-most-others">From Ubuntu, Fedora Workstation, Arch and most others</h3>
+<p>You’ll need to install kumaOS from scratch, which erases the disk:</p>
+<ol>
+<li>Copy your home folder to another disk. Check that you can open the
+copied files.</li>
+<li>Write down the apps you use. If you use Flatpak, <code>flatpak list</code> shows
+those.</li>
+<li>Follow the steps above to install kumaOS.</li>
+<li>Copy your documents and other files back to your new home folder.
+Don’t replace its hidden settings folders with the old ones. Copy only
+the settings you need.</li>
+<li>Install your apps again, or
+<a href="using.html#make-your-own-kumatoml">add them to your file</a>.</li>
+</ol>
+<h3 id="from-bluefin-bazzite-silverblue-or-similar">From Bluefin, Bazzite, Silverblue or similar</h3>
+<p>You may be able to switch to kumaOS and keep your files. These systems
+also use system images, so you can replace the system without erasing the
+disk. <strong>We don’t test switching from every system or version.</strong> If you’d
+rather not risk it, back up your files and install from a USB stick.</p>
+<p>If your system uses bootc, run:</p>
+<pre tabindex="0">sudo bootc switch ghcr.io/letdown2491/kuma:niri</pre>
+<p>On an older system that uses rpm-ostree, run:</p>
+<pre tabindex="0">sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri</pre>
+<p>That second command doesn’t check kumaOS’s signature. Your current system
+may not check it with the first one either.
+<a href="download.html#check">Security</a> shows how to check it
+yourself first.</p>
+<p>When the download finishes, restart. You’ll have the kumaOS desktop, and
+your account, files, Wi-Fi networks and Flatpak apps should still be
+there. Apps that were part of your old system won’t be.</p>
+<p>Automatic snapshots might not work after you switch. To check, run:</p>
+<pre tabindex="0">kuma doctor</pre>
+<p><strong>To go back,</strong> run this before you install any more system updates, then
+restart:</p>
+<pre tabindex="0">sudo bootc rollback</pre>
+<p>If kumaOS won’t start, choose your old system from the boot menu.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="This guide covers everyday use: installing apps, changing your system, updating it, and going back when something goes wrong. If you haven’t installed kumaOS yet, start with the install guide.">
+<title>Using kumaOS | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Using kumaOS</h1>
+<p>This guide covers everyday use: installing apps, changing your system,
+updating it, and going back when something goes wrong. If you haven’t
+installed kumaOS yet, start with the <a href="install.html">install guide</a>.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#see-how-your-computer-is-doing">See how your computer is doing</a>
+<a href="#install-an-app">Install an app</a>
+<a href="#make-your-own-kumatoml">Make your own kuma.toml</a>
+<a href="#build-your-system">Build your system</a>
+<a href="#add-or-remove-apps-in-your-file">Add or remove apps in your file</a>
+<a href="#save-what-youve-installed">Save what you’ve installed</a>
+<a href="#keep-it-up-to-date">Keep it up to date</a>
+<a href="#go-back-to-the-previous-system">Go back to the previous system</a>
+<a href="#other-settings">Other settings</a>
+<a href="#find-kuma-in-the-app-menu">Find kuma in the app menu</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html" aria-current="page">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<p>Run commands in a terminal. On niri, press <code>Super + T</code> to open one.</p>
+<h2 id="see-how-your-computer-is-doing">See how your computer is doing</h2>
+<pre tabindex="0">kuma</pre>
+<p>This shows how your computer is doing and what you can do next. It
+doesn’t change anything, so you can run it whenever you like.</p>
+<p>For a full checkup, run:</p>
+<pre tabindex="0">kuma doctor</pre>
+<p>If it finds a problem, it usually suggests a fix.</p>
+<h2 id="install-an-app">Install an app</h2>
+<p>The quickest way is to install it yourself. For a desktop app, find its
+ID on <a href="https://flathub.org/">Flathub</a>, then use it here:</p>
+<pre tabindex="0">flatpak install flathub org.gnome.Calculator</pre>
+<p>For a command line tool, use Homebrew:</p>
+<pre tabindex="0">brew install ripgrep</pre>
+<p><strong>Don’t run Homebrew’s tools as root, such as with <code>sudo</code>.</strong> The first
+account created on the computer (user ID 1000) can change those tools, so
+a changed one could take over the whole system. If you need a root
+terminal, open it with <code>sudo -i</code> or <code>su -</code>. Plain <code>su</code> might still find
+Homebrew’s tools. If you use a different account, only use Homebrew if
+you trust the first one.</p>
+<p>kumaOS keeps apps you install this way, and updates them with the others.</p>
+<p>If you want to get the same apps on your next computer, add them to your
+<code>kuma.toml</code> file. The rest of this guide shows you how.</p>
+<h2 id="make-your-own-kumatoml">Make your own kuma.toml</h2>
+<p>Your system was built from a file called <code>kuma.toml</code>. Make your own copy,
+in the place kuma looks for it:</p>
+<pre tabindex="0">kuma init --config ~/.config/kuma/kuma.toml</pre>
+<p>Open it:</p>
+<pre tabindex="0">kuma edit</pre>
+<p>If you installed kumaOS from the USB installer, the file doesn’t have
+your account in it. Find the <code>[user]</code> lines, remove the <code>#</code> in front of
+<code>[user]</code> and <code>name</code>, and use your own username:</p>
+<pre tabindex="0">schema_version = 1
+
+[system]
+desktop = "niri"
+
+[user]
+name = "me"
+
+[packages]
+rpm = ["fish", "git-core", "distrobox"]
+flatpak = ["app.zen_browser.zen"]
+brew = ["ripgrep", "gh"]</pre>
+<p>Your real file has more in it. Keep the rest. If you already have an
+account, this doesn’t change its password.</p>
+<p>There are three kinds of packages:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">List</th><th scope="col">What it’s for</th><th scope="col">When changes take effect</th></tr></thead>
+<tbody>
+<tr><td><code>flatpak</code></td><td>desktop apps, from Flathub</td><td>right away, after <code>kuma sync</code></td></tr>
+<tr><td><code>brew</code></td><td>command line tools, from Homebrew</td><td>right away, after <code>kuma sync</code></td></tr>
+<tr><td><code>rpm</code></td><td>parts of the system, from Fedora</td><td>after you build and restart</td></tr>
+</tbody></table></div>
+<p><strong><code>kuma sync</code> only uses your file after you’ve built your system from it
+with your name in <code>[user]</code>.</strong> Do that once, using the steps below. After
+that, changes to <code>flatpak</code> and <code>brew</code> don’t need another build.</p>
+<p>The <a href="settings.html">settings reference</a> lists everything you can put
+in the file.</p>
+<h2 id="build-your-system">Build your system</h2>
+<p>First, check the file for mistakes:</p>
+<pre tabindex="0">kuma check</pre>
+<p>Then build it. Building needs an internet connection. The first time
+takes the longest:</p>
+<pre tabindex="0">kuma build</pre>
+<p>Choose it for your next restart:</p>
+<pre tabindex="0">kuma switch --yes</pre>
+<p>Restart when you’re ready. Your current system doesn’t change until then,
+and it stays on the disk so that you can go back to it.</p>
+<p>The build also makes a <code>kuma.lock</code> file next to <code>kuma.toml</code>. It records
+the exact base system you built on. If you keep <code>kuma.toml</code> in Git, add
+<code>kuma.lock</code> too.</p>
+<p>If you want to try a big change first, you can
+<a href="building.html#try-it-in-a-virtual-machine">start it in a virtual machine</a>.</p>
+<h2 id="add-or-remove-apps-in-your-file">Add or remove apps in your file</h2>
+<p>You can edit the file, or use these commands:</p>
+<pre tabindex="0">kuma add --flatpak org.gnome.Calculator
+kuma remove org.gnome.Calculator</pre>
+<p>Use <code>--brew</code> or <code>--rpm</code> for the other lists. For Flatpak and Homebrew
+changes, run:</p>
+<pre tabindex="0">kuma sync</pre>
+<p>For <code>rpm</code> changes, and most other settings, build and switch again.</p>
+<p><strong>If you remove an app from your file, kuma uninstalls it, but only if
+kuma installed it.</strong> Apps you installed yourself stay. So does your data
+in a Flatpak app.</p>
+<h2 id="save-what-youve-installed">Save what you’ve installed</h2>
+<p>If you installed something yourself and want it in your file, see what
+kuma would add:</p>
+<pre tabindex="0">kuma capture</pre>
+<p>Then add it:</p>
+<pre tabindex="0">kuma capture --yes</pre>
+<p>For Flatpak apps that you installed yourself, give the app’s ID:</p>
+<pre tabindex="0">kuma capture io.github.kolunmi.Bazaar --yes</pre>
+<p>This can also save Flatpak permissions you’ve changed, with an app such
+as Flatseal. To see everything that’s different from your file, run
+<code>kuma diff</code>.</p>
+<h2 id="keep-it-up-to-date">Keep it up to date</h2>
+<p>Flatpak and Homebrew apps update themselves, once a day and when the
+computer starts. The daily update waits if your battery is low or you’re
+on a metered connection, such as a phone hotspot. It won’t wait more than
+about three days.</p>
+<p>System updates happen when you ask for them. There are two kinds:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col"></th><th scope="col"><code>kuma upgrade</code></th><th scope="col"><code>kuma update</code></th></tr></thead>
+<tbody>
+<tr><td>What you get</td><td>a new version of kumaOS</td><td>the latest Fedora packages, including security fixes</td></tr>
+<tr><td>Your version of kumaOS</td><td>changes to the new one</td><td>stays the same</td></tr>
+</tbody></table></div>
+<p>Both keep your files and take effect after you restart. What else they do
+depends on where your current system came from:</p>
+<ul>
+<li><strong>You installed kumaOS and haven’t built your own system.</strong>
+<code>kuma upgrade</code> downloads the new version we published. It doesn’t use
+your <code>kuma.toml</code>.</li>
+<li><strong>You’ve built your own system,</strong> or used <code>kuma update --yes</code>. Now
+<code>kuma upgrade</code> adds your setup to the new version. It doesn’t always
+include every new package. Run <code>kuma update --yes</code> after you restart to
+get the rest.</li>
+</ul>
+<p><code>kuma update --yes</code> always builds a system on your computer, so it takes
+longer. It uses your <code>kuma.toml</code> if you have one.</p>
+<p>To see if there’s a new version of kumaOS:</p>
+<pre tabindex="0">kuma upgrade --check</pre>
+<p>To get it:</p>
+<pre tabindex="0">kuma upgrade --yes</pre>
+<p>Don’t put <code>sudo</code> in front. kuma asks for your password when it needs it.</p>
+<p>To see if there are Fedora updates, with security fixes listed first:</p>
+<pre tabindex="0">kuma update --check</pre>
+<p>To get them:</p>
+<pre tabindex="0">kuma update --yes</pre>
+<p><strong>Without <code>--yes</code>, <code>kuma update</code> still does the whole build.</strong> It shows
+what changed, but doesn’t choose the new system for your next restart.
+To check for updates without building anything, use <code>--check</code>.</p>
+<p><strong>Which one should you use?</strong> Use <code>kuma upgrade</code> when there’s a new
+version of kumaOS. Use <code>kuma update</code> in between to get Fedora’s security
+fixes sooner. <code>kuma doctor</code> reminds you if your system is more than a
+month old.</p>
+<p>If you don’t use a desktop, or you use COSMIC, there isn’t a published
+image to upgrade to. Use <code>kuma update</code> for Fedora’s updates. To get a new
+version of kumaOS, build with a newer copy of kuma.</p>
+<h2 id="go-back-to-the-previous-system">Go back to the previous system</h2>
+<p>If something is wrong after an update, go back, then restart:</p>
+<pre tabindex="0">kuma rollback --yes</pre>
+<p>This changes the system, not your personal files. Run the same command
+again to switch back to the newer system.</p>
+<p>Don’t use this just to cancel an update that’s waiting for a restart. It
+cancels the update, but your next restart also starts the previous
+system, not the one you’re using now.</p>
+<p>If the computer won’t start, pick the previous system from the boot menu.
+After an update, kumaOS also checks whether the new system starts
+properly. If it fails three times, it goes back by itself.</p>
+<p>To get a deleted file back, see <a href="backups.html">Backups and recovery</a>.</p>
+<h2 id="other-settings">Other settings</h2>
+<h3 id="keyboard-layout">Keyboard layout</h3>
+<p>To change your keyboard layout, such as to German:</p>
+<pre tabindex="0">sudo kuma keymap apply de</pre>
+<p>This changes niri, the login screen and text consoles. To see your
+current layout, run <code>kuma keymap status</code>. The disk passphrase screen
+keeps the layout you picked when you installed kumaOS. On COSMIC, change
+the desktop’s layout in its own settings.</p>
+<h3 id="hibernation">Hibernation</h3>
+<p>Hibernation saves what you have open to the disk and turns off the
+computer. See what turning it on would do:</p>
+<pre tabindex="0">kuma hibernate</pre>
+<p>Turn it on, then restart:</p>
+<pre tabindex="0">kuma hibernate --yes</pre>
+<p>Turn it off:</p>
+<pre tabindex="0">kuma hibernate --off --yes</pre>
+<p>Once it’s on, closing a laptop’s lid makes it sleep. If the battery gets
+low, it hibernates. <strong>Hibernation doesn’t work with Secure Boot on.</strong> If
+your disk isn’t encrypted, someone who gets the disk could read what was
+saved.</p>
+<h3 id="more-people">More people</h3>
+<p>To give someone else an account, add them to your file, using the
+username they want:</p>
+<pre tabindex="0">[other_users.partner]
+groups = []</pre>
+<p>With <code>groups = []</code>, they can’t make administrator changes. Leave that
+line out if they should be able to. To give them a password, run:</p>
+<pre tabindex="0">kuma passwd partner</pre>
+<p>Add the result to their section as <code>password_hash</code>. Build and switch, and
+their account is there after you restart. <strong>Anyone who can read your
+<code>kuma.toml</code> or the built system can see that hash,</strong> so don’t share
+either one. The password only applies when the account is created. They
+can change it later with <code>passwd</code>.</p>
+<h3 id="remote-access-with-ssh">Remote access with SSH</h3>
+<p>SSH is running, but the firewall blocks connections from your network. To
+allow them:</p>
+<pre tabindex="0">sudo firewall-cmd --permanent --zone=public --add-service=ssh
+sudo firewall-cmd --reload</pre>
+<p>You can sign in with a password. After 50 wrong passwords, that account
+is locked for a day. To unlock it, use
+<code>sudo faillock --user &lt;name&gt; --reset</code>.</p>
+<h3 id="free-up-space">Free up space</h3>
+<p>Builds leave files behind. <code>kuma clean</code> deletes the ones kuma doesn’t
+need. <strong>It also deletes leftover build containers and every Podman image
+without a name, even ones you made yourself. It doesn’t ask first.</strong> On
+kumaOS, this includes images that belong to root. It keeps images that a
+container is using. If you use Podman for other things, look for images
+called <code>&lt;none&gt;</code> first:</p>
+<pre tabindex="0">podman images
+sudo podman images</pre>
+<p>If you want to keep one, give it a name with <code>podman tag</code>, or <code>sudo
+podman tag</code> if it belongs to root. Then run:</p>
+<pre tabindex="0">kuma clean</pre>
+<h3 id="run-a-command-without-access-to-your-files">Run a command without access to your files</h3>
+<p>Some tools run code from the internet when they install packages.
+<code>kuma run</code> hides your files from them, including snapshots. The only
+files of yours they can use are in the project folder you’re in:</p>
+<pre tabindex="0">cd ~/my-project
+kuma run no-home -- npm install</pre>
+<p>The command can change files in that project, and it can use the
+internet. To block the internet too, use <code>airlock</code> instead of <code>no-home</code>.
+On a system other than kumaOS, <code>no-home</code> needs Linux 6.12 or newer with
+Landlock turned on.
+You can’t run this from your home folder itself, a folder that contains
+it, a snapshot, or a system folder such as <code>/proc</code>.</p>
+<h3 id="use-tab-to-finish-commands">Use Tab to finish commands</h3>
+<p><code>kuma completions</code> prints a script that lets you press Tab to finish
+kuma commands. For fish, turn it on in the current terminal with:</p>
+<pre tabindex="0">kuma completions fish | source</pre>
+<h2 id="find-kuma-in-the-app-menu">Find kuma in the app menu</h2>
+<p>Press <code>Super + D</code> and type <code>kuma</code>. You can edit your file, see what’s
+different, review proposals, check your computer’s health, check for
+updates, rebuild, go back to the previous system, or look at snapshots.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Start with a checkup:">
+<title>Fixing problems | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Fixing problems</h1>
+<p>Start with a checkup:</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#the-computer-wont-start-after-an-update">The computer won’t start after an update</a>
+<a href="#my-apps-are-missing-after-i-install">My apps are missing after I install</a>
+<a href="#i-changed-kumatoml-but-nothing-happened">I changed kuma.toml, but nothing happened</a>
+<a href="#the-update-button-doesnt-work">The Update button doesn’t work</a>
+<a href="#an-app-update-didnt-install">An app update didn’t install</a>
+<a href="#a-system-file-i-changed-is-ignoring-updates">A system file I changed is ignoring updates</a>
+<a href="#hibernation-doesnt-work">Hibernation doesn’t work</a>
+<a href="#backups-stopped-working">Backups stopped working</a>
+<a href="#nostr-wont-unlock">Nostr won’t unlock</a>
+<a href="#the-computer-doesnt-answer-ping">The computer doesn’t answer ping</a>
+<a href="#an-appimage-wont-open">An AppImage won’t open</a>
+<a href="#nvidia-graphics">NVIDIA graphics</a>
+<a href="#report-a-problem">Report a problem</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html" aria-current="page">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<pre tabindex="0">kuma doctor</pre>
+<p>Each line starts with <code>ok</code>, <code>warn</code> or <code>FAIL</code>. If there’s something you
+can do, it’s on the line below, after an arrow. Some checks need
+administrator access. If one couldn’t be checked, run
+<code>sudo kuma doctor</code>.</p>
+<h2 id="the-computer-wont-start-after-an-update">The computer won’t start after an update</h2>
+<p>After an update, kumaOS checks that the new system starts properly. If
+that fails three times, it goes back to the previous system by itself.
+Let it restart.</p>
+<p>You can also pick the previous system from the boot menu. Once you’re
+signed in, run <code>kuma doctor</code> to see what happened. If you picked the
+previous system yourself, <a href="using.html#go-back-to-the-previous-system">go back to it</a>
+so that it starts every time.</p>
+<p>If both systems fail, the cause may not be the update. Check your disk
+and other hardware. If you need to reinstall, you can
+<a href="backups.html#restore-your-computer">restore your files from a backup</a>.</p>
+<h2 id="my-apps-are-missing-after-i-install">My apps are missing after I install</h2>
+<p>They’re probably still downloading. Run <code>kuma</code>. If it says <code>converging</code>,
+give it time. If it doesn’t, check your internet connection, then run:</p>
+<pre tabindex="0">kuma sync</pre>
+<h2 id="i-changed-kumatoml-but-nothing-happened">I changed kuma.toml, but nothing happened</h2>
+<ol>
+<li><p>See which file kuma is using:</p>
+<pre tabindex="0">kuma edit --print</pre></li>
+<li><p>Check it for mistakes. This also shows which file your app lists come
+from:</p>
+<pre tabindex="0">kuma check</pre></li>
+<li>If you changed <code>flatpak</code> or <code>brew</code>, run <code>kuma sync</code>. If that doesn’t
+work, make sure your username is in <code>[user]</code>, then
+<a href="using.html#build-your-system">build, switch and restart</a>.</li>
+<li>For most other changes, you always need to build, switch and restart.</li>
+</ol>
+<p>kuma looks for <code>~/.config/kuma/kuma.toml</code> first, then for <code>kuma.toml</code> in
+the current folder. <code>kuma sync</code> only uses the first one. It must belong
+to you, and nobody else can have permission to change it. To fix the
+permissions, run:</p>
+<pre tabindex="0">chmod go-w ~/.config/kuma/kuma.toml</pre>
+<h2 id="the-update-button-doesnt-work">The Update button doesn’t work</h2>
+<p>From kumaOS 44.6.0 to 45.8.0, <code>kuma build</code>, <code>kuma update</code> and the Update
+button don’t work with the copy of kuma that comes with niri. If
+<code>kuma build</code> says <code>it is not beside the running kuma</code>, this is why.</p>
+<p>To fix it, download the new kuma and use it to upgrade. <strong>Don’t use the
+kuma you already have if you’ve ever built your own system.</strong> Its upgrade
+can leave out parts of your setup.</p>
+<pre tabindex="0">curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
+chmod +x kuma-x86_64-unknown-linux-musl
+./kuma-x86_64-unknown-linux-musl upgrade --yes</pre>
+<p>Don’t put <code>sudo</code> in front. To make sure the download came from us, see
+<a href="download.html#check">Verifying a release</a>. Restart when
+it’s done. You can then delete the file you downloaded.</p>
+<p>Check that you have 45.9.0 or newer:</p>
+<pre tabindex="0">kuma --version</pre>
+<h2 id="an-app-update-didnt-install">An app update didn’t install</h2>
+<p>Updates wait if your battery is low or you’re on a metered connection.
+To update now, run <code>kuma sync</code>.</p>
+<p>To stay on your current version of a Flatpak app, use <code>flatpak mask</code> and
+its ID. For a Homebrew tool, use <code>brew pin</code> and its name.</p>
+<h2 id="a-system-file-i-changed-is-ignoring-updates">A system file I changed is ignoring updates</h2>
+<p>When you change a file in <code>/etc</code>, kumaOS keeps your version. Future
+updates to that file won’t replace it. <code>kuma doctor</code> lists any files
+this affects and shows how to put the system’s version back.</p>
+<p>Use the command it gives you. <strong>Don’t delete the file.</strong> kumaOS would
+remember that too, and the file would stay missing.</p>
+<h2 id="hibernation-doesnt-work">Hibernation doesn’t work</h2>
+<p>Run <code>kuma doctor</code>. It can tell if Secure Boot is blocking hibernation or
+if its settings are wrong. Start hibernation from the desktop, because it
+doesn’t work over SSH.</p>
+<p>To change the size of the space it uses, turn it off, then turn it on
+again with <code>--size</code>, such as <code>--size 16G</code>.</p>
+<h2 id="backups-stopped-working">Backups stopped working</h2>
+<p>See when the last one finished:</p>
+<pre tabindex="0">kuma backup</pre>
+<p>Then run <code>kuma doctor</code>. It can tell if the password file is missing or
+the last backup is too old. To test your connection to the repository,
+run:</p>
+<pre tabindex="0">sudo kuma backup --list</pre>
+<h2 id="nostr-wont-unlock">Nostr won’t unlock</h2>
+<p>See <a href="nostr.html#if-it-wont-unlock">If it won’t unlock</a>.</p>
+<h2 id="the-computer-doesnt-answer-ping">The computer doesn’t answer ping</h2>
+<p>That’s on purpose. kumaOS ignores ping, so use another way to check that
+it’s online. SSH works if you’ve
+<a href="using.html#remote-access-with-ssh">allowed it</a>.</p>
+<h2 id="an-appimage-wont-open">An AppImage won’t open</h2>
+<p>Make sure it’s allowed to run:</p>
+<pre tabindex="0">chmod +x ./app.AppImage</pre>
+<p>kumaOS already includes FUSE 2, which many AppImages need.</p>
+<h2 id="nvidia-graphics">NVIDIA graphics</h2>
+<p>kumaOS uses nouveau, the open source driver. NVIDIA’s own driver isn’t
+available yet. Don’t add <code>akmod-nvidia</code> to your <code>kuma.toml</code>. kuma’s
+package sources don’t have it, so the build will fail. You can follow the
+plans in <a href="https://github.com/Letdown2491/kumaOS/issues/138">#138</a>.</p>
+<h2 id="report-a-problem">Report a problem</h2>
+<p>If this page doesn’t help,
+<a href="https://github.com/Letdown2491/kumaOS/issues">open an issue</a>. Tell us
+what you did, what you expected and what happened instead.</p>
+<p>This command makes a report you can add to the issue:</p>
+<pre tabindex="0">kuma doctor --report &gt; kuma-report.json</pre>
+<p><strong>Open the file and read it before you share it.</strong> It has details about
+your computer and a copy of the settings it was built with. kuma removes
+the password hashes from those settings, and the values of the
+environment variables you set for apps. Remove anything else that’s
+private, such as names, comments or network addresses.</p>
+<p>If it’s a security problem, don’t open an issue. Follow the steps in
+<a href="security.html#report">Security</a>.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

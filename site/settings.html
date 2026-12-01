@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="This page lists everything you can put in kuma.toml. The niri example shows most of it in a real file. To learn how to edit and use yours, see Using kumaOS.">
+<title>Settings reference | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Settings reference</h1>
+<p>This page lists everything you can put in <code>kuma.toml</code>. The
+<a href="https://github.com/Letdown2491/kumaOS/blob/main/examples/niri.toml">niri example</a> shows most of it in a real file. To
+learn how to edit and use yours, see <a href="using.html">Using kumaOS</a>.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#system">[system]</a>
+<a href="#user">[user]</a>
+<a href="#other_users">[other_users]</a>
+<a href="#packages">[packages]</a>
+<a href="#services">[services]</a>
+<a href="#snapshots">[snapshots]</a>
+<a href="#backup">[backup]</a>
+<a href="#overrides">[overrides]</a>
+<a href="#nostr">[nostr]</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html" aria-current="page">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<p>You only need <code>schema_version</code>. You can leave out the rest. To check your
+file for mistakes, run <code>kuma check</code>.</p>
+<p>If your editor supports JSON Schema, <code>kuma schema</code> prints one for this
+file.</p>
+<pre tabindex="0">schema_version = 1</pre>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>schema_version</code></td><td>required</td><td>The version of this file’s format. Always use <code>1</code>.</td></tr>
+</tbody></table></div>
+<h2 id="system">[system]</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>desktop</code></td><td>no desktop</td><td><code>"niri"</code> gives you the kumaOS desktop. <code>"cosmic"</code> still works, but it’s deprecated.</td></tr>
+<tr><td><code>shell</code></td><td>bash</td><td>The shell for the account that <code>kuma install</code> creates, such as <code>"fish"</code>. It must be installed. It doesn’t apply to <code>[user]</code> or <code>[other_users]</code>.</td></tr>
+<tr><td><code>brew</code></td><td><code>false</code></td><td>Installs Homebrew. Adding anything to <code>packages.brew</code> does this too.</td></tr>
+<tr><td><code>hostname</code></td><td>the computer’s own</td><td>Sets the same computer name on every computer built from this file. Usually, leave it out.</td></tr>
+<tr><td><code>timezone</code></td><td>the computer’s own</td><td>Sets the same time zone on every computer, such as <code>"America/Denver"</code>. Usually, leave it out.</td></tr>
+<tr><td><code>locale</code></td><td><code>C.UTF-8</code></td><td>Sets the language and the format of dates and numbers, such as <code>"en_US.UTF-8"</code>.</td></tr>
+<tr><td><code>keymap</code></td><td>the computer’s own</td><td>Sets the keyboard layout, such as <code>"de"</code>. If you chose a layout in the installer, the disk passphrase screen keeps using it.</td></tr>
+<tr><td><code>firmware</code></td><td>all of it</td><td>Includes only the hardware firmware you list, to save space. <strong>Without the right firmware, your Wi-Fi, sound or graphics may not work.</strong> Doesn’t work with <code>base</code>.</td></tr>
+<tr><td><code>base</code></td><td>built by kuma</td><td>Builds on another bootc image. Most people should leave this out.</td></tr>
+</tbody></table></div>
+<p><code>firmware</code> can include:</p>
+<ul>
+<li><strong>AMD:</strong> <code>amd-gpu-firmware</code>, <code>amd-ucode-firmware</code></li>
+<li><strong>Intel:</strong> <code>alsa-sof-firmware</code>, <code>intel-audio-firmware</code>,
+<code>intel-gpu-firmware</code>, <code>intel-vsc-firmware</code>, <code>iwlwifi-dvm-firmware</code>,
+<code>iwlwifi-mld-firmware</code>, <code>iwlwifi-mvm-firmware</code></li>
+<li><strong>NVIDIA:</strong> <code>nvidia-gpu-firmware</code></li>
+<li><strong>Wi-Fi and other hardware:</strong> <code>atheros-firmware</code>, <code>brcmfmac-firmware</code>,
+<code>cirrus-audio-firmware</code>, <code>mt7xxx-firmware</code>, <code>nxpwireless-firmware</code>,
+<code>qcom-wwan-firmware</code>, <code>realtek-firmware</code>, <code>tiwilink-firmware</code></li>
+</ul>
+<p>Some AMD laptops need <code>alsa-sof-firmware</code> for sound too.</p>
+<h3 id="systemca_certificates">[system.ca_certificates]</h3>
+<p>Most people don’t need this. Some workplaces use their own certificate
+authority (CA) for their websites. This makes your computer trust it. Put
+the whole certificate in the file:</p>
+<pre tabindex="0">[system.ca_certificates]
+"my-work-ca" = """
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+"""</pre>
+<p><strong>Only add a CA you trust.</strong> Whoever runs it can make your computer trust
+fake versions of secure websites. Never add a private key. kuma won’t
+accept one.</p>
+<h2 id="user">[user]</h2>
+<p>This is the computer’s main account. You can only have one, but you can
+add as many <a href="#other_users">other accounts</a> as you want. If someone else
+will use the built system, leave this section out. The kumaOS installer
+will ask them for their own account.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td>required</td><td>The username.</td></tr>
+<tr><td><code>shell</code></td><td>bash</td><td>This person’s shell, such as <code>"fish"</code>. It must be installed.</td></tr>
+<tr><td><code>password_hash</code></td><td>none</td><td>A password hash from <code>kuma passwd</code>. It’s only used when the account is created. A new account can’t sign in with a password without one.</td></tr>
+<tr><td><code>groups</code></td><td><code>["wheel"]</code></td><td>Groups to join. <code>wheel</code> allows administrator changes. Removing a group here doesn’t remove the person from it.</td></tr>
+<tr><td><code>ssh_keys</code></td><td>none</td><td>Public SSH keys that can sign in to this account.</td></tr>
+<tr><td><code>autologin</code></td><td><code>false</code></td><td>Signs in without a password when the computer starts. Only one account can use this.</td></tr>
+</tbody></table></div>
+<p><strong>Anyone who can read this file, or a system built from it, can see your
+password hash and try to crack it.</strong> Never share either one if it has a
+hash.</p>
+<p>If you installed kumaOS yourself, your account already has a password.
+You don’t need to add a hash.</p>
+<h2 id="other_users">[other_users]</h2>
+<p>You can add more accounts. Each one gets its own section, named after the
+username. They use the same settings as <code>[user]</code>, except for <code>name</code>:</p>
+<pre tabindex="0">[other_users.partner]
+shell = "fish"
+groups = []</pre>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>shell</code></td><td>bash</td><td>The same as in <code>[user]</code>.</td></tr>
+<tr><td><code>password_hash</code></td><td>none</td><td>The same as in <code>[user]</code>. Use <code>kuma passwd partner</code> to make one.</td></tr>
+<tr><td><code>groups</code></td><td><code>["wheel"]</code></td><td>The same as in <code>[user]</code>. <strong>Use <code>[]</code> if they shouldn’t be able to make administrator changes.</strong></td></tr>
+<tr><td><code>ssh_keys</code></td><td>none</td><td>The same as in <code>[user]</code>.</td></tr>
+<tr><td><code>autologin</code></td><td><code>false</code></td><td>The same as in <code>[user]</code>.</td></tr>
+</tbody></table></div>
+<p>Removing someone from this file doesn’t delete their account or files.</p>
+<h2 id="packages">[packages]</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>rpm</code></td><td>none</td><td>Fedora packages to include in the system. You need to build and restart after you change it.</td></tr>
+<tr><td><code>flatpak</code></td><td>none</td><td>Desktop apps to install from Flathub, by ID.</td></tr>
+<tr><td><code>brew</code></td><td>none</td><td>Homebrew tools to install.</td></tr>
+</tbody></table></div>
+<p>Once your <a href="using.html#make-your-own-kumatoml">system is set up to use your file</a>,
+<code>flatpak</code> and <code>brew</code> changes only need <code>kuma sync</code>.</p>
+<p><strong>Removing a list isn’t the same as emptying it.</strong> With <code>brew = []</code>, kuma
+uninstalls the Homebrew tools it installed. If you remove the whole
+<code>brew</code> line, kuma uses the list your system was built with. <code>flatpak</code>
+works the same way.</p>
+<h2 id="services">[services]</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>enable</code></td><td>none</td><td>Services to turn on, such as <code>["tailscaled.service"]</code>. The service must already be in the system, so you may need to add its package to <code>rpm</code>.</td></tr>
+<tr><td><code>disable</code></td><td>none</td><td>Services to turn off, such as <code>["sshd.service"]</code>.</td></tr>
+</tbody></table></div>
+<p>The desktop already turns on the services it needs.</p>
+<h2 id="snapshots">[snapshots]</h2>
+<p><a href="backups.html#snapshots">Snapshots</a> are copies of your home folder on the
+same disk.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>enable</code></td><td><code>false</code></td><td>Turns snapshots on.</td></tr>
+<tr><td><code>target</code></td><td><code>"/var/home"</code></td><td>What to copy. It must be a Btrfs subvolume.</td></tr>
+<tr><td><code>interval</code></td><td><code>"hourly"</code></td><td>How often to take one. This can be any systemd calendar time, such as <code>"daily"</code> or <code>"*-*-* 03:00:00"</code>.</td></tr>
+<tr><td><code>keep_recent</code></td><td><code>6</code></td><td>How many of the newest snapshots to keep.</td></tr>
+<tr><td><code>keep_daily</code></td><td><code>2</code></td><td>After those, how many more days to keep one snapshot from.</td></tr>
+</tbody></table></div>
+<p><code>keep_recent</code> and <code>keep_daily</code> can’t both be <code>0</code>.</p>
+<h2 id="backup">[backup]</h2>
+<p><a href="backups.html#set-up-backups">Backups</a> are copies stored somewhere else.
+They need <code>snapshots.enable = true</code>.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>enable</code></td><td><code>false</code></td><td>Turns backups on. You also need to set <code>repo</code>.</td></tr>
+<tr><td><code>repo</code></td><td>none</td><td>The address of your restic repository. Don’t put a password in it.</td></tr>
+<tr><td><code>secret</code></td><td><code>"backup"</code></td><td>The name of the password file. <code>"backup"</code> means <code>/var/lib/kuma/secrets/backup.env</code>.</td></tr>
+<tr><td><code>interval</code></td><td><code>"daily"</code></td><td>How often to back up. It works like <code>snapshots.interval</code>.</td></tr>
+<tr><td><code>keep_daily</code></td><td><code>7</code></td><td>How many daily backups to keep.</td></tr>
+<tr><td><code>keep_weekly</code></td><td><code>4</code></td><td>How many weekly backups to keep.</td></tr>
+<tr><td><code>keep_monthly</code></td><td><code>6</code></td><td>How many monthly backups to keep.</td></tr>
+<tr><td><code>exclude</code></td><td>none</td><td>More files or folders to leave out. Each path must start with <code>/</code> or <code>~</code>.</td></tr>
+<tr><td><code>network_connections</code></td><td><code>false</code></td><td>Includes your saved networks and their passwords.</td></tr>
+</tbody></table></div>
+<p>The three <code>keep</code> settings can’t all be <code>0</code>.</p>
+<h2 id="overrides">[overrides]</h2>
+<p>These are permissions for Flatpak apps. Each app gets its own section,
+named after its ID:</p>
+<pre tabindex="0">[overrides."app.zen_browser.zen"]
+filesystems = ["home", "!~/.ssh"]
+environment = { MOZ_ENABLE_WAYLAND = "1" }</pre>
+<p>Put <code>!</code> in front of a permission to take it away.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>scope</code></td><td><code>"system"</code></td><td><code>"system"</code> applies to everyone. <code>"user"</code> applies only to the account in <code>[user]</code>.</td></tr>
+<tr><td><code>filesystems</code></td><td>none</td><td>Files and folders the app can use, such as <code>"home"</code> or <code>"xdg-download:ro"</code>.</td></tr>
+<tr><td><code>sockets</code></td><td>none</td><td>Connections to things like the display or sound, such as <code>"wayland"</code>.</td></tr>
+<tr><td><code>devices</code></td><td>none</td><td>Hardware the app can use, such as <code>"dri"</code> for graphics.</td></tr>
+<tr><td><code>shared</code></td><td>none</td><td>What the app shares with the rest of the system, such as <code>"network"</code>.</td></tr>
+<tr><td><code>features</code></td><td>none</td><td>Extra features, such as <code>"devel"</code>.</td></tr>
+<tr><td><code>persistent</code></td><td>none</td><td>Folders in your home folder that the app gets its own copy of, such as <code>".mozilla"</code>.</td></tr>
+<tr><td><code>environment</code></td><td>none</td><td>Environment variables for the app.</td></tr>
+<tr><td><code>session-bus</code></td><td>none</td><td>Services in your desktop session that the app can use. Each one is <code>"none"</code>, <code>"see"</code>, <code>"talk"</code> or <code>"own"</code>.</td></tr>
+<tr><td><code>system-bus</code></td><td>none</td><td>System services that the app can use. It has the same choices as <code>session-bus</code>.</td></tr>
+</tbody></table></div>
+<p>You need to build and restart after you change these. kuma sets them each
+time the computer starts, and when you run <code>kuma sync</code>. It doesn’t change
+permissions you leave out of your file, so you can still use Flatseal for
+those.</p>
+<h2 id="nostr">[nostr]</h2>
+<p>This sets up the <a href="nostr.html">Nostr signer</a>. It’s <strong>off</strong> unless you turn it
+on, and it needs a desktop. Our niri image and example turn it on.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>enable</code></td><td><code>false</code></td><td>Starts the signer when you sign in.</td></tr>
+<tr><td><code>relays</code></td><td><code>["wss://relay.nip46.com"]</code></td><td>The servers that your apps use to reach the signer. They must start with <code>wss://</code>. You can only use <code>ws://</code> for a relay on this computer. With <code>[]</code>, it doesn’t use any relays on the internet.</td></tr>
+<tr><td><code>serve</code></td><td><code>false</code></td><td>Lets your other Tailscale devices use this computer’s relay. Tailscale and <code>nostr.relay.enable</code> must be on.</td></tr>
+<tr><td><code>inactivity_lock_secs</code></td><td>off</td><td>Locks the signer after this many seconds. Unlocking it, using its desktop panel, or running <code>kuma-nostr touch</code> restarts the timer. <strong>Signing for apps doesn’t.</strong> The minimum is <code>3600</code>, which is one hour. <code>0</code> turns it off.</td></tr>
+</tbody></table></div>
+<h3 id="nostrrelay">[nostr.relay]</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>enable</code></td><td><code>false</code></td><td>Runs a relay on this computer, for apps on this computer.</td></tr>
+</tbody></table></div>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

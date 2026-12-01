@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="kumaOS is a Fedora-based Linux desktop. Set up your system with one file, and go back if an update causes problems.">
+<title>kumaOS: Set up Linux with one file</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<div class="page">
+
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+
+<main>
+<section class="hero">
+<img class="hero-photo" src="images/hero.webp" srcset="images/hero-small.webp 1200w, images/hero.webp 2400w" sizes="100vw" width="2400" height="1130" fetchpriority="high" alt="Pine trees and a still lake below a mountain, colored in green and gold">
+<div class="hero-in">
+<h1>Set up Linux with one file</h1>
+<div class="stack">
+<p class="lead">kumaOS is a Fedora-based desktop. It keeps your last system, so you can go back if an update causes problems.</p>
+<div class="actions">
+<a class="button" href="download.html">Download kumaOS</a>
+<a class="textlink" href="#file">See how it works</a>
+</div>
+</div>
+</div>
+</section>
+
+<section aria-label="kumaOS at a glance" class="glance">
+<dl class="facts">
+<div><dt>Based on</dt><dd>Fedora 45</dd></div>
+<div><dt>Desktop</dt><dd>niri and kumaUI</dd></div>
+<div><dt>Works on</dt><dd>64-bit Intel and AMD computers with UEFI</dd></div>
+<div><dt>Price</dt><dd>Free and open source</dd></div>
+</dl>
+</section>
+
+<section id="desktop" class="band">
+<div class="wrap">
+<div class="head">
+<h2>Take a look around</h2>
+<p class="quiet">niri puts your windows side by side in a row you can scroll. kumaUI adds the bar, dock, app menu, settings and lock screen.</p>
+</div>
+<fieldset class="viewer">
+<legend class="hidden">Choose a screenshot</legend>
+<div class="tabs">
+<label class="tab"><input class="hidden" type="radio" name="shot" id="show-desktop" checked>Desktop</label>
+<label class="tab"><input class="hidden" type="radio" name="shot" id="show-files">Files</label>
+<label class="tab"><input class="hidden" type="radio" name="shot" id="show-monitor">System monitor</label>
+<label class="tab"><input class="hidden" type="radio" name="shot" id="show-terminal">Terminal</label>
+</div>
+<figure class="shot" id="shot-desktop">
+<img src="images/desktop.webp" width="1920" height="1200" loading="lazy" alt="The kumaOS desktop, with a bar at the top, a dock at the bottom, and a green mountain and lake wallpaper">
+<figcaption class="quiet">The bar is at the top, and the dock is at the bottom. Press Super + D to open the app menu. Super is usually the Windows key.</figcaption>
+</figure>
+<figure class="shot" id="shot-files">
+<img src="images/files.webp" width="1920" height="1200" loading="lazy" alt="The file manager showing a folder and its details">
+<figcaption class="quiet">Use tabs, look at a file’s details, or connect to a server.</figcaption>
+</figure>
+<figure class="shot" id="shot-monitor">
+<img src="images/monitor.webp" width="1920" height="1200" loading="lazy" alt="The system monitor showing processor, memory, disk and network use above a list of apps">
+<figcaption class="quiet">See what’s using your processor, memory, disk and network.</figcaption>
+</figure>
+<figure class="shot" id="shot-terminal">
+<img src="images/terminal.webp" width="1920" height="1200" loading="lazy" alt="A see-through terminal window with mountains behind it">
+<figcaption class="quiet">Open the terminal with Super + T. Super is usually the Windows key.</figcaption>
+</figure>
+</fieldset>
+<dl class="included">
+<div><dt>For the web and videos</dt><dd>Zen Browser and Celluloid download after you install kumaOS. You can remove either one.</dd></div>
+<div><dt>For everyday use</dt><dd>You can take screenshots, record your screen, use Bluetooth, print and open zip files.</dd></div>
+<div><dt>For more apps</dt><dd>Get desktop apps from Flathub, command line tools from Homebrew, and other software from Fedora.</dd></div>
+</dl>
+<p><a class="textlink" href="features.html">See all the features, included apps and shortcuts</a></p>
+</div>
+</section>
+
+<section id="file" class="band light sand">
+<div class="wrap">
+<div class="head">
+<h2>Your setup, in one file</h2>
+<p>You can use kumaOS without writing this file. When you want to change the system, make a text file called <span class="word">kuma.toml</span>. Keep a copy, and you can set up another computer the same way. Here’s an example.</p>
+</div>
+<div class="file">
+<div class="file-row">
+<pre class="code scroll" tabindex="0">schema_version = 1
+
+[system]
+desktop = "niri"</pre>
+<div><p><strong>Format and desktop</strong></p><p>The first line says which version of the file format you’re using. This example uses the niri desktop.</p></div>
+</div>
+<div class="file-row">
+<pre class="code scroll" tabindex="0">[user]
+name = "me"
+shell = "fish"</pre>
+<div><p><strong>Your account</strong></p><p>Your username, with fish as the shell you type commands into.</p></div>
+</div>
+<div class="file-row">
+<pre class="code scroll" tabindex="0">[packages]
+rpm = ["fish", "distrobox"]
+flatpak = ["app.zen_browser.zen"]
+brew = ["ripgrep", "gh"]</pre>
+<div><p><strong>Your software</strong></p><p><b>rpm</b> is for software that’s part of the system, so changes need a restart. <b>flatpak</b> is for desktop apps, like Zen Browser. <b>brew</b> is for command line tools.</p></div>
+</div>
+<div class="file-row">
+<pre class="code scroll" tabindex="0">[snapshots]
+enable = true</pre>
+<div><p><strong>Snapshots</strong></p><p>Hourly copies of your home folder. They’re on the same disk, so keep a backup somewhere else too.</p></div>
+</div>
+</div>
+<div class="stack">
+<h3>How to change the system</h3>
+<ol class="steps">
+<li><strong>Edit and check your file</strong><pre class="code">kuma check</pre><span>This finds mistakes before you build.</span></li>
+<li><strong>Build the new system</strong><pre class="code">kuma build</pre><span>You can keep using your computer while it builds.</span></li>
+<li><strong>Choose it, then restart</strong><pre class="code">kuma switch --yes</pre><span>Your new system starts after you restart.</span></li>
+</ol>
+</div>
+<p><strong>Want to install apps the usual way?</strong> You can. kumaOS leaves apps you install yourself alone. If you want to add them to your file later, <span class="word">kuma capture</span> helps you do it.</p>
+</div>
+</section>
+
+<section class="band light sky">
+<div class="wrap">
+<div class="head">
+<h2>If an update goes wrong, you can go back</h2>
+<p class="lead">If an update can’t start properly after three tries, kumaOS goes back to the last system by itself.</p>
+</div>
+<div class="systems">
+<div class="last">
+<h3>Last system</h3>
+<p>kumaOS keeps it, so you can switch back.</p>
+</div>
+<div class="now">
+<h3>Current system</h3>
+<p>System updates don’t change it while you’re using it.</p>
+</div>
+<div class="next">
+<h3>Next system</h3>
+<p>Updates go here and wait for you to restart.</p>
+</div>
+</div>
+<div class="pair">
+<div class="stack">
+<h3>You choose when to update the system</h3>
+<p>Run <span class="word">kuma upgrade --yes</span> for a new version of kumaOS, or <span class="word">kuma update --yes</span> for Fedora’s latest packages, including security fixes. Then restart. Flathub and Homebrew apps update by themselves.</p>
+</div>
+<div class="stack">
+<h3>You can go back yourself too</h3>
+<p>Run <span class="word">kuma rollback --yes</span>, then restart. This changes the system, but it doesn’t bring back deleted files. Use a snapshot or backup for those.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band light pale">
+<div class="wrap">
+<div class="head">
+<h2>What’s different about kumaOS</h2>
+<p>Linux systems work in different ways, and some can already do these things. Here’s how kumaOS compares with many traditional ones.</p>
+</div>
+<div class="scroll" tabindex="0" role="region" aria-label="kumaOS compared with many traditional Linux systems">
+<table class="compare">
+<thead><tr><th scope="col">When you</th><th scope="col">Many traditional systems</th><th scope="col">kumaOS</th></tr></thead>
+<tbody>
+<tr><th scope="row">Update the system</th><td data-label="Many traditional systems">The update can change the system while you’re using it.</td><td class="ours" data-label="kumaOS">The update goes into your next system, which starts when you restart.</td></tr>
+<tr><th scope="row">Have a bad update</th><td data-label="Many traditional systems">What you can do depends on the system and how you set it up.</td><td class="ours" data-label="kumaOS">You can go back to your last system.</td></tr>
+<tr><th scope="row">Want to know what you changed</th><td data-label="Many traditional systems">Changes can build up over time and be hard to keep track of.</td><td class="ours" data-label="kumaOS">Your file lists your choices. <span class="word">kuma diff</span> shows what’s different on your computer.</td></tr>
+<tr><th scope="row">Set up another computer</th><td data-label="Many traditional systems">You may need to set it up again by hand or use a separate tool.</td><td class="ours" data-label="kumaOS">Start with a copy of your file, then change anything that’s different on the new computer.</td></tr>
+</tbody>
+</table>
+</div>
+<p><a class="textlink" href="about.html">Read why we made kumaOS and how it works</a></p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>There’s more built in</h2>
+<div class="rows">
+<div>
+<h3>Snapshots and backups</h3>
+<p class="quiet">Snapshots help if you delete something by mistake. Set up encrypted backups in case you lose your computer or the disk breaks.</p>
+<a class="textlink" href="features.html">See how to get files back</a>
+</div>
+<div>
+<h3>Security and encryption</h3>
+<p class="quiet">Every file in a release is signed, so you can check that your download is ours. You can encrypt your disk when you install. If you forget the passphrase, nobody can get your files back.</p>
+<a class="textlink" href="security.html">Read about security</a>
+</div>
+<div>
+<h3>Developer tools</h3>
+<p class="quiet">Use Distrobox to work in other Linux systems. You can also build your own system image, and many kuma commands have JSON output for scripts.</p>
+<a class="textlink" href="building.html">Build your own image</a>
+</div>
+<div>
+<h3>Nostr, if you use it</h3>
+<p class="quiet">Nostr is a network of social and other apps. kumaOS can sign for your apps without giving them your secret key. It’s optional, and nothing connects until you set up a key.</p>
+<a class="textlink" href="nostr.html">Read the Nostr guide</a>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band light sky">
+<div class="wrap">
+<div class="head">
+<h2>Is kumaOS right for you?</h2>
+<p>kumaOS is still young, and not many people have tested it. One person maintains it.</p>
+</div>
+<div class="pair">
+<div class="stack">
+<h3>It might be a good fit if you</h3>
+<ul class="list">
+<li>want to set up more than one computer the same way</li>
+<li>want to go back if an update causes problems</li>
+<li>like using keyboard shortcuts to move between windows</li>
+<li>are happy to type a few commands</li>
+</ul>
+</div>
+<div class="stack">
+<h3>For now, choose something else if you</h3>
+<ul class="list">
+<li>need Windows or another Linux system on the same disk</li>
+<li>need NVIDIA’s own graphics driver</li>
+<li>have an ARM computer, such as a Mac with Apple silicon</li>
+<li>want a system that’s been widely tested</li>
+</ul>
+</div>
+</div>
+<p><a class="textlink" href="help.html#limits">See the known limits</a></p>
+</div>
+</section>
+
+<section class="band light gold">
+<div class="wrap">
+<div class="head">
+<h2>Try it before you install it</h2>
+<p>Start kumaOS from a USB stick and check that your Wi-Fi, sound, screen and touchpad work. This doesn’t change your computer’s disk.</p>
+</div>
+<ol class="steps">
+<li><h3>Make a USB stick</h3><span>Download the installer, which is about 1.8 GB. Check that it’s ours, then put it on a USB stick of at least 4 GB. <strong>This erases the stick.</strong></span></li>
+<li><h3>Try kumaOS</h3><span>Start your computer from the stick. Nothing you do here is saved when you restart.</span></li>
+<li><h3>Install it if you like it</h3><span>You’ll need the internet and a disk of at least 16 GB. Open a terminal and run <span class="word">kuma install</span>.</span></li>
+</ol>
+<p class="lead"><strong>Installing erases the whole disk you choose, so back up your files first.</strong></p>
+<div class="actions">
+<a class="button" href="download.html">Download kumaOS</a>
+<a class="textlink" href="help.html">Get help and answers</a>
+</div>
+</div>
+</section>
+</main>
+
+<footer class="foot">
+<div class="foot-in">
+<div class="stack">
+<strong class="mark">kumaOS</strong>
+<span class="small">Mountain photo by <a href="https://unsplash.com/photos/p0jz4pmnl9E">Cora Leach</a>, cropped and recolored.</span>
+</div>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

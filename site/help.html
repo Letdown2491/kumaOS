@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Read the kumaOS guides, find quick answers, or report a problem.">
+<title>Help with kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap two">
+<h1>Help with kumaOS</h1>
+<p class="lead quiet">Read our guides, find quick answers, or report a problem. You need a free GitHub account to report one.</p>
+</div>
+</section>
+
+<section class="band light pale">
+<div class="wrap column">
+<div class="stack tight">
+<h2>Guides</h2>
+</div>
+<div class="rows">
+<p class="row"><a class="strong-link" href="install.html">Install kumaOS</a><br>Make the USB stick, install kumaOS and sign in for the first time.</p>
+<p class="row"><a class="strong-link" href="using.html">Use kumaOS</a><br>Install apps, change your system and update it.</p>
+<p class="row"><a class="strong-link" href="settings.html">Settings reference</a><br>See everything you can put in kuma.toml.</p>
+<p class="row"><a class="strong-link" href="backups.html">Back up and recover files</a><br>Keep copies of your files, and get them back if you need to.</p>
+<p class="row"><a class="strong-link" href="troubleshooting.html">Fix a problem</a><br>Find out what’s wrong and what to try.</p>
+<p class="row"><a class="strong-link" href="nostr.html">Use Nostr</a><br>Set up a key, connect apps and back up your key.</p>
+<p class="row"><a class="strong-link" href="building.html">Build your own image</a><br>Build an image, test it or make a USB installer.</p>
+<p class="row"><a class="strong-link" href="promises.html">Our promises</a><br>See what will keep working when you update.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap column">
+<h2>Common questions</h2>
+<div class="rows">
+<div class="row"><h3 class="plain">Is it free?</h3><p class="quiet">Yes. kuma’s code is open source. Some apps you add might cost money.</p></div>
+<div class="row"><h3 class="plain">Do I have to write the file myself?</h3><p class="quiet">No. You can install kumaOS and use it without your own file. Make one when you want to change what’s in the system.</p></div>
+<div class="row"><h3 class="plain">Do I need the terminal?</h3><p class="quiet">Yes, for a few things. You need it to install kumaOS and to change the system using your file.</p></div>
+<div class="row"><h3 class="plain">Can I keep Windows?</h3><p class="quiet">Not on the same disk. Installing erases the whole disk you choose.</p></div>
+<div class="row" id="updates"><h3 class="plain">How do I update?</h3><p class="quiet">Flathub and Homebrew apps update themselves. Run <strong>kuma upgrade --yes</strong> for a new version of kumaOS, or <strong>kuma update --yes</strong> for Fedora’s latest packages. Then restart.</p></div>
+<div class="row"><h3 class="plain">How do I go back?</h3><p class="quiet">Run <strong>kuma rollback --yes</strong>, then restart. This goes back to the previous system. It doesn’t bring back deleted files. Use a snapshot or backup for those.</p></div>
+<div class="row"><h3 class="plain">What does the version number mean?</h3><p class="quiet">The first number is the Fedora version, so 45.9.0 uses Fedora 45. The other numbers are for the kumaOS release.</p></div>
+<div class="row"><h3 class="plain">Will it work on my computer?</h3><p class="quiet">See <a href="download.html">what you need</a>, then try it from a USB stick. That’s the safest way to check your Wi-Fi, sound, screen and touchpad.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band light sand" id="limits">
+<div class="wrap two">
+<div class="stack">
+<h2>Known limits</h2>
+<p>These are some things to know before you install. <a class="strong-link" href="https://github.com/Letdown2491/kumaOS/issues">GitHub has the current list of problems</a>.</p>
+</div>
+<ul class="list">
+<li><strong>Disks:</strong> the installer can’t share a disk with another system. It doesn’t support RAID or LVM. <a href="https://github.com/Letdown2491/kumaOS/issues/137">Follow disk layouts on GitHub</a></li>
+<li><strong>NVIDIA:</strong> only the open source nouveau driver is included, and we’ve only tested a GTX 970. <a href="https://github.com/Letdown2491/kumaOS/issues/138">Follow NVIDIA support on GitHub</a></li>
+<li><strong>Hibernation:</strong> it doesn’t work with Secure Boot on.</li>
+<li><strong>Encryption:</strong> to turn it on later, you have to install kumaOS again.</li>
+<li><strong>Desktop:</strong> you can’t remove the packages that come with it.</li>
+<li><strong>Colors:</strong> many newer apps from Flathub don’t use the desktop’s colors.</li>
+</ul>
+</div>
+</section>
+
+<section class="band light sky">
+<div class="wrap two">
+<div class="stack">
+<h2 class="medium">Report a problem</h2>
+<p class="measure">See if someone has already reported it. If not, open a new issue. Remove passwords, keys and other private details before you post, because anyone can read it.</p>
+<a class="button" href="https://github.com/Letdown2491/kumaOS/issues">See issues on GitHub</a>
+</div>
+<div class="stack">
+<h2 class="medium">Found a security problem?</h2>
+<p class="measure">Please don’t post it publicly. The security page explains how to tell us privately.</p>
+<a class="strong-link target" href="security.html#report">How to report it privately</a>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

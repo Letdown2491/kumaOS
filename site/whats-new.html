@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="These are the main changes in our latest releases. To update, see Keep it up to date.">
+<title>What’s new | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>What’s new</h1>
+<p>These are the main changes in our latest releases. To update, see <a href="using.html#keep-it-up-to-date">Keep it up to date</a>.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#4590">45.9.0</a>
+<a href="#4580-november-24-2026">45.8.0: November 24, 2026</a>
+<a href="#4573-november-22-2026">45.7.3: November 22, 2026</a>
+<a href="#4572-november-21-2026">45.7.2: November 21, 2026</a>
+<a href="#older-releases">Older releases</a>
+</nav>
+
+</div>
+<div class="text">
+<h2 id="4590">45.9.0</h2>
+<ul>
+<li>Security fixes for <code>kuma run</code>, Homebrew, the file manager, the Nostr signer and more. Read <a href="https://github.com/Letdown2491/kumaOS/blob/main/CHANGELOG.md">the release notes</a> before you update, because some systems need extra steps.</li>
+<li>You can install kumaOS on real disks again. The installer asks all its questions first, and nothing is erased until you type <code>erase</code>.</li>
+<li>You can restore your files from a backup when you install the published system.</li>
+<li>If you’ve built your own system, <code>kuma upgrade</code> now keeps your whole setup.</li>
+<li>On the login screen, you can type your password without waiting for the fingerprint reader. You can also unlock the screen with a saved fingerprint.</li>
+<li>kumaUI is now version 0.12.0, with a new quick settings panel. Press <code>Super + S</code> to open it.</li>
+<li>There’s a new wallpaper, and the installer is smaller.</li>
+</ul>
+<h2 id="4580-november-24-2026">45.8.0: November 24, 2026</h2>
+<ul>
+<li>kumaUI is now version 0.11.0.</li>
+<li>We updated the <code>url</code> library to fix a security problem, <a href="https://rustsec.org/advisories/RUSTSEC-2026-0592.html">RUSTSEC-2026-0592</a>.</li>
+<li>If you built your own system, <code>kuma doctor</code> now tells you when there’s a newer release.</li>
+</ul>
+<h2 id="4573-november-22-2026">45.7.3: November 22, 2026</h2>
+<ul>
+<li>If the service that holds your saved passwords stops, kumaOS now notices and restarts it.</li>
+<li><code>kuma doctor</code> now warns you if one of your own background services needs a program that’s gone.</li>
+<li>kumaOS now includes the files Fedora uses for fingerprint sign-in. This also stops a repeated error in the system log.</li>
+</ul>
+<h2 id="4572-november-21-2026">45.7.2: November 21, 2026</h2>
+<ul>
+<li>Fixed a problem that could leave your saved passwords and Nostr signer locked after you signed in.</li>
+<li>Fixed an error that could stop an upgrade if you had built your own system.</li>
+<li>kumaUI is now version 0.10.1.</li>
+</ul>
+<h2 id="older-releases">Older releases</h2>
+<p>You can read <a href="https://github.com/Letdown2491/kumaOS/blob/main/CHANGELOG.md">every release note on GitHub</a>.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

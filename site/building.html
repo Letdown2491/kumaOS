@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="kuma build turns your kuma.toml into a system image, which is a full copy of the operating system. You can install it, try it in a virtual machine, or put it on a USB stick.">
+<title>Building your own image | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Building your own image</h1>
+<p><code>kuma build</code> turns your <code>kuma.toml</code> into a system image, which is a full
+copy of the operating system. You can install it, try it in a virtual
+machine, or put it on a USB stick.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#what-you-need">What you need</a>
+<a href="#build-on-another-linux-system">Build on another Linux system</a>
+<a href="#build-the-image">Build the image</a>
+<a href="#try-it-in-a-virtual-machine">Try it in a virtual machine</a>
+<a href="#make-a-usb-installer">Make a USB installer</a>
+<a href="#before-you-share-an-image-or-installer">Before you share an image or installer</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html" aria-current="page">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<p>If you only want to change your own kumaOS computer,
+<a href="using.html#build-your-system">Using kumaOS</a> has all you need. This page is
+for building on another Linux system, testing an image, or making an
+installer.</p>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>A 64-bit Intel or AMD computer running Linux</li>
+<li><a href="https://podman.io/">Podman</a></li>
+<li>An internet connection</li>
+<li>Plenty of free disk space, because an image takes up several gigabytes</li>
+</ul>
+<p>You don’t need kumaOS. Building doesn’t change the system you’re using,
+but on some computers, kuma asks for <code>sudo</code> to change a security setting
+for a moment. Virtual machines also need <code>sudo</code> and
+<a href="https://linux-kvm.org/">KVM</a>.</p>
+<h2 id="build-on-another-linux-system">Build on another Linux system</h2>
+<p><strong>Skip this section if you use kumaOS.</strong> It already has everything, so
+don’t install another copy of kuma.</p>
+<h3 id="1-get-kuma">1. Get kuma</h3>
+<p>Every image needs these four programs, all from the same release:</p>
+<pre tabindex="0">curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64-unknown-linux-musl
+curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostrd-x86_64-unknown-linux-musl
+curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-nostr-x86_64-unknown-linux-musl
+curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/nip46-relay-x86_64-unknown-linux-musl</pre>
+<p><a href="download.html#check">Check that they came from us</a>. Then
+put them in the same folder:</p>
+<pre tabindex="0">mkdir -p ~/.local/bin
+install -m 0755 kuma-x86_64-unknown-linux-musl ~/.local/bin/kuma
+install -m 0755 kuma-nostrd-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostrd
+install -m 0755 kuma-nostr-x86_64-unknown-linux-musl ~/.local/bin/kuma-nostr
+install -m 0755 nip46-relay-x86_64-unknown-linux-musl ~/.local/bin/nip46-relay</pre>
+<p>Check that it works:</p>
+<pre tabindex="0">kuma --version</pre>
+<p>If your terminal can’t find <code>kuma</code>, add <code>~/.local/bin</code> to your <code>PATH</code>.</p>
+<h3 id="2-build-kumaui-if-you-want-niri">2. Build kumaUI, if you want niri</h3>
+<p>You can skip this if your image won’t have a desktop.</p>
+<p>Our release downloads don’t include the niri desktop’s programs. You need
+to build the exact version of <a href="https://github.com/Letdown2491/kumaUI">kumaUI</a>
+that your copy of kuma uses. To find it:</p>
+<ol>
+<li>Open <a href="https://github.com/Letdown2491/kumaOS/releases">our releases</a>
+and choose the version that <code>kuma --version</code> shows.</li>
+<li>Open that version’s source code, then
+<code>.github/actions/kuma-shell/action.yml</code>.</li>
+<li>Under <code>kumaui-ref</code>, copy the long code after <code>default:</code>.</li>
+</ol>
+<p><strong>If you’ve built kumaUI before,</strong> delete the <code>target</code> folder inside its
+<code>kumaUI</code> folder first. It can hold files made for an older FFmpeg, which
+can stop the build or cause video problems. If you already have the
+<code>kumaUI</code> folder, run <code>git fetch</code> in it instead of <code>git clone</code>.</p>
+<p>Replace <code>&lt;commit&gt;</code> with that code:</p>
+<pre tabindex="0">git clone https://github.com/Letdown2491/kumaUI
+cd kumaUI
+git checkout &lt;commit&gt;
+bash scripts/vendor-gpui.sh
+podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/
+./scripts/build.sh build --release</pre>
+<p>The build runs in a container. It puts kumaUI’s programs, icons and
+launcher files in <code>~/.local/bin</code>, with the programs from step 1. It also
+adds kumaUI’s apps to your app menu and <strong>makes its file manager the
+default for opening folders</strong>. To avoid that, use a separate user account
+for all these steps.</p>
+<p>kumaUI’s build container has to use the same version of Fedora as your
+image. If kuma says the kumaUI version is wrong, check that you used the
+right code in <code>git checkout</code>, then build kumaUI again.</p>
+<h3 id="3-make-a-kumatoml">3. Make a kuma.toml</h3>
+<p>In an empty folder, run:</p>
+<pre tabindex="0">kuma init</pre>
+<p>Edit the file using the <a href="settings.html">settings reference</a>. You can
+also start with our <a href="https://github.com/Letdown2491/kumaOS/blob/main/examples/niri.toml">niri example</a> or
+<a href="https://github.com/Letdown2491/kumaOS/blob/main/examples/minimal.toml">minimal example</a>, which has no desktop.</p>
+<h2 id="build-the-image">Build the image</h2>
+<pre tabindex="0">kuma check
+kuma build</pre>
+<p>The image is called <code>localhost/kuma:latest</code>. The build also makes a
+<code>kuma.lock</code> file, so your next build starts from the same base system.</p>
+<p>If you’re using kumaOS or another bootc system, you can choose this image
+for your next restart. <strong>This replaces your current system. Back up your
+files first:</strong></p>
+<pre tabindex="0">kuma switch --yes</pre>
+<h2 id="try-it-in-a-virtual-machine">Try it in a virtual machine</h2>
+<p>You need QEMU. On kumaOS, add <code>qemu-kvm</code> to <code>rpm</code> in your <code>kuma.toml</code>,
+build, and restart. On Fedora, install <code>qemu-kvm</code>. On Debian or Ubuntu,
+install <code>qemu-system-x86</code> and <code>ovmf</code>. Your computer also needs
+virtualization turned on, usually in its firmware settings.</p>
+<pre tabindex="0">kuma vm</pre>
+<p>Sign in with the username <code>kuma</code> and the password <code>kuma</code>. These are only
+in the virtual machine, not your image. <strong>They’re easy to guess, so don’t
+use this virtual machine as a real computer.</strong></p>
+<p>If you make changes, build the image again while the virtual machine is
+running. Then update it:</p>
+<pre tabindex="0">kuma vm --apply</pre>
+<p>This keeps its files and apps. To start with a new disk instead, close
+the virtual machine and run <code>kuma vm --rebuild</code>. <strong>That erases everything
+in it.</strong></p>
+<p>The disk is in <code>vm/raw/disk.raw</code>. It can hold 20 GB but only takes up
+what it uses. If you copy it, use <code>cp --sparse=always</code> so the copy stays
+small.</p>
+<h2 id="make-a-usb-installer">Make a USB installer</h2>
+<p>There are two kinds:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col"></th><th scope="col"><code>kuma iso</code></th><th scope="col"><code>kuma iso --live</code></th></tr></thead>
+<tbody>
+<tr><td>Lets you try the desktop first</td><td>no</td><td>yes</td></tr>
+<tr><td>What it installs</td><td>your image</td><td>an image it downloads</td></tr>
+<tr><td>Installer</td><td>Fedora’s</td><td>kuma’s</td></tr>
+<tr><td>Size</td><td>about 1 GB larger</td><td>about 2 GB</td></tr>
+</tbody></table></div>
+<p><strong>If the image is only on your computer, a live installer can’t download
+it. It installs our niri image instead of yours.</strong> kuma warns you when
+you make the installer and before it installs.</p>
+<p>To save space, the live desktop doesn’t have manuals, most documentation,
+the Nostr Git tools or an extra Chinese, Japanese and Korean font for
+terminals. Installing doesn’t copy the live desktop, so these aren’t
+removed from the image you install.</p>
+<p>To make an installer that includes your image:</p>
+<pre tabindex="0">kuma iso</pre>
+<p>You’ll find it at <code>iso/bootiso/install.iso</code>. Making this kind needs
+<code>sudo</code>.</p>
+<p>A live installer can only install your image if you put it in a registry
+it can download from. Build that image with <code>--tag</code>, push it, then use
+the same name here:</p>
+<pre tabindex="0">kuma iso --live --tag ghcr.io/&lt;owner&gt;/kuma:&lt;tag&gt;</pre>
+<p>You’ll find it at <code>iso/KUMA.iso</code>. You can also choose the image when you
+install:</p>
+<pre tabindex="0">kuma install --image ghcr.io/&lt;owner&gt;/kuma:&lt;tag&gt;</pre>
+<p>To put either one on a USB stick, use the steps in
+<a href="install.html#1-make-the-usb-stick">Make the USB stick</a>.</p>
+<h2 id="before-you-share-an-image-or-installer">Before you share an image or installer</h2>
+<p><strong>Your image includes a full copy of your <code>kuma.toml</code>, even its
+comments.</strong> Before you build something to share:</p>
+<ul>
+<li>Remove <code>[user]</code> and <code>[other_users]</code>, unless everyone should get those
+accounts. <strong>Never share a password hash.</strong></li>
+<li>Remove anything else that’s private, such as computer names, server
+addresses and comments.</li>
+</ul>
+<p>The kumaOS installer asks each person to create their own account. So
+does Fedora’s, as long as your image doesn’t have a <code>[user]</code>.</p>
+<p>kuma doesn’t sign your images. If you publish one, signing it is up to
+you.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

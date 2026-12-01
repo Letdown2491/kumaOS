@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Make the website's guide pages from docs/: scripts/build-site.py
+
+Run it after you change a guide, then commit the pages it changes. It
+also makes the What's new and Licenses pages from the text below. The
+other pages in site/ are written by hand. For each release, update:
+
+- NEWS below
+- the version and size in site/download.html
+- the download size in site/index.html
+- the version number in site/help.html
+- any screenshots, shortcuts, apps, requirements and limits that changed
+"""
+
+import html
+import re
+from pathlib import Path
+
+DOCS = Path(__file__).resolve().parent.parent
+OUT = DOCS / 'site'
+GH = 'https://github.com/Letdown2491/kumaOS'
+
+GUIDES = [  # doc, page, menu name
+    ('docs/install.md', 'install', 'Install kumaOS'),
+    ('docs/using.md', 'using', 'Use kumaOS'),
+    ('docs/configuration.md', 'settings', 'Settings reference'),
+    ('docs/backups.md', 'backups', 'Back up and recover files'),
+    ('docs/troubleshooting.md', 'troubleshooting', 'Fix a problem'),
+    ('docs/nostr.md', 'nostr', 'Use Nostr'),
+    ('docs/building.md', 'building', 'Build your own image'),
+    ('docs/contract.md', 'promises', 'Our promises'),
+]
+PAGE = {Path(d).name: p for d, p, _ in GUIDES}
+
+
+def slug(s):
+    s = re.sub(r'[`*]', '', s).lower()
+    return re.sub(r'[^\w\- ]', '', s).replace(' ', '-')
+
+
+def target(href):
+    if href.startswith(('http', '#')):
+        return href
+    path, _, frag = href.partition('#')
+    name = Path(path).name
+    if name == 'SECURITY.md':
+        # The site doesn't have the rest of that page's sections.
+        return {'': 'security.html',
+                'verifying-a-release': 'download.html#check',
+                'reporting-a-vulnerability': 'security.html#report'}.get(
+                    frag, f'{GH}/blob/main/SECURITY.md#{frag}')
+    if name in PAGE:
+        return PAGE[name] + '.html' + ('#' + frag if frag else '')
+    linked = (DOCS / 'docs' / path).resolve()
+    if linked.is_file() and DOCS in linked.parents:
+        return f'{GH}/blob/main/{linked.relative_to(DOCS)}' + ('#' + frag if frag else '')
+    raise SystemExit(f'no page for link {href}')
+
+
+def inline(s):
+    codes = []
+    def keep(m):
+        codes.append(f'<code>{html.escape(m[1], quote=False)}</code>')
+        return f'\x00{len(codes) - 1}\x00'
+    s = re.sub(r'`([^`]+)`', keep, s)
+    s = html.escape(s, quote=False)
+    s = re.sub(r'\[([^\]]+)\]\(([^)]+)\)',
+               lambda m: f'<a href="{html.escape(target(m[2]))}">{m[1]}</a>', s)
+    s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s, flags=re.S)
+    s = re.sub(r'\x00(\d+)\x00', lambda m: codes[int(m[1])], s)
+    return s.replace("'", '’') if '<code>' not in s and 'href' not in s else \
+        ''.join(p if p.startswith('<') else p.replace("'", '’')
+                for p in re.split(r'(<code>.*?</code>|<[^>]+>)', s, flags=re.S))
+
+
+ITEM = re.compile(r'(- |\d+\. )')
+
+
+def blocks(lines):
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+        elif line.startswith('```'):
+            j = i + 1
+            while not lines[j].startswith('```'):
+                j += 1
+            body = '\n'.join(re.sub(r'^\$ ', '', x) for x in lines[i + 1:j])
+            out.append(f'<pre tabindex="0">{html.escape(body, quote=False)}</pre>')
+            i = j + 1
+        elif m := re.match(r'(#{2,3}) (.+)', line):
+            n = len(m[1])
+            out.append(f'<h{n} id="{slug(m[2])}">{inline(m[2])}</h{n}>')
+            i += 1
+        elif line.startswith('>'):
+            j = i
+            while j < len(lines) and lines[j].startswith('>'):
+                j += 1
+            inner = '\n'.join(blocks([x[1:].lstrip() for x in lines[i:j]]))
+            out.append(f'<div class="warn">{inner}</div>')
+            i = j
+        elif line.startswith('|'):
+            j = i
+            while j < len(lines) and lines[j].startswith('|'):
+                j += 1
+            rows = [[c.strip() for c in x.strip().strip('|').split('|')] for x in lines[i:j]]
+            assert all(len(r) == len(rows[0]) for r in rows), rows
+            head = ''.join(f'<th scope="col">{inline(c)}</th>' for c in rows[0])
+            body = ''.join('<tr>' + ''.join(f'<td>{inline(c)}</td>' for c in r) + '</tr>\n' for r in rows[2:])
+            out.append(f'<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>{head}</tr></thead>\n<tbody>\n{body}</tbody></table></div>')
+            i = j
+        elif m := ITEM.match(line):
+            tag = 'ul' if line.startswith('-') else 'ol'
+            items, cur, width = [], None, 0
+            while i < len(lines):
+                cur_line = lines[i]
+                if (k := ITEM.match(cur_line)) and (tag == 'ul') == cur_line.startswith('-'):
+                    cur, width = [cur_line[k.end():]], k.end()
+                    items.append(cur)
+                elif not cur_line.strip():
+                    nxt = next((x for x in lines[i + 1:] if x.strip()), '')
+                    if not (nxt.startswith('  ') or (ITEM.match(nxt) and (tag == 'ul') == nxt.startswith('-'))):
+                        break
+                    cur.append('')
+                elif cur_line.startswith('  '):
+                    cur.append(cur_line[width:] if not cur_line[:width].strip() else cur_line.lstrip())
+                else:
+                    break
+                i += 1
+            lis = []
+            for it in items:
+                inner = blocks(it)
+                if len(inner) == 1 and inner[0].startswith('<p>'):
+                    inner = [inner[0][3:-4]]
+                lis.append('<li>' + '\n'.join(inner) + '</li>')
+            out.append(f'<{tag}>\n' + '\n'.join(lis) + f'\n</{tag}>')
+        else:
+            j = i
+            while j < len(lines) and lines[j].strip() and not lines[j].startswith(('```', '#', '>', '|')) \
+                    and not (j > i and ITEM.match(lines[j])):
+                j += 1
+            out.append(f'<p>{inline(chr(10).join(lines[i:j]))}</p>')
+            i = j
+    return out
+
+
+def page_html(page, title, lead, body, guides=True):
+    heads = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', '\n'.join(body), re.S)
+    toc = '\n'.join(f'<a href="#{i}">{re.sub("<[^>]+>", "", t)}</a>' for i, t in heads)
+    nav = '\n'.join(
+        f'<a href="{n.lower()}.html"' + (' aria-current="page"' if guides and n == 'Help' else '') + f'>{n}</a>'
+        for n in ('Features', 'Security', 'Help', 'About', 'Download'))
+    more = ''
+    if guides:
+        more = '<nav aria-label="Guides"><strong>All guides</strong>\n' + '\n'.join(
+            f'<a href="{p}.html"' + (' aria-current="page"' if p == page else '') + f'>{n}</a>'
+            for _, p, n in GUIDES) + '\n</nav>'
+    text = '\n'.join(body)
+    summary = html.escape(' '.join(html.unescape(re.sub(r'<[^>]+>', '', lead)).split()))
+    (OUT / f'{page}.html').write_text(f'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="{summary}">
+<title>{title} | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+{nav}
+<a href="{GH}">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>{title}</h1>
+{lead}
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+{toc}
+</nav>
+{more}
+</div>
+<div class="text">
+{text}
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="{GH}">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>
+''')
+
+
+def split(md):
+    """Title, first paragraph and the rest."""
+    title, rest = md.split('\n', 1)
+    parts = rest.strip().split('\n\n', 1)
+    return title[2:], f'<p>{inline(parts[0])}</p>', parts[1]
+
+
+LICENSES = f'''# Licenses and credits
+
+kuma's code uses the MIT license. Other software and artwork in kumaOS have their own licenses.
+
+## kuma's license
+
+```
+{(DOCS / 'LICENSE').read_text().strip()}
+```
+
+## Artwork and fonts on this site
+
+- **Mountain photo:** by [Cora Leach](https://unsplash.com/photos/p0jz4pmnl9E), under the [Unsplash License](https://unsplash.com/license). We cropped and recolored it.
+- **Fonts:** Gabarito, Instrument Sans and JetBrains Mono, under the [SIL Open Font License](https://openfontlicense.org).
+
+## Included in kumaOS
+
+- **Startup animation:** spinner_alt by [Aditya Shakya](https://github.com/adi1090x/plymouth-themes), under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). We changed it to show the system's own password message.
+- **Color emoji:** [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) by Google, under the [SIL Open Font License](https://openfontlicense.org).
+- **Nostr tools for Git:** [ngit](https://github.com/DanConwayDev/ngit-cli) by Dan Conway, under the [MIT license](https://opensource.org/license/mit).
+
+This isn't a full list. The [full credits on GitHub]({GH}/blob/main/assets/CREDITS.md) have more details.
+'''
+
+NEWS = f'''# What's new
+
+These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
+
+## 45.9.0
+
+- Security fixes for `kuma run`, Homebrew, the file manager, the Nostr signer and more. Read [the release notes]({GH}/blob/main/CHANGELOG.md) before you update, because some systems need extra steps.
+- You can install kumaOS on real disks again. The installer asks all its questions first, and nothing is erased until you type `erase`.
+- You can restore your files from a backup when you install the published system.
+- If you've built your own system, `kuma upgrade` now keeps your whole setup.
+- On the login screen, you can type your password without waiting for the fingerprint reader. You can also unlock the screen with a saved fingerprint.
+- kumaUI is now version 0.12.0, with a new quick settings panel. Press `Super + S` to open it.
+- There's a new wallpaper, and the installer is smaller.
+
+## 45.8.0: November 24, 2026
+
+- kumaUI is now version 0.11.0.
+- We updated the `url` library to fix a security problem, [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html).
+- If you built your own system, `kuma doctor` now tells you when there's a newer release.
+
+## 45.7.3: November 22, 2026
+
+- If the service that holds your saved passwords stops, kumaOS now notices and restarts it.
+- `kuma doctor` now warns you if one of your own background services needs a program that's gone.
+- kumaOS now includes the files Fedora uses for fingerprint sign-in. This also stops a repeated error in the system log.
+
+## 45.7.2: November 21, 2026
+
+- Fixed a problem that could leave your saved passwords and Nostr signer locked after you signed in.
+- Fixed an error that could stop an upgrade if you had built your own system.
+- kumaUI is now version 0.10.1.
+
+## Older releases
+
+You can read [every release note on GitHub]({GH}/blob/main/CHANGELOG.md).
+'''
+
+for doc, page, _ in GUIDES:
+    title, lead, rest = split((DOCS / doc).read_text())
+    page_html(page, title.replace("'", '’'), lead, blocks(rest.split('\n')))
+for page, md in (('whats-new', NEWS), ('licenses', LICENSES)):
+    title, lead, rest = split(md)
+    page_html(page, title.replace("'", '’'), lead, blocks(rest.split('\n')), guides=False)

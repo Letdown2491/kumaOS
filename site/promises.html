@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="This page says what will keep working when you update kumaOS, and what might change. We made these promises starting with kumaOS 44.0. If one of them is broken, that’s a bug.">
+<title>Our compatibility promises | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Our compatibility promises</h1>
+<p>This page says what will keep working when you update kumaOS, and what
+might change. We made these promises starting with kumaOS 44.0. <strong>If one
+of them is broken, that’s a bug.</strong></p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#the-two-promises">The two promises</a>
+<a href="#what-stays-the-same">What stays the same</a>
+<a href="#how-we-make-changes">How we make changes</a>
+<a href="#what-can-change-at-any-time">What can change at any time</a>
+<a href="#how-we-check-our-promises">How we check our promises</a>
+<a href="#security">Security</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html" aria-current="page">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<p>The first number in a kumaOS version is the version of Fedora it uses.
+For example, 45.x uses Fedora 45. The other numbers are for kumaOS
+releases that use that version of Fedora.</p>
+<p>A new first number doesn’t let us break these promises. We can only end
+one in a release that comes after we’ve announced it, as explained in
+<a href="#how-we-make-changes">How we make changes</a>.</p>
+<h2 id="the-two-promises">The two promises</h2>
+<h3 id="your-kumatoml-keeps-working">Your kuma.toml keeps working</h3>
+<p>If any release of kuma accepted your <code>kuma.toml</code>, every later release
+will accept it too. New settings are always optional. Old settings keep
+working, and their meaning doesn’t change. This includes <code>[user]</code>, which
+sets up the main account.</p>
+<p>This doesn’t work the other way around. An older kuma might not know
+about a newer setting. If so, it stops and tells you instead of ignoring
+the setting. Update kuma to fix it.</p>
+<p><strong>How we check:</strong> <code>tests/declarations/</code> has real files from v0.4.0
+onward. Our tests make sure kuma can still read all of them.</p>
+<h3 id="your-computer-keeps-starting-after-an-update">Your computer keeps starting after an update</h3>
+<p>You can update a working kumaOS computer from one release to the next,
+and it will still start.</p>
+<p>We don’t promise that you can skip several releases at once. If your
+computer is further behind, update it one release at a time.</p>
+<p><strong>How we check:</strong> each time we publish an image, we install the previous
+release in a virtual machine and upgrade it.</p>
+<h2 id="what-stays-the-same">What stays the same</h2>
+<ul>
+<li><strong><code>kuma.toml</code>:</strong> your files keep working, as explained above.
+<code>schema_version</code> has never changed, and it won’t.</li>
+<li><strong>Commands and options:</strong> every command and option in 44.0 keeps
+working in later releases and means the same thing. We can add new
+ones.</li>
+<li><strong><code>--json</code> output:</strong> we can add fields, but we don’t remove any. A
+program that can read the output from 44.0 can read it from later
+releases too. This doesn’t cover
+<a href="https://github.com/Letdown2491/kumaOS/blob/main/docs/agents.md#commands-without-json-output">commands that don’t have JSON output</a>.
+That list is part of this promise.</li>
+<li><strong>Published images:</strong> once we publish an image with a version tag, we
+never delete, move or change that tag. People’s computers and our
+upgrade tests use them.</li>
+</ul>
+<h2 id="how-we-make-changes">How we make changes</h2>
+<p><strong>We can add things in any release.</strong> This includes commands, options,
+JSON fields, optional settings and <code>kuma doctor</code> checks.</p>
+<p><strong>We announce it before we remove something.</strong> The changelog says what
+we’re removing and what to use instead. kuma might also show a warning.
+It keeps working until the release that removes it, which is always a
+later one.</p>
+<p><strong>We also announce other changes that could break something.</strong> This
+includes renaming a command, option or JSON field, or changing what a
+setting means. If an update can’t read your <code>kuma.toml</code>, it stops instead
+of guessing.</p>
+<h2 id="what-can-change-at-any-time">What can change at any time</h2>
+<p>We don’t make promises about these:</p>
+<ul>
+<li><strong><code>kuma.lock</code>:</strong> kuma creates this file. Any release can replace it.</li>
+<li><strong>Exit codes:</strong> scripts should read the <code>--json</code> output instead.</li>
+<li><strong>Messages:</strong> the wording of anything outside <code>--json</code> can change.</li>
+<li><strong>The installer’s files and volume label:</strong> each release’s installer
+works on its own.</li>
+<li><strong><code>kuma generate</code>:</strong> what it prints can change.</li>
+<li><strong><code>KUMA_TRACE</code> names:</strong> we try not to change them, so you can compare
+runs. We may add more detail.</li>
+<li><strong><code>~/.config/niri/local.kdl</code>:</strong> this is your file. Your settings in it
+can override newer kumaOS defaults. kuma can’t check for that, because
+niri can’t show the combined settings.</li>
+<li><strong>Your own dconf settings:</strong> kumaOS only sets the system’s defaults. It
+never reads or changes your settings. If you’ve changed one, yours is
+used even if our default changes. This includes settings that Flatpak
+apps read from the desktop.</li>
+</ul>
+<h2 id="how-we-check-our-promises">How we check our promises</h2>
+<ul>
+<li>Our tests read real <code>kuma.toml</code> files from v0.4.0 onward.</li>
+<li>Other tests check the exact fields in kuma’s <code>--json</code> output. They fail
+if one is renamed or removed.</li>
+<li>Each time we publish an image, we upgrade the previous release to it in
+a virtual machine. The virtual machine has to start again afterward.</li>
+<li><code>kuma doctor</code> checks that your computer refuses unsigned images from
+our address.</li>
+<li>The changelog lists every change that people will notice, and what they
+need to do differently.</li>
+</ul>
+<h2 id="security">Security</h2>
+<p>Our <a href="security.html">security page</a> says what kumaOS trusts and how to
+check downloads. It also says what happens if we lose or replace our
+signing key. That page and this one go together, and neither one
+overrides the other.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

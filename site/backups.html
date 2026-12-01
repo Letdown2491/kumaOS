@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="kumaOS can protect your files in two ways:">
+<title>Backups and recovery | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Backups and recovery</h1>
+<p>kumaOS can protect your files in two ways:</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#snapshots">Snapshots</a>
+<a href="#set-up-backups">Set up backups</a>
+<a href="#get-one-file-back-from-a-backup">Get one file back from a backup</a>
+<a href="#make-a-recovery-file">Make a recovery file</a>
+<a href="#restore-your-computer">Restore your computer</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html" aria-current="page">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<ul>
+<li><strong>Snapshots</strong> are copies on the same disk. Use them to get back a file
+you changed or deleted by mistake.</li>
+<li><strong>Backups</strong> are encrypted copies stored somewhere else. Use them if
+your disk breaks or your computer is lost or stolen.</li>
+</ul>
+<p>Snapshots can’t help if the disk breaks. <strong>For files you can’t lose, use
+backups too.</strong></p>
+<h2 id="snapshots">Snapshots</h2>
+<p>Our niri image has snapshots turned on. To turn them on in your own
+<code>kuma.toml</code>, add this:</p>
+<pre tabindex="0">[snapshots]
+enable = true</pre>
+<p>Then <a href="using.html#build-your-system">build and switch</a>. kuma takes a
+snapshot of everyone’s home folder each hour. It keeps the newest six,
+then one a day for two more days. You can
+<a href="settings.html#snapshots">change this</a>.</p>
+<p>Snapshots need a Btrfs disk, which the kumaOS installer uses. If you
+moved from another system, run <code>kuma doctor</code> to check that they work.</p>
+<h3 id="get-a-file-back">Get a file back</h3>
+<p>List your snapshots:</p>
+<pre tabindex="0">kuma snapshot</pre>
+<p>See what would happen if you restored a file. Use its full path, starting
+with <code>/var/home</code>:</p>
+<pre tabindex="0">kuma snapshot --restore /var/home/me/Documents/notes.txt</pre>
+<p>This uses the newest snapshot that has the file. For an older one, add
+<code>--from</code> and the snapshot’s name. Nothing changes until you add <code>--yes</code>.</p>
+<p><strong>Restoring replaces the current file.</strong> If you need that version too,
+copy it somewhere else first. You can restore folders the same way.</p>
+<h2 id="set-up-backups">Set up backups</h2>
+<p>Backups use <a href="https://restic.net/">restic</a>, which encrypts your files
+before they leave your computer. You need somewhere to store them, such
+as another computer, a server or a cloud storage service. Restic calls
+this a repository. Its guide explains
+<a href="https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html">what you can use</a>.</p>
+<p><strong>Keep the repository’s password somewhere other than this computer. If
+you lose it, nobody can open your backups.</strong></p>
+<h3 id="1-add-the-repository-to-kumatoml">1. Add the repository to kuma.toml</h3>
+<p>Change <code>repo</code> to your repository’s address. Don’t put a password in it:</p>
+<pre tabindex="0">[snapshots]
+enable = true
+
+[backup]
+enable = true
+repo = "s3:https://storage.example.com/my-backups"
+secret = "backup"</pre>
+<p>Snapshots need to be on, because kuma backs up a snapshot. That way,
+files can’t change partway through. Now
+<a href="using.html#build-your-system">build, switch and restart</a>.</p>
+<h3 id="2-save-the-password-on-this-computer">2. Save the password on this computer</h3>
+<p>In a text editor, make a file called <code>backup.env</code>. Add the repository’s
+password, and anything else your storage needs. For S3 storage, it looks
+like this:</p>
+<pre tabindex="0">RESTIC_PASSWORD=your-long-password
+AWS_ACCESS_KEY_ID=your-key-id
+AWS_SECRET_ACCESS_KEY=your-secret-key</pre>
+<p>Put one setting on each line, with no spaces around the <code>=</code> or at the end
+of the line. Don’t use quotes, backslashes, backticks or <code>$</code> in a value.
+kuma won’t accept the file if you do.</p>
+<p>Open a terminal in the folder with that file. Copy it to a place only an
+administrator can read, then delete the first copy. The name has to match
+<code>secret</code> in your <code>kuma.toml</code>:</p>
+<pre tabindex="0">sudo install -d -m 0700 /var/lib/kuma/secrets
+sudo install -m 0600 backup.env /var/lib/kuma/secrets/backup.env
+rm backup.env</pre>
+<h3 id="3-make-the-first-backup">3. Make the first backup</h3>
+<pre tabindex="0">sudo kuma backup --init</pre>
+<p>This sets up the repository and backs up everyone’s home folder, so it
+can take a while. After that, kuma makes a backup every day.</p>
+<h3 id="4-check-that-it-works">4. Check that it works</h3>
+<p>See when the last backup finished:</p>
+<pre tabindex="0">kuma backup</pre>
+<p>List the backups in the repository:</p>
+<pre tabindex="0">sudo kuma backup --list</pre>
+<p><code>kuma doctor</code> also warns you if backups stop working. Try restoring a
+file now and then too.</p>
+<h3 id="whats-included">What’s included</h3>
+<p>Backups include everyone’s home folder, except for:</p>
+<ul>
+<li><code>~/.cache</code></li>
+<li><code>~/.local/share/containers</code></li>
+<li>Homebrew, in <code>/home/linuxbrew</code></li>
+</ul>
+<p><strong><code>~/.local/share/containers</code> includes data in your Podman volumes.</strong> If
+you need that data, back it up separately.</p>
+<p>Backups don’t include saved Wi-Fi networks unless you add the second
+line here to your <code>[backup]</code> section:</p>
+<pre tabindex="0">[backup]
+network_connections = true</pre>
+<p>This puts your Wi-Fi passwords in the encrypted backup. To leave out more
+folders, use <a href="settings.html#backup"><code>exclude</code></a>.</p>
+<p>The people who run your storage can’t read your files. They can see how
+much you store and when you make backups.</p>
+<h2 id="get-one-file-back-from-a-backup">Get one file back from a backup</h2>
+<p>See what would happen first:</p>
+<pre tabindex="0">sudo kuma backup --restore /var/home/me/Documents/notes.txt</pre>
+<p>This uses the newest backup from this computer. Add <code>--from</code> and an ID
+from <code>sudo kuma backup --list</code> to choose another one. Add <code>--yes</code> to
+restore the file. <strong>This replaces the current file.</strong></p>
+<h2 id="make-a-recovery-file">Make a recovery file</h2>
+<p>You’ll need this file to restore to a new disk or computer. It has your
+repository’s address, its password and any storage keys:</p>
+<pre tabindex="0">RESTIC_REPOSITORY=s3:https://storage.example.com/my-backups
+RESTIC_PASSWORD=your-long-password
+AWS_ACCESS_KEY_ID=your-key-id
+AWS_SECRET_ACCESS_KEY=your-secret-key</pre>
+<p>It follows the same rules as <code>backup.env</code>. Save it as <code>recovery.env</code>
+<strong>somewhere other than this computer</strong>, such as a password manager.
+Anyone who has it can open your backups and may be able to delete them.</p>
+<p>Also keep a copy of your <code>kuma.toml</code>. The recovery file brings back your
+files, not your system settings.</p>
+<h2 id="restore-your-computer">Restore your computer</h2>
+<p><strong>This erases everything on the disk you install to.</strong> Before you start,
+make sure the recovery file can open your repository. The installer only
+checks that the file has the right settings, not whether they work.</p>
+<ol>
+<li><a href="install.html#2-try-it-first">Start from the kumaOS USB installer</a> and
+connect to the internet. Use an installer with kuma 45.9.0 or newer.</li>
+<li>Copy <code>recovery.env</code> to the live system. Open a terminal in the folder
+where you put it.</li>
+<li><p>Find the name of the disk you want to install to:</p>
+<pre tabindex="0">lsblk</pre></li>
+<li><p>Start the installer. Replace <code>/dev/nvme0n1</code> with your disk:</p>
+<pre tabindex="0">sudo kuma install --disk /dev/nvme0n1 --restore recovery.env</pre></li>
+<li>Answer the questions. <strong>Use the same username as before,</strong> so that
+your files go in the right folder. Keep your Wi-Fi connection if
+you’re using one, because the first start needs the internet. If more
+than one computer uses the repository, enter the old computer’s name.</li>
+<li>Restart. Your files are restored before the login screen appears,
+which can take a long time.</li>
+</ol>
+<p><strong>If the computer can’t connect, it tries again the next time it
+starts.</strong> Sign in, connect to the internet, and restart before you open
+any apps. The first try replaces files on the new system with the ones
+from your backup. Later tries keep a file if it’s newer than the backup’s
+copy, including settings that an app just saved.</p>
+<p><strong>If kuma can’t tell which computer to restore,</strong> it doesn’t restore
+anything. Run this to see the names it found:</p>
+<pre tabindex="0">journalctl -b -u kuma-restore.service</pre>
+<p>Choose one, then restart. Replace <code>old-name</code> with the computer’s name:</p>
+<pre tabindex="0">echo host=old-name | sudo tee /var/lib/kuma/restore-request</pre>
+<p>Give each computer its own name. kuma can’t tell two computers apart if
+they have the same name.</p>
+<p>After you restore, backups aren’t on yet. Copy your <code>kuma.toml</code> back,
+then do steps 1 and 2 of <a href="#set-up-backups">Set up backups</a> again, with
+the same repository. Skip step 3, because the repository already exists.
+The next daily backup adds to it. To make one now, wait until you have a
+snapshot, then run:</p>
+<pre tabindex="0">sudo systemctl start kuma-backup.service</pre>
+<p>Run <code>kuma backup</code> to check that it finished.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>
