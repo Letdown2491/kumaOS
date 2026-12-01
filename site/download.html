@@ -29,7 +29,7 @@
 <div class="stack">
 <h1>Download kumaOS</h1>
 <p class="lead quiet">Put it on a USB stick, and you can try it before you install it.</p>
-<a class="button" href="https://github.com/Letdown2491/kumaOS/releases/latest/download/kuma-x86_64.iso">Download the installer</a>
+<a class="button" href="https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64.iso">Download the installer</a>
 <p class="small quiet">About 1.8 GB. <a href="#usb">See what to do next</a></p>
 </div>
 <div class="card gold light">
@@ -98,7 +98,7 @@
 <section class="band light sky" id="check">
 <div class="wrap column">
 <h2>How to check the download</h2>
-<p class="measure">Install <a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>. Download the installer and its signature, <a href="https://github.com/Letdown2491/kumaOS/releases/latest/download/kuma-x86_64.iso.bundle">kuma-x86_64.iso.bundle</a>, into the same folder. On Linux or macOS, open a terminal in that folder and run:</p>
+<p class="measure">Install <a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>. Download the installer and its signature, <a href="https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64.iso.bundle">kuma-x86_64.iso.bundle</a>, into the same folder. On Linux or macOS, open a terminal in that folder and run:</p>
 <pre>cosign verify-blob \
   --bundle kuma-x86_64.iso.bundle \
   --certificate-identity-regexp '^https://github.com/Letdown2491/kumaOS/\.github/workflows/release\.yml@refs/tags/' \

@@ -6,7 +6,7 @@ also makes the What's new and Licenses pages from the text below. The
 other pages in site/ are written by hand. For each release, update:
 
 - NEWS below
-- the version and size in site/download.html
+- the version, size and download links in site/download.html
 - the download size in site/index.html
 - the version number in site/help.html
 - any screenshots, shortcuts, apps, requirements and limits that changed
