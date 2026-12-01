@@ -22,6 +22,7 @@ GH = 'https://github.com/Letdown2491/kumaOS'
 
 GUIDES = [  # doc, page, menu name
     ('docs/install.md', 'install', 'Install kumaOS'),
+    ('docs/moving.md', 'moving', 'Move to kumaOS'),
     ('docs/using.md', 'using', 'Use kumaOS'),
     ('docs/configuration.md', 'settings', 'Settings reference'),
     ('docs/backups.md', 'backups', 'Back up and recover files'),

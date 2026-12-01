@@ -1209,6 +1209,7 @@ pub(crate) fn validate_name(value: &str, field: &str, extra: &[char]) -> Result<
 #[cfg(test)]
 pub(crate) const GUIDES: &[&str] = &[
     "docs/install.md",
+    "docs/moving.md",
     "docs/using.md",
     "docs/backups.md",
     "docs/troubleshooting.md",
@@ -2092,6 +2093,9 @@ pub(crate) mod tests {
         ("sudo dd if=kuma-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync", Proof::Unexecuted("writes a physical disk; CI boots the ISO file directly")),
         ("kuma install", Proof::Unexecuted("smoke.sh always passes --disk; the interactive live-media form is not run")),
         ("kuma", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("rpm-ostree status", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
+        ("rpm-ostree reset", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
+        ("sudo ostree admin pin booted", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
         ("sudo bootc switch ghcr.io/letdown2491/kuma:niri", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
         ("sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri", Proof::Unexecuted("run on somebody else's system; nothing here tests that move")),
         ("kuma doctor", Proof::Runs("scripts/smoke.sh", "kuma doctor --json")),

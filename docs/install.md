@@ -1,9 +1,6 @@
 # Install kumaOS
 
-This guide takes you from a USB stick to your new desktop. If your
-computer already runs Linux, read
-[Moving from another Linux system](#moving-from-another-linux-system)
-first.
+This guide takes you from a USB stick to your new desktop. If your computer already runs Linux, read [Move to kumaOS](moving.md) first.
 
 > **Installing kumaOS erases the whole disk you choose.** You can't
 > install it next to Windows or another Linux system on the same disk.
@@ -149,62 +146,4 @@ apps or change the system, go to
 
 ## Moving from another Linux system
 
-**Back up your files before you start, whichever way you choose.**
-
-### From Ubuntu, Fedora Workstation, Arch and most others
-
-You'll need to install kumaOS from scratch, which erases the disk:
-
-1. Copy your home folder to another disk. Check that you can open the
-   copied files.
-2. Write down the apps you use. If you use Flatpak, `flatpak list` shows
-   those.
-3. Follow the steps above to install kumaOS.
-4. Copy your documents and other files back to your new home folder.
-   Don't replace its hidden settings folders with the old ones. Copy only
-   the settings you need.
-5. Install your apps again, or
-   [add them to your file](using.md#make-your-own-kumatoml).
-
-### From Bluefin, Bazzite, Silverblue or similar
-
-You may be able to switch to kumaOS and keep your files. These systems
-also use system images, so you can replace the system without erasing the
-disk. **We don't test switching from every system or version.** If you'd
-rather not risk it, back up your files and install from a USB stick.
-
-If your system uses bootc, run:
-
-```console
-$ sudo bootc switch ghcr.io/letdown2491/kuma:niri
-```
-
-On an older system that uses rpm-ostree, run:
-
-```console
-$ sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri
-```
-
-That second command doesn't check kumaOS's signature. Your current system
-may not check it with the first one either.
-[Security](../SECURITY.md#verifying-a-release) shows how to check it
-yourself first.
-
-When the download finishes, restart. You'll have the kumaOS desktop, and
-your account, files, Wi-Fi networks and Flatpak apps should still be
-there. Apps that were part of your old system won't be.
-
-Automatic snapshots might not work after you switch. To check, run:
-
-```console
-$ kuma doctor
-```
-
-**To go back,** run this before you install any more system updates, then
-restart:
-
-```console
-$ sudo bootc rollback
-```
-
-If kumaOS won't start, choose your old system from the boot menu.
+[Move to kumaOS](moving.md) explains what to back up and how to move from Ubuntu, Silverblue, Bluefin, Bazzite, secureblue and others.

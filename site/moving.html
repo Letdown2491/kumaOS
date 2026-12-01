@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="How you move depends on the system you have now.">
+<title>Move to kumaOS | kumaOS</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<header class="bar">
+<div class="bar-in">
+<a class="mark" href="index.html" aria-label="kumaOS home">kumaOS</a>
+<nav class="links" aria-label="Main">
+<a href="features.html">Features</a>
+<a href="security.html">Security</a>
+<a href="help.html" aria-current="page">Help</a>
+<a href="about.html">About</a>
+<a href="download.html">Download</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="intro">
+<div class="wrap">
+<h1>Move to kumaOS</h1>
+<p>How you move depends on the system you have now.</p>
+</div>
+</section>
+<section class="main">
+<div class="wrap">
+<div class="side">
+<nav aria-label="On this page"><strong>On this page</strong>
+<a href="#before-you-start">Before you start</a>
+<a href="#start-fresh">Start fresh</a>
+<a href="#switch-without-erasing-the-disk">Switch without erasing the disk</a>
+<a href="#go-back">Go back</a>
+<a href="#more-about-your-system">More about your system</a>
+</nav>
+<nav aria-label="Guides"><strong>All guides</strong>
+<a href="install.html">Install kumaOS</a>
+<a href="moving.html" aria-current="page">Move to kumaOS</a>
+<a href="using.html">Use kumaOS</a>
+<a href="settings.html">Settings reference</a>
+<a href="backups.html">Back up and recover files</a>
+<a href="troubleshooting.html">Fix a problem</a>
+<a href="nostr.html">Use Nostr</a>
+<a href="building.html">Build your own image</a>
+<a href="promises.html">Our promises</a>
+</nav>
+</div>
+<div class="text">
+<ul>
+<li><strong>Ubuntu, Fedora Workstation, Arch and most others:</strong> <a href="#start-fresh">start fresh</a>.</li>
+<li><strong>secureblue:</strong> <a href="#secureblue">start fresh</a>.</li>
+<li><strong>Silverblue, Bluefin, Bazzite and similar:</strong> start fresh, or <a href="#switch-without-erasing-the-disk">switch without erasing the disk</a>.</li>
+</ul>
+<p><strong>Starting fresh is the safer choice.</strong> We haven’t tested switching from these systems. kumaOS also has a different desktop, and old settings can cause problems. Bazzite <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/">tells people not to switch between different desktops</a> without reinstalling.</p>
+<p><strong>Back up your files first, whichever way you choose.</strong></p>
+<h2 id="before-you-start">Before you start</h2>
+<ol>
+<li>Check that your computer has <a href="install.html#what-you-need">what kumaOS needs</a>. Then <a href="install.html#2-try-it-first">try it from a USB stick</a>.</li>
+<li>Copy your home folder to another disk. Check that you can open the copied files.</li>
+<li>Write down the apps you use. If you use Flatpak, <code>flatpak list</code> shows those. If you have Homebrew, <code>brew leaves</code> shows the packages you installed with it.</li>
+<li>Save your Wi-Fi passwords, recovery keys and anything else you can’t replace.</li>
+</ol>
+<h2 id="start-fresh">Start fresh</h2>
+<p><strong>This erases the disk you choose.</strong></p>
+<ol>
+<li>Follow the <a href="install.html">install guide</a>.</li>
+<li>Copy your documents and other files back to your new home folder. Don’t replace its hidden settings folders with the old ones. Copy only the settings you need.</li>
+<li>Install your apps again, or <a href="using.html#make-your-own-kumatoml">add them to your file</a>.</li>
+</ol>
+<h2 id="switch-without-erasing-the-disk">Switch without erasing the disk</h2>
+<p>This is for Silverblue, Bluefin, Bazzite and similar systems. They use system images too, so you can replace the system and keep your files. <strong>It may not work on your computer, so don’t skip the backup.</strong></p>
+<h3 id="1-check-your-system">1. Check your system</h3>
+<p>Restart to finish any updates. Then run:</p>
+<pre tabindex="0">rpm-ostree status</pre>
+<p>If it lists layered packages, or packages you removed or replaced, they can get in the way. Write them down, then return to your system’s original packages:</p>
+<pre tabindex="0">rpm-ostree reset</pre>
+<p>Restart, and make sure everything still works. Don’t go on if your computer needs one of those packages to start or connect to the internet.</p>
+<h3 id="2-keep-your-current-system">2. Keep your current system</h3>
+<p>This stops later updates from removing it:</p>
+<pre tabindex="0">sudo ostree admin pin booted</pre>
+<p>If this shows an error, stop and start fresh instead. Keeping the old system doesn’t back up your files.</p>
+<h3 id="3-switch">3. Switch</h3>
+<p><a href="download.html#check">Check the kumaOS image’s signature</a> first. Your current system may not check it when you switch.</p>
+<p>If your system has <code>bootc</code>, run:</p>
+<pre tabindex="0">sudo bootc switch ghcr.io/letdown2491/kuma:niri</pre>
+<p>If it doesn’t have <code>bootc</code>, use <code>rpm-ostree</code>. This command doesn’t require a signature:</p>
+<pre tabindex="0">sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri</pre>
+<p>If your system refuses the image, <strong>don’t turn off its security checks</strong>. Start fresh instead.</p>
+<p>When it finishes, restart.</p>
+<h3 id="4-check-that-it-worked">4. Check that it worked</h3>
+<p>Sign in, then run:</p>
+<pre tabindex="0">kuma doctor</pre>
+<p>Follow any advice it gives. It also checks that kumaOS will only accept its own system images if they have our signature. Automatic snapshots might not work after you switch, and <code>kuma doctor</code> tells you if they don’t.</p>
+<p><strong>What should stay:</strong> your account, files, Wi-Fi networks and Flatpak apps.</p>
+<p><strong>What changes:</strong> apps that were part of your old system won’t be there. Commands made for it, such as <code>ujust</code>, won’t be either.</p>
+<p><strong>What can cause problems:</strong> your old desktop’s settings, and system settings you changed in <code>/etc</code>, can stay. So can startup options you added. If something doesn’t work, they could be why.</p>
+<p>Next, learn <a href="using.html">how to use kumaOS</a> and <a href="using.html#make-your-own-kumatoml">make your own file</a>.</p>
+<h2 id="go-back">Go back</h2>
+<p>Only use this <strong>after you’ve started kumaOS</strong>, and before you install any more system updates:</p>
+<pre tabindex="0">sudo bootc rollback</pre>
+<p>Then restart. If kumaOS won’t start, or you’ve already updated it, choose your old system from the boot menu.</p>
+<p>Going back doesn’t undo changes to your files. Once you’re sure you want to keep kumaOS, you can stop keeping the old system to free up space. Run <code>rpm-ostree status</code> and find the old system, counting from 0 at the top. Then run <code>sudo ostree admin pin --unpin</code> with that number at the end.</p>
+<h2 id="more-about-your-system">More about your system</h2>
+<h3 id="silverblue">Silverblue</h3>
+<p>Use the steps above. The GNOME apps and settings tools that are part of Silverblue won’t be there after you switch. Apps you installed from Flathub should stay.</p>
+<h3 id="bluefin">Bluefin</h3>
+<p>Use the steps above. Bluefin’s guide explains <a href="https://docs.projectbluefin.io/administration/">how to remove layered packages</a>. Its <code>ujust</code> commands won’t work in kumaOS. Homebrew works in kumaOS too, but we haven’t tested it with packages you installed on Bluefin.</p>
+<h3 id="bazzite">Bazzite</h3>
+<p>Bazzite doesn’t support switching between different desktops, and kumaOS uses a different one. <strong>We recommend starting fresh.</strong> kumaOS doesn’t include Bazzite’s gaming tools or NVIDIA’s own driver.</p>
+<p>Bazzite’s guide explains <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rolling_back_system_updates/">how to keep an old system or go back</a>.</p>
+<h3 id="secureblue">secureblue</h3>
+<p><strong>Start fresh.</strong> secureblue <a href="https://secureblue.dev/faq">rejects container images by default</a>, except for those on its list. It also <a href="https://secureblue.dev/features">doesn’t include <code>sudo</code></a>, so the commands above won’t work as written. We didn’t find official steps for moving from secureblue to another system. Don’t turn off its image checks to switch.</p>
+<p>kumaOS uses some of secureblue’s security settings, but not all of them. Before you move, read <a href="https://github.com/Letdown2491/kumaOS/blob/main/docs/concepts.md#security-settings">how kumaOS protects your computer</a>.</p>
+</div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="foot-in">
+<strong class="mark">kumaOS</strong>
+<nav class="links" aria-label="More">
+<a href="help.html">Help</a>
+<a href="https://github.com/Letdown2491/kumaOS">GitHub</a>
+<a href="whats-new.html">What’s changed</a>
+<a href="licenses.html">License</a>
+</nav>
+</div>
+</footer>
+</div>
+</body>
+</html>

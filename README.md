@@ -32,9 +32,7 @@ Download the installer (about 2 GB):
 $ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso
 ```
 
-Then follow the **[install guide](docs/install.md)**. You can try the
-desktop from a USB stick before you install anything. The guide also
-covers moving from another Linux system.
+Then follow the **[install guide](docs/install.md)**. You can try the desktop from a USB stick before you install anything. If you already use Linux, read **[Move to kumaOS](docs/moving.md)** first.
 
 ## What the file looks like
 
