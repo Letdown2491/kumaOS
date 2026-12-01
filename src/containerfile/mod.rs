@@ -2179,21 +2179,26 @@ mod tests {
 
         assert!(pam_jump(&auth, "pam_exec.so").contains("pam_fprintd.so"));
         assert!(pam_jump(&auth, "pam_unix.so").contains("pam_gnome_keyring.so"));
-        // only these two jump
+        // A right password jumps over the reader. `done` would not stop
+        // there on a locked account.
+        assert_eq!(auth[at("pam_permit.so")], "auth [success=1 default=die] pam_permit.so");
+        assert_eq!(pam_jump(&auth, "pam_permit.so"), "auth required pam_permit.so");
+        assert!(!auth.iter().any(|line| line.contains("done")));
+        // only these three jump
         let jumps = |line: &&String| {
             line.split("[success=").nth(1).is_some_and(|r| r.starts_with(|c: char| c.is_numeric()))
         };
-        assert_eq!(auth.iter().filter(jumps).count(), 2);
+        assert_eq!(auth.iter().filter(jumps).count(), 3);
 
         // a wrong password is counted, and ends there
         assert_eq!(auth[at("pam_unix.so") + 1], "auth [default=die] pam_faillock.so authfail");
         assert!(at("preauth silent") < at("pam_exec.so"));
         assert!(auth[at("preauth silent")].starts_with("auth required "));
-        // the password path ends before the reader, which ends the touch
-        // path, and neither reaches the other
-        assert_eq!(auth[at("pam_fprintd.so") - 1], "auth [success=done default=die] pam_permit.so");
-        assert_eq!(auth[at("pam_fprintd.so")], "auth [success=done default=die] pam_fprintd.so");
-        assert_eq!(auth.last().unwrap(), "auth required pam_deny.so");
+        // the password path skips the reader, and only a good touch gets
+        // past it
+        assert_eq!(at("pam_permit.so") + 1, at("pam_fprintd.so"));
+        assert_eq!(auth[at("pam_fprintd.so")], "auth [success=ok default=die] pam_fprintd.so");
+        assert_eq!(auth.last().unwrap(), "auth required pam_permit.so");
         assert_eq!(auth.len(), at("pam_fprintd.so") + 2);
 
         // an empty password cannot sign in or reach the keyring

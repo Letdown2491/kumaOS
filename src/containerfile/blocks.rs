@@ -3023,7 +3023,13 @@ session    include     postlogin
 ///   sign in here. Autologin does not use the auth section.
 /// - Failed touches are not counted, or pressing Enter could lock an
 ///   account. A locked account still refuses a touch: preauth has
-///   already failed, and `done` cannot undo that.
+///   already failed, and nothing after it can undo that.
+/// - A right password jumps over the reader. `done` only ends the
+///   section if nothing has failed, so on a locked account it went on
+///   to the reader. A wrong password didn't, and that wait told someone
+///   guessing that they had the right one. Only a right password or a
+///   good touch reaches the last pam_permit. It can't undo an earlier
+///   failure either.
 ///
 /// Dropped from Fedora's section: the KWallet and oo7 lines, which read
 /// the same empty password, and postlogin, which GREETD_PAM_CHECK holds
@@ -3042,10 +3048,10 @@ auth       [success=4 default=ignore] pam_exec.so quiet quiet_log expose_authtok
 auth       [success=1 default=ignore] pam_unix.so use_first_pass
 auth       [default=die]              pam_faillock.so authfail
 auth       optional                   pam_gnome_keyring.so
-auth       [success=done default=die] pam_permit.so
+auth       [success=1 default=die]    pam_permit.so
 # An empty one: a touch, which skips the keyring line above.
-auth       [success=done default=die] pam_fprintd.so
-auth       required                   pam_deny.so
+auth       [success=ok default=die]   pam_fprintd.so
+auth       required                   pam_permit.so
 
 # Resets the count after a sign-in, even if system-auth has no faillock.
 account    required    pam_faillock.so
