@@ -77,6 +77,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.q.outputs.heavy }}
+      image: ${{ steps.files.outputs.image }}
     steps:
       - id: q
         run: |
@@ -100,6 +101,33 @@ jobs:
             schedule) echo "heavy=true" ;;
             *) echo "heavy=false" ;;
           esac >> "$GITHUB_OUTPUT"
+      # Nothing in an image comes from these files, so changing only them
+      # does not build one. The tests read them, so those still run. Other
+      # .md files can be in an image, such as a license. If GitHub cannot
+      # list every change, the image is built.
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          image=true
+          # GitHub lists 300 files at most. A push has to add to what was
+          # there, or the list can leave out what it removed.
+          if [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '
+                if (.files | length) == 0 or (.files | length) >= 300
+                  or (env.EVENT == "push" and .status != "ahead")
+                then error("not a full list")
+                else .files[] | .filename, (.previous_filename // empty) end'); then
+              if ! grep -qvE '^(docs/|site/|[^/]+\.md$)' <<< "$files"; then
+                image=false
+              fi
+            fi
+          fi
+          echo "image=$image" | tee -a "$GITHUB_OUTPUT"
 
   # The siblings build, once per head (#74's Option A): kuma plus the
   # five kumaui binaries beside it, as one artifact every booting job of
@@ -375,7 +403,12 @@ jobs:
     # delays the release. The rest of this workflow still runs on the tag,
     # so a tag made some other way is gated by everything cheap, and
     # release.yml runs its own tests on the release target besides.
-    if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
+    #
+    # Skipped when only the docs or website changed.
+    needs: when
+    if: >-
+      github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
+      && needs.when.outputs.image == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
