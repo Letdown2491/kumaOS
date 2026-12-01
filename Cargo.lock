@@ -939,7 +939,7 @@ dependencies = [
  "anyhow",
  "clap",
  "clap_complete",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "libc",
  "nostr",
  "qrencode",

@@ -111,7 +111,7 @@ zbus = { version = "6.1", default-features = false, features = ["tokio", "proxy"
 tokio = { version = "1.53", features = ["rt", "macros"] }
 # Direct so the vault can mint its random wrap passphrase itself; the
 # version is the tree's own.
-getrandom = "0.3"
+getrandom = "0.4"
 # Direct for the daemon's peer-uid check on the socket (SO_PEERCRED), which
 # std does not expose; already in the tree transitively.
 libc = "0.2"
