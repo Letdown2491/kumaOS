@@ -1014,7 +1014,7 @@ fn classify(obs: &Observed) -> Snapshot {
             actions.push(Action::new(
                 "init",
                 "kuma init",
-                "copy this machine's baked declaration here to edit it",
+                "copy the kuma.toml this system was built from, so you can edit it",
             ));
         }
         _ => {}
@@ -1064,7 +1064,7 @@ fn facts_of(obs: &Observed) -> [(&'static str, String); 3] {
             format!("{}: {rpm} rpm, {flatpak} flatpak, {brew} brew declared", obs.config_path)
         }
         ConfigFact::Baked { rpm, flatpak, brew } => format!(
-            "{BAKED_CONFIG} (this machine's baked declaration): {rpm} rpm, {flatpak} flatpak, {brew} brew"
+            "{BAKED_CONFIG} (built into this system): {rpm} rpm, {flatpak} flatpak, {brew} brew"
         ),
     };
     let image = match &obs.image {
@@ -1565,7 +1565,7 @@ mod tests {
         ));
         assert_eq!(snap.state, "in-sync");
         let init = snap.actions.iter().find(|a| a.rel == "init").unwrap();
-        assert!(init.why.contains("baked"));
+        assert!(init.why.contains("this system was built from"));
         assert!(!snap.actions.iter().any(|a| a.rel == "build"));
     }
 

@@ -1484,7 +1484,7 @@ fn read_config_path(resolved: &Path, explicit: bool, announce: bool) -> PathBuf 
         if baked.exists() {
             if announce {
                 println!(
-                    "No local kuma.toml; using this machine's baked declaration ({}).\n",
+                    "You don't have a kuma.toml; using the one this system was built from ({}).\n",
                     baked.display()
                 );
             }
@@ -1519,7 +1519,7 @@ fn init(resolved: &Path, explicit: bool, force: bool, starter: bool) -> Result<(
     match baked {
         Some(text) => {
             std::fs::write(&path, text).with_context(|| format!("cannot write {shown}"))?;
-            println!("Wrote {shown}, a copy of this machine's baked declaration.");
+            println!("Wrote {shown}, a copy of the kuma.toml this system was built from.");
         }
         None => {
             std::fs::write(&path, STARTER).with_context(|| format!("cannot write {shown}"))?;
@@ -2522,12 +2522,13 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
             } else {
                 let actions = upgrade_preview_actions();
                 let prose = format!(
-                    "Your machine's release builds locally, inferred from the declaration's \
-                     desktop: {inferred}.\n\n\
-                     Run `kuma upgrade --check` to ask the registry (no pull, no build), or \
-                     `kuma upgrade --yes` to delta-build this declaration onto the release and \
-                     stage it. If the declaration changes something a delta can't carry, \
-                     all of it is rebuilt onto the release.\n"
+                    "This computer uses a system built on it. Its desktop matches this \
+                     release: {inferred}.\n\n\
+                     To check for a new version without downloading or building it, run \
+                     `kuma upgrade --check`.\n\
+                     To build your setup on top of the newest release, run `kuma upgrade --yes`. \
+                     It takes effect after you restart. If kuma can't do this safely, it stops, \
+                     changes nothing and tells you what to do.\n"
                 );
                 upgrade_preview_response(&inferred, &actions, "delta").print(json, &prose);
                 Ok(())
@@ -2541,10 +2542,11 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
             } else {
                 let actions = upgrade_preview_actions();
                 let prose = format!(
-                    "Your machine upgrades by fetching the published release from its bootc \
-                     origin ({origin}).\n\n\
-                     Run `kuma upgrade --check` to ask the registry (no pull, no build), or \
-                     `kuma upgrade --yes` to fetch and stage directly.\n"
+                    "This computer gets its system from {origin}.\n\n\
+                     To check for a new version without downloading it, run \
+                     `kuma upgrade --check`.\n\
+                     To download the newest version, run `kuma upgrade --yes`. It takes effect \
+                     after you restart.\n"
                 );
                 upgrade_preview_response(&origin, &actions, "fetch").print(json, &prose);
                 Ok(())
@@ -2750,11 +2752,7 @@ fn upgrade_check(
                 .chars()
                 .take(14)
                 .collect::<String>(),
-            if fetch {
-                "fetch and stage"
-            } else {
-                "delta-build this declaration onto it and stage it"
-            },
+            if fetch { "download it" } else { "build your setup on top of it" },
         );
     }
     if !actions.is_empty() {
