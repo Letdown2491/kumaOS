@@ -51,7 +51,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}
     # One at a time, and never stopped halfway.
     concurrency:
       group: site-publish
@@ -72,5 +72,17 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
+      # GitHub can take a while to list the upload above, so the first
+      # try may not find it. Trying again straight away can fail too. Don't
+      # re-run a failed job, because that uploads a second copy and
+      # neither can be published. Start a new run instead. See
+      # https://github.com/actions/deploy-pages/issues/451
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: wait before trying again
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
