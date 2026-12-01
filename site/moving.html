@@ -58,7 +58,7 @@
 <li><strong>secureblue:</strong> <a href="#secureblue">start fresh</a>.</li>
 <li><strong>Silverblue, Bluefin, Bazzite and similar:</strong> start fresh, or <a href="#switch-without-erasing-the-disk">switch without erasing the disk</a>.</li>
 </ul>
-<p><strong>Starting fresh is the safer choice.</strong> We haven’t tested switching from these systems. kumaOS also has a different desktop, and old settings can cause problems. Bazzite <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/">tells people not to switch between different desktops</a> without reinstalling.</p>
+<p><strong>Starting fresh is the safer choice.</strong> We’ve tested switching from Silverblue and Bluefin, but your setup may be different. kumaOS has its own desktop, and old settings can cause problems. Bazzite <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/">tells people not to switch between different desktops</a> without reinstalling.</p>
 <p><strong>Back up your files first, whichever way you choose.</strong></p>
 <h2 id="before-you-start">Before you start</h2>
 <ol>
@@ -111,7 +111,7 @@
 <h3 id="silverblue">Silverblue</h3>
 <p>Use the steps above. The GNOME apps and settings tools that are part of Silverblue won’t be there after you switch. Apps you installed from Flathub should stay.</p>
 <h3 id="bluefin">Bluefin</h3>
-<p>Use the steps above. Bluefin’s guide explains <a href="https://docs.projectbluefin.io/administration/">how to remove layered packages</a>. Its <code>ujust</code> commands won’t work in kumaOS. Homebrew works in kumaOS too, but we haven’t tested it with packages you installed on Bluefin.</p>
+<p>Use the steps above. Bluefin’s guide explains <a href="https://docs.projectbluefin.io/administration/">how to remove layered packages</a>. Its <code>ujust</code> commands won’t work in kumaOS. Homebrew works in kumaOS too. After you switch, check that the packages you installed with it still work.</p>
 <h3 id="bazzite">Bazzite</h3>
 <p>Bazzite doesn’t support switching between different desktops, and kumaOS uses a different one. <strong>We recommend starting fresh.</strong> kumaOS doesn’t include Bazzite’s gaming tools or NVIDIA’s own driver.</p>
 <p>Bazzite’s guide explains <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rolling_back_system_updates/">how to keep an old system or go back</a>.</p>

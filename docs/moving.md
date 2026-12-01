@@ -6,7 +6,7 @@ How you move depends on the system you have now.
 - **secureblue:** [start fresh](#secureblue).
 - **Silverblue, Bluefin, Bazzite and similar:** start fresh, or [switch without erasing the disk](#switch-without-erasing-the-disk).
 
-**Starting fresh is the safer choice.** We haven't tested switching from these systems. kumaOS also has a different desktop, and old settings can cause problems. Bazzite [tells people not to switch between different desktops](https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/) without reinstalling.
+**Starting fresh is the safer choice.** We've tested switching from Silverblue and Bluefin, but your setup may be different. kumaOS has its own desktop, and old settings can cause problems. Bazzite [tells people not to switch between different desktops](https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/) without reinstalling.
 
 **Back up your files first, whichever way you choose.**
 
@@ -113,7 +113,7 @@ Use the steps above. The GNOME apps and settings tools that are part of Silverbl
 
 ### Bluefin
 
-Use the steps above. Bluefin's guide explains [how to remove layered packages](https://docs.projectbluefin.io/administration/). Its `ujust` commands won't work in kumaOS. Homebrew works in kumaOS too, but we haven't tested it with packages you installed on Bluefin.
+Use the steps above. Bluefin's guide explains [how to remove layered packages](https://docs.projectbluefin.io/administration/). Its `ujust` commands won't work in kumaOS. Homebrew works in kumaOS too. After you switch, check that the packages you installed with it still work.
 
 ### Bazzite
 
