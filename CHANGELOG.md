@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v45.9.0 (2026-11-30)
+## v45.9.0 (2026-12-01)
 
 Security fixes for `kuma run`, Homebrew, the nostr bunker and more. `kuma
 install` works on real disks again, restores pick the right backup, and

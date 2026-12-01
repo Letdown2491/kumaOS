@@ -111,6 +111,13 @@ If there's a suggested answer, press Enter to use it. At the end, you'll
 see everything you chose. **Nothing is erased until you type `erase`.**
 Type anything else to cancel.
 
+kuma checks the disk again just before it erases it. It stops if the
+disk is in use, or shares a Btrfs filesystem with another disk. **If any
+of your Btrfs filesystems use more than one disk, connect all of those
+disks first.** kuma can't check a disk that isn't connected. If it can't
+read a connected disk, it also stops. Follow the message it shows. Don't
+unplug a disk that's part of a Btrfs filesystem to get past it.
+
 The installer then downloads kumaOS and installs it. How long this takes
 depends on your internet connection. When it's done, restart and take out
 the USB stick.

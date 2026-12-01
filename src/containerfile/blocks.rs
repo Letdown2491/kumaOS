@@ -322,21 +322,6 @@ pub const COSIGN_PUB: &str = include_str!("../../cosign.pub");
 /// look for it.
 pub const COSIGN_PUB_PATH: &str = "/etc/pki/containers/kuma.pub";
 
-/// Require a signature for kuma's own published images, and nothing else.
-///
-/// The narrow rule is the point. This file is shared by podman and bootc,
-/// so a blanket requirement would refuse Fedora's base image on the next
-/// `kuma update` and refuse the machine's own locally built images on the
-/// next `kuma switch`. What it buys, scoped this way, is that the one
-/// registry kuma tells strangers to install from cannot serve them
-/// something kuma did not sign.
-///
-/// `matchRepository`, not `matchRepoDigestOrExact`, and this was measured
-/// rather than chosen: cosign records the identity as the bare repository
-/// (`ghcr.io/letdown2491/kuma`, no tag), so an exact match can never
-/// succeed and the policy would reject every image kuma has ever
-/// published. Verified against the live registry in both directions, with
-/// the real key and with a wrong one.
 /// The nostr preset's lines, explicit both ways for each unit the
 /// image carries: a preset with no opinion leaves a unit's existing
 /// enablement standing, so a disarm must be spoken, not implied by
@@ -366,6 +351,21 @@ pub(crate) fn nostr_preset_lines(
     lines
 }
 
+/// Require a signature for kuma's own published images, and nothing else.
+///
+/// The narrow rule is the point. This file is shared by podman and bootc,
+/// so a blanket requirement would refuse Fedora's base image on the next
+/// `kuma update` and refuse the machine's own locally built images on the
+/// next `kuma switch`. What it buys, scoped this way, is that the one
+/// registry kuma tells strangers to install from cannot serve them
+/// something kuma did not sign.
+///
+/// `matchRepository`, not `matchRepoDigestOrExact`, and this was measured
+/// rather than chosen: cosign records the identity as the bare repository
+/// (`ghcr.io/letdown2491/kuma`, no tag), so an exact match can never
+/// succeed and the policy would reject every image kuma has ever
+/// published. Verified against the live registry in both directions, with
+/// the real key and with a wrong one.
 pub(crate) fn signature_policy() -> String {
     let repo = crate::published_repo();
     format!(
@@ -3429,13 +3429,11 @@ pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when
 /// accident and because its winner is in the image, so the pin is free
 /// of the dependence on a declaration's install list.
 ///
-/// avif has no entry: Loupe's exit left zen the sole claimant
-/// (Koguma's surface doesn't render it), and a type with one claimant
-/// resolves unaided. svg+xml is that story in reverse — it had no
-/// entry for the same reason, then the viewer grew an in-process
-/// raster, which made zen a contest it was winning by resolver
-/// accident; the entry below says the app that renders in the pane
-/// wins, like the raster images above it.
+/// avif has no entry, so the desktop chooses between the apps that
+/// claim it. Koguma does now, and Zen may too. svg+xml had no entry
+/// either, until the viewer could show it and Zen was winning by
+/// resolver accident. The entry below says the app that renders in the
+/// pane wins, like the raster images above it.
 ///
 /// The video entries name the five types the viewer plays in-process
 /// through libav: the claim follows the surface, the same rule the

@@ -234,6 +234,10 @@ To get them:
 $ kuma update --yes
 ```
 
+**Without `--yes`, `kuma update` still does the whole build.** It shows
+what changed, but doesn't choose the new system for your next restart.
+To check for updates without building anything, use `--check`.
+
 **Which one should you use?** Use `kuma upgrade` when there's a new
 version of kumaOS. Use `kuma update` in between to get Fedora's security
 fixes sooner. `kuma doctor` reminds you if your system is more than a

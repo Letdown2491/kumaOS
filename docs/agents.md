@@ -157,9 +157,16 @@ With `--json`, each one gives you one JSON response:
 
 Progress messages go to stderr.
 
-If a command needs `--yes` and you leave it out, it only shows what would
-happen. The response has `"dry_run": true`. **Not every command needs
-`--yes`, so check its `--help` first.**
+If a command needs `--yes` and you leave it out, it usually only shows
+what would happen. The response has `"dry_run": true`.
+
+**`kuma update` is different. Without `--yes`, it still builds the whole
+image and replaces the one saved under the same name.** It just doesn't
+choose it for the next restart. The response has `"dry_run": true`, but
+also `"built": true`. To check for updates without changing anything,
+use `kuma update --check --json`.
+
+**Not every command needs `--yes`, so check its `--help` first.**
 
 `switch`, `update`, `upgrade` and `rollback` need `--yes`. Even then, the
 system you're using doesn't change until you restart.
