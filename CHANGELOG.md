@@ -189,8 +189,12 @@ the image is smaller.
   btrfs disk is refused while the original is connected.
 - **Install checks the disk again right before erasing it.** It stops if
   the disk is now in use, or if its name now belongs to a different
-  disk. It also stops if it can't finish a check. Some failed checks
-  used to count as "no problem".
+  disk. It also reads every disk, because traces of an older filesystem
+  can hide a shared btrfs. So it can still refuse after you type
+  `erase`, but before anything is erased. Keep every disk connected,
+  because it can't see part of a btrfs on one that isn't. It also stops
+  if it can't finish a check. Some failed checks used to count as "no
+  problem".
 - **In a terminal, install asks everything once, shows your answers, and
   starts only when you type `erase`**, even with `--yes`. Without a
   terminal, `--yes` still installs without asking. Without `--yes`, a

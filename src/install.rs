@@ -667,8 +667,14 @@ pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Result<Vec<Strin
         let ours = dev.get("path").and_then(|v| v.as_str()) == Some(disk);
         btrfs_in(dev, if ours { &mut here } else { &mut elsewhere });
     }
+    Ok(shared_btrfs(&here, &elsewhere))
+}
+
+/// The btrfs filesystems in `here` that are in `elsewhere` too. Both are
+/// (UUID, device).
+fn shared_btrfs(here: &[(String, String)], elsewhere: &[(String, String)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (uuid, path) in &here {
+    for (uuid, path) in here {
         let mut others: Vec<&str> =
             elsewhere.iter().filter(|(u, _)| u == uuid).map(|(_, p)| p.as_str()).collect();
         others.sort_unstable();
@@ -681,6 +687,123 @@ pub fn shared_btrfs_objections(disk: &str, lsblk_json: &str) -> Result<Vec<Strin
             ));
         }
     }
+    out
+}
+
+/// Objections to a disk that a mounted btrfs is using, going by the
+/// kernel's own list of every device in each one.
+///
+/// lsblk shows the mount on one device only, and cannot see btrfs at all
+/// on a device that still has an older filesystem's signature: blkid
+/// finds two, can't choose, and reports none. The kernel doesn't guess.
+///
+/// Pure over `lsblk -no KNAME <disk>`, and the device paths under
+/// /sys/fs/btrfs (`.../<uuid>/devices/sda1`). sysfs writes the `/` in a
+/// device's name as `!`.
+pub fn mounted_btrfs_objections(knames: &str, in_use: &str) -> Result<Vec<String>> {
+    let ours: Vec<&str> = knames.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if ours.is_empty() {
+        bail!("lsblk does not say what is on the disk");
+    }
+    Ok(in_use
+        .lines()
+        .filter_map(|path| path.trim().rsplit('/').next())
+        .map(|name| name.replace('!', "/"))
+        .filter(|name| ours.contains(&name.as_str()))
+        .map(|name| format!("/dev/{name} is in use by a mounted btrfs filesystem"))
+        .collect())
+}
+
+/// Every device to read for signatures: the ones on this disk, then the
+/// ones on every other. Optical drives are left out, because an empty
+/// one cannot be read and nothing on one can be part of a disk's volume.
+///
+/// Pure over `lsblk -J -o PATH,TYPE`. A device that is on this disk and
+/// on another (an array, say) counts as this disk's.
+pub fn devices_to_read(disk: &str, lsblk_json: &str) -> Result<(Vec<String>, Vec<String>)> {
+    fn walk(node: &serde_json::Value, out: &mut Vec<String>) -> Result<()> {
+        if node.get("type").and_then(|v| v.as_str()) != Some("rom") {
+            let path = node.get("path").and_then(|v| v.as_str());
+            out.push(path.context("lsblk lists a device without a path")?.to_string());
+        }
+        for child in node.get("children").and_then(|v| v.as_array()).into_iter().flatten() {
+            walk(child, out)?;
+        }
+        Ok(())
+    }
+    let root: serde_json::Value =
+        serde_json::from_str(lsblk_json).context("cannot read the disk list from lsblk")?;
+    let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
+    for dev in root.get("blockdevices").and_then(|v| v.as_array()).into_iter().flatten() {
+        let ours = dev.get("path").and_then(|v| v.as_str()) == Some(disk);
+        walk(dev, if ours { &mut here } else { &mut elsewhere })?;
+    }
+    if here.is_empty() {
+        bail!("lsblk does not list {disk}");
+    }
+    elsewhere.sort_unstable();
+    elsewhere.dedup();
+    elsewhere.retain(|path| !here.contains(path));
+    Ok((here, elsewhere))
+}
+
+/// Prints what `wipefs` finds on each device, after a line that names
+/// it. `-n` is what keeps it from erasing anything. The first argument
+/// is the PATH to use, and the rest are the devices.
+pub const READ_SIGNATURES: &str = r#"PATH=$1; export PATH; shift
+for d; do echo "kuma-device $d"; wipefs -n -J "$d" || exit 1; done"#;
+
+/// Objections found by reading every signature on every device, however
+/// many each one has. lsblk reports one or none (see
+/// `mounted_btrfs_objections`), and this needs root.
+///
+/// Pure over what `READ_SIGNATURES` prints. A device it says nothing
+/// about is an error, because no answer is not a yes.
+pub fn signature_objections(
+    here: &[String],
+    elsewhere: &[String],
+    said: &str,
+) -> Result<Vec<String>> {
+    let said = format!("\n{said}");
+    let mut answers = std::collections::HashMap::new();
+    for part in said.split("\nkuma-device ").skip(1) {
+        let (path, json) = part.split_once('\n').unwrap_or((part, ""));
+        answers.insert(path, json);
+    }
+    // (type, uuid, device) for everything on these devices.
+    let read = |devices: &[String]| -> Result<Vec<(String, String, String)>> {
+        let mut out = Vec::new();
+        for device in devices {
+            let json = answers
+                .get(device.as_str())
+                .with_context(|| format!("wipefs did not say what is on {device}"))?;
+            let found: serde_json::Value = serde_json::from_str(json)
+                .with_context(|| format!("cannot read what wipefs says is on {device}"))?;
+            let found = found
+                .get("signatures")
+                .and_then(|v| v.as_array())
+                .with_context(|| format!("wipefs did not list what is on {device}"))?;
+            for one in found {
+                let text = |key: &str| one.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+                out.push((text("type").to_string(), text("uuid").to_string(), device.clone()));
+            }
+        }
+        Ok(out)
+    };
+    let (here, elsewhere) = (read(here)?, read(elsewhere)?);
+    // ZFS alone can leave dozens of copies of its signature.
+    let mut types: Vec<&str> = here.iter().map(|(kind, _, _)| kind.as_str()).collect();
+    types.sort_unstable();
+    types.dedup();
+    let btrfs = |found: &[(String, String, String)]| -> Vec<(String, String)> {
+        found
+            .iter()
+            .filter(|(kind, uuid, _)| kind == "btrfs" && !uuid.is_empty())
+            .map(|(_, uuid, device)| (uuid.clone(), device.clone()))
+            .collect()
+    };
+    let mut out = membership_objections(&types.join("\n"));
+    out.extend(shared_btrfs(&btrfs(&here), &btrfs(&elsewhere)));
     Ok(out)
 }
 
@@ -1450,6 +1573,129 @@ mod tests {
             assert!(shared_btrfs_objections(free, json).unwrap().is_empty(), "{free}");
         }
         assert!(shared_btrfs_objections("/dev/vdb", "").is_err(), "no answer is not a yes");
+    }
+
+    /// From a VM: vdc and vda shared a mounted btrfs, and vdb3 was the
+    /// system. lsblk showed nothing mounted on vda.
+    #[test]
+    fn every_disk_the_kernel_uses_for_btrfs_is_refused() {
+        let in_use = "/sys/fs/btrfs/aa-1/devices/vdb3\n/sys/fs/btrfs/bb-2/devices/vda\n\
+                      /sys/fs/btrfs/bb-2/devices/vdc\n/sys/fs/btrfs/cc-3/devices/cciss!c0d0p1\n";
+        for (tree, name) in [
+            ("vda\n", "vda"),
+            ("vdc", "vdc"),
+            ("vdb\nvdb1\nvdb3\n", "vdb3"),
+            ("cciss/c0d0\ncciss/c0d0p1", "cciss/c0d0p1"),
+        ] {
+            let found = mounted_btrfs_objections(tree, in_use).unwrap();
+            assert!(found.len() == 1 && found[0].contains(&format!("/dev/{name} ")), "{found:?}");
+        }
+        assert!(mounted_btrfs_objections("vd\nvdd\nvdb33", in_use).unwrap().is_empty());
+        assert!(mounted_btrfs_objections("vda", "").unwrap().is_empty(), "nothing is mounted");
+        assert!(mounted_btrfs_objections("\n", in_use).is_err(), "no answer is not a yes");
+    }
+
+    #[test]
+    fn every_device_but_optical_drives_is_read() {
+        let json = r#"{"blockdevices": [
+            {"path": "/dev/sr0", "type": "rom"},
+            {"path": "/dev/vda", "type": "disk", "children": [
+                {"path": "/dev/vda1", "type": "part", "children": [
+                    {"path": "/dev/md0", "type": "raid1"}]}]},
+            {"path": "/dev/vdb", "type": "disk", "children": [
+                {"path": "/dev/md0", "type": "raid1"}]}
+        ]}"#;
+        let (here, elsewhere) = devices_to_read("/dev/vda", json).unwrap();
+        assert_eq!(here, ["/dev/vda", "/dev/vda1", "/dev/md0"]);
+        assert_eq!(elsewhere, ["/dev/vdb"]);
+        assert!(devices_to_read("/dev/vdz", json).is_err(), "a disk lsblk doesn't list");
+        assert!(devices_to_read("/dev/vda", "").is_err());
+        let unnamed = r#"{"blockdevices": [{"path": "/dev/vda"}, {"type": "disk"}]}"#;
+        assert!(devices_to_read("/dev/vda", unnamed).is_err(), "a device it can't read");
+    }
+
+    /// From a VM: vdc had held ext4, and mkfs.btrfs left its signature.
+    /// lsblk said vdc was blank, and the install erased it.
+    #[test]
+    fn an_old_signature_does_not_hide_a_shared_btrfs() {
+        let one = |kind: &str, uuid: &str| format!(r#"{{"type": "{kind}", "uuid": {uuid}}}"#);
+        let said = |devices: &[(&str, &[String])]| -> String {
+            devices
+                .iter()
+                .map(|(path, found)| {
+                    format!("kuma-device {path}\n{{\n \"signatures\": [{}]\n}}\n", found.join(","))
+                })
+                .collect()
+        };
+        let paths = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let (ext4, btrfs) = (one("ext4", r#""old""#), one("btrfs", r#""pair""#));
+        let all = said(&[
+            ("/dev/vda", std::slice::from_ref(&btrfs)),
+            ("/dev/vdb", &[one("gpt", "null")]),
+            ("/dev/vdc", &[ext4.clone(), btrfs.clone()]),
+            ("/dev/vdd", &[ext4, one("btrfs", r#""alone""#)]),
+            ("/dev/vde", &[]),
+        ]);
+        let every = ["/dev/vda", "/dev/vdb", "/dev/vdc", "/dev/vdd", "/dev/vde"];
+        let check = |disk: &str| {
+            let others: Vec<&str> = every.into_iter().filter(|d| *d != disk).collect();
+            signature_objections(&paths(&[disk]), &paths(&others), &all).unwrap()
+        };
+        for (disk, other) in [("/dev/vdc", "/dev/vda"), ("/dev/vda", "/dev/vdc")] {
+            let found = check(disk);
+            assert!(
+                found.len() == 1 && found[0].contains(&format!("also on {other}")),
+                "{found:?}"
+            );
+        }
+        for free in ["/dev/vdb", "/dev/vdd", "/dev/vde"] {
+            assert!(check(free).is_empty(), "{free}");
+        }
+
+        // One objection for each kind, however many copies there are.
+        let zfs = one("zfs_member", r#""1""#);
+        let members = said(&[("/dev/x", &[zfs.clone(), zfs, one("LVM2_member", r#""2""#)])]);
+        assert_eq!(signature_objections(&paths(&["/dev/x"]), &[], &members).unwrap().len(), 2);
+
+        // No answer is not a yes, whichever disk it was about.
+        let (x, y) = (paths(&["/dev/x"]), paths(&["/dev/y"]));
+        for bad in ["", "kuma-device /dev/x", "kuma-device /dev/x\n{}", "kuma-device /dev/x\n{"] {
+            assert!(signature_objections(&x, &[], bad).is_err(), "{bad:?}");
+        }
+        assert!(signature_objections(&x, &y, &said(&[("/dev/x", &[])])).is_err());
+    }
+
+    /// Runs it on real files: wipefs must only ever look, and one it
+    /// can't read has to fail the whole check.
+    #[test]
+    fn reading_signatures_changes_nothing_and_reports_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let blank = dir.path().join("blank");
+        std::fs::write(&blank, vec![0u8; 1 << 20]).unwrap();
+        // Swap's signature needs no tool to make: version 1, the number
+        // of its last page, and its name at the end of the first page.
+        let swap = dir.path().join("swap");
+        let mut bytes = vec![0u8; 1 << 20];
+        bytes[1024] = 1;
+        bytes[1028] = 255;
+        bytes[4086..4096].copy_from_slice(b"SWAPSPACE2");
+        std::fs::write(&swap, &bytes).unwrap();
+        let run = |files: &[&std::path::Path]| {
+            std::process::Command::new("sh")
+                .args(["-c", READ_SIGNATURES, "sh"])
+                .arg(crate::partition::TOOL_DIRS.join(":"))
+                .args(files)
+                .output()
+                .unwrap()
+        };
+        let out = run(&[&blank, &swap]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(said.contains("\"swap\""), "{said}");
+        let names: Vec<String> = [&blank, &swap].iter().map(|p| p.display().to_string()).collect();
+        assert!(signature_objections(&names[..1], &names[1..], &said).unwrap().is_empty());
+        assert_eq!(std::fs::read(&swap).unwrap(), bytes, "it only looks");
+        assert!(!run(&[&dir.path().join("gone"), &blank]).status.success());
     }
 
     /// A mounted partition of the target is the one thing between this

@@ -1769,13 +1769,38 @@ fn disk_problems(disk: &str, to_file: bool) -> Result<Vec<String>> {
         disk,
         &host_output(&["lsblk", "-J", "-o", "PATH,FSTYPE,UUID"])?,
     )?);
+    found.extend(install::mounted_btrfs_objections(
+        &host_output(&["lsblk", "-no", "KNAME", disk])?,
+        &host_output(&["sh", "-c", BTRFS_IN_USE])?,
+    )?);
     Ok(found)
+}
+
+/// Lists the devices of every mounted btrfs. There is no list until the
+/// kernel loads btrfs, but /sys itself has to be there.
+const BTRFS_IN_USE: &str = "test -d /sys/block || exit 1; test -e /sys/fs/btrfs || exit 0; \
+    exec find /sys/fs/btrfs -mindepth 3 -maxdepth 3 -path '*/devices/*'";
+
+/// The reasons not to erase this disk that only root can find, because
+/// they need every disk read rather than what udev remembers of it.
+fn signature_problems(disk: &str) -> Result<Vec<String>> {
+    let (here, elsewhere) =
+        install::devices_to_read(disk, &host_output(&["lsblk", "-J", "-o", "PATH,TYPE"])?)?;
+    let dirs = partition::TOOL_DIRS.join(":");
+    // One sudo for all of them, so it asks for a password at most once.
+    let mut argv = vec!["sudo", "sh", "-c", install::READ_SIGNATURES, "sh", &dirs];
+    argv.extend(here.iter().chain(&elsewhere).map(String::as_str));
+    install::signature_objections(&here, &elsewhere, &host_output(&argv)?)
 }
 
 /// Stops an install that should not erase this disk. `shown` is the name
 /// the person gave, and `disk` is the device or file it leads to.
 fn refuse_unsafe_disk(shown: &Path, disk: &str, to_file: bool) -> Result<()> {
-    let found = disk_problems(disk, to_file).with_context(|| {
+    refuse_problems(shown, disk_problems(disk, to_file))
+}
+
+fn refuse_problems(shown: &Path, problems: Result<Vec<String>>) -> Result<()> {
+    let found = problems.with_context(|| {
         format!("cannot check that {} is safe to erase, so nothing was erased", shown.display())
     })?;
     if !found.is_empty() {
@@ -5259,8 +5284,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
 
     // The checks above ran before the questions, and answering them can
     // take a while. sudo asks for its password first, because that can
-    // wait just as long.
+    // wait just as long. Reading every disk comes next, because it can
+    // be slow. The quick checks go last, closest to the erasing.
     run_host(&["sudo", "true"])?;
+    if !to_file {
+        refuse_problems(disk, signature_problems(disk_str))?;
+    }
     refuse_unsafe_disk(disk, disk_str, to_file)?;
     if let Some(before) = &identity {
         if disk_identity(disk_str)? != *before {
@@ -6125,6 +6154,7 @@ mod tests {
         assert!(disk_problems("/dev/kuma-not-there", false).is_err());
         assert!(disk_problems("/dev/null", false).is_err());
         assert!(disk_identity("/dev/null").is_err());
+        assert!(signature_problems("/dev/null").is_err());
         let shown = Path::new("/dev/disk/by-id/mine");
         let err = refuse_unsafe_disk(shown, "/dev/null", false).unwrap_err().to_string();
         assert!(err.contains("by-id/mine") && err.contains("nothing was erased"), "{err}");
@@ -6141,7 +6171,8 @@ mod tests {
         assert_eq!(body.matches("refuse_unsafe_disk(").count(), 2);
         assert!(at("install::confirm_erase()") < at("sync_image_to_root("));
         assert!(at("sync_image_to_root(") < at(r#"run_host(&["sudo", "true"])"#));
-        assert!(at(r#"run_host(&["sudo", "true"])"#) < at("refuse_unsafe_disk("));
+        assert!(at(r#"run_host(&["sudo", "true"])"#) < at("signature_problems(disk_str)"));
+        assert!(at("signature_problems(disk_str)") < at("refuse_unsafe_disk("));
         assert!(at("refuse_unsafe_disk(") < at("disk_identity(disk_str)? != *before"));
         assert!(at("disk_identity(disk_str)? != *before") < at("run_install("));
     }

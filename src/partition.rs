@@ -270,6 +270,7 @@ pub const REQUIRED_TOOLS: &[(&str, &str)] = &[
     ("flock", "util-linux"),
     ("sfdisk", "util-linux"),
     ("blkid", "util-linux"),
+    ("wipefs", "util-linux"),
     ("findmnt", "util-linux"),
     ("fstrim", "util-linux"),
     ("udevadm", "systemd-udev"),
@@ -1295,8 +1296,10 @@ mod tests {
             true,
             None,
         );
+        // wipefs is the one tool that runs before the script does.
         for (tool, _) in REQUIRED_TOOLS.iter().chain(ENCRYPT_TOOLS) {
-            assert!(script.contains(tool), "{tool} is declared but never called");
+            let caller = if *tool == "wipefs" { crate::install::READ_SIGNATURES } else { &script };
+            assert!(caller.contains(tool), "{tool} is declared but never called");
         }
         // And the other way for the tool that is conditional: a plain
         // install must not call cryptsetup, or the check that asks for it
