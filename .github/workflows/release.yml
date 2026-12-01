@@ -481,9 +481,7 @@ jobs:
           $ chmod +x ${{ needs.plan.outputs.name }} && sudo mv ${{ needs.plan.outputs.name }} /usr/local/bin/kuma
           ```
 
-          The image build stages the layer's three binaries from beside
-          the running kuma on every compose, nostr or not, so they
-          install to the same place:
+          The image build stages the layer's three binaries from beside the running kuma on every compose, nostr or not, so they install to the same place:
 
           ```console
           $ curl -LO ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/kuma-nostrd-x86_64-unknown-linux-musl
@@ -505,18 +503,14 @@ jobs:
               ${{ needs.plan.outputs.name }}
           ```
 
-          The image this release publishes verifies with the committed
-          public key — the same key every kuma machine's own policy
-          enforces on update:
+          The image this release publishes verifies with the committed public key — the same key every kuma machine's own policy enforces on update:
 
           ```console
           $ curl -sSLO ${{ github.server_url }}/${{ github.repository }}/raw/${{ needs.plan.outputs.tag }}/cosign.pub
           $ cosign verify --key cosign.pub ${{ needs.plan.outputs.image }}:niri-${{ needs.plan.outputs.version }}
           ```
 
-          The moving tag is the convenience and the digest is the proof;
-          the verify response prints the digest it checked, and the same
-          command against that digest pins the bytes:
+          The moving tag is the convenience and the digest is the proof; the verify response prints the digest it checked, and the same command against that digest pins the bytes:
 
           ```console
           $ cosign verify --key cosign.pub ${{ needs.plan.outputs.image }}@sha256:<digest the verify above printed>
