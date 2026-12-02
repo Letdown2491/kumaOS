@@ -508,6 +508,8 @@ struct Observed {
     /// names the image `kuma install` would write, and that answer is
     /// this media's own when it can be pulled.
     live_source: Option<String>,
+    /// Whether this media carries its image, so installing needs no network.
+    carried: bool,
     /// The machine runs an image straight from a registry, and a release
     /// exists for its desktop: the case `kuma upgrade` fetches for.
     /// `kuma update` would move it to a local build.
@@ -655,6 +657,7 @@ fn observe(config_path: &Path) -> Observed {
         machine,
         live: Path::new(crate::liveiso::LIVE_MARKER).exists(),
         live_source: crate::inspect::live_source(),
+        carried: crate::liveiso::carried_image().is_some(),
         fetches_releases,
         converging,
     }
@@ -984,7 +987,7 @@ fn classify(obs: &Observed) -> Snapshot {
                 actions.push(Action::new("vm", "kuma vm", "boot the image in a QEMU VM"));
                 actions.push(Action::new(
                     "iso",
-                    // Not --live: that cannot install a local build.
+                    // Not --download: that cannot install a local build.
                     "kuma iso",
                     "build an ISO that installs this image on real hardware",
                 ));
@@ -1050,7 +1053,7 @@ fn live_facts(obs: &Observed) -> [(&'static str, String); 3] {
             "machine",
             format!(
                 "none yet; `kuma install` writes one from {}",
-                crate::install::image_for_media(obs.live_source.as_deref()).0
+                crate::install::image_for_media(obs.live_source.as_deref(), obs.carried).0
             ),
         ),
     ]
@@ -1121,6 +1124,7 @@ mod tests {
             machine,
             live: false,
             live_source: None,
+            carried: false,
             fetches_releases: false,
             converging: Vec::new(),
         }
@@ -1230,6 +1234,10 @@ mod tests {
         let said = machine(&obs);
         assert!(said.contains(crate::PUBLISHED_IMAGE));
         assert!(!said.contains("localhost/"));
+
+        // Unless the media carries it, and then it is what gets installed.
+        obs.carried = true;
+        assert!(machine(&obs).contains("localhost/kuma:latest"));
     }
 
     /// The bug this exists to prevent: capture's dry run printed `kuma

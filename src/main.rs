@@ -65,36 +65,6 @@ pub(crate) fn published_repo() -> &'static str {
     PUBLISHED_IMAGE.rsplit_once(':').map_or(PUBLISHED_IMAGE, |(repo, _)| repo)
 }
 
-/// The root filesystem bib puts in the disks it builds. Required at all
-/// because fedora-bootc images declare no default and bib fails with
-/// "missing required info: DefaultRootFs" without one.
-///
-/// ext4 rather than xfs, and the difference is load-bearing rather than
-/// taste. osbuild pins filesystem UUIDs in its manifest so builds
-/// reproduce, so every disk built from one declaration carries the same
-/// UUID. XFS refuses outright to mount a UUID that is already mounted,
-/// and a desktop automounter grabs each build's partitions as they
-/// appear (see `automounted_loop_mounts`), so one automounted disk made
-/// every later `kuma vm` die on "Filesystem has duplicate UUID ... -
-/// can't mount", surfacing as a Python traceback out of osbuild. ext4
-/// permits duplicates, so the collision can no longer fail a build.
-const BIB_ROOTFS: &str = "ext4";
-/// Pinned by digest, and this is trust machinery rather than tidiness.
-/// The osbuild/bootc-image-builder repository was archived on 2026-06-18
-/// (merged into osbuild/image-builder), and its quay `:latest` has been
-/// frozen at that date ever since: digest sha256:2b52843e..., verified
-/// 2026-09-22 via `skopeo inspect --raw` (Created 2026-06-18T11:31Z,
-/// the multi-arch index, so the pin holds on any host architecture).
-/// A frozen tag that still answers pulls is a moving pin in waiting --
-/// the tag could be pushed over, and every later build would silently
-/// take whatever arrived. The digest cannot move. The successor
-/// (osbuild/image-builder) carries the BIB container and the
-/// `anaconda-iso` type forward; migrating to it, and re-verifying the
-/// def-file path this pin feeds (see the extraction below), is recorded
-/// in docs/dev/research/fedora-45-rebase.md.
-const BIB_IMAGE: &str =
-    "quay.io/centos-bootc/bootc-image-builder@sha256:2b52843ea2bfda73b0a08d97e76b734393b1d3a804681b9fabb26723bd3a2f0b";
-
 /// What `--version` prints. The number alone cannot answer "is this
 /// binary the one that has my last change in it", which is the question
 /// that has actually cost time here. See build.rs for where the stamp
@@ -274,12 +244,12 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Build an installer ISO from the image
+    /// Build live installer media from the image
     ///
-    /// To install your own build, leave `--live` off: the ISO carries the
-    /// image. That is the older Anaconda installer, and it needs sudo.
-    /// Live media downloads what it installs, so it can only install your
-    /// image if you pushed it to a registry and named it with `--tag`.
+    /// The ISO boots to a session you can try, and `kuma install` there
+    /// installs the system. It carries a copy of the image, so installing
+    /// needs no network, and the machine it makes updates like one built
+    /// from its own declaration.
     Iso {
         /// Image tag to build the installer from
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -287,11 +257,14 @@ enum Cmd {
         /// Directory for the generated ISO
         #[arg(long, default_value = "iso")]
         output: PathBuf,
-        /// Build live media: it boots to a desktop you can try before
-        /// installing, and is about a gigabyte smaller. Installing from
-        /// it downloads the image, or kuma's published one if this image
-        /// is only on this machine.
+        /// Leave the image off the media, which makes it about 1.5 GB
+        /// smaller. Installing then downloads the image, or kuma's
+        /// published one if this image is only on this machine.
         #[arg(long)]
+        download: bool,
+        /// Accepted and ignored: live media is the only kind since
+        /// 45.10.0, which removed the Anaconda installer.
+        #[arg(long, hide = true)]
         live: bool,
     },
     /// Rebuild your declaration on current Fedora packages
@@ -827,8 +800,10 @@ fn run(
             // not a constant: on installer media it is what the media was
             // built from. The note is why the resolution has to be
             // visible; see install::image_for_media.
+            let recorded = inspect::live_source();
+            let carried_dir = liveiso::carried_image();
             let (default_image, note_about_it) =
-                install::image_for_media(inspect::live_source().as_deref());
+                install::image_for_media(recorded.as_deref(), carried_dir.is_some());
             let image = match image {
                 Some(named) => named,
                 None => {
@@ -840,6 +815,10 @@ fn run(
             };
             let media =
                 if Path::new(liveiso::LIVE_MARKER).exists() { "live media" } else { "host" };
+            // Only the image the media was built from is the one it
+            // carries. `--image` naming anything else downloads it.
+            let carried =
+                carried_dir.filter(|_| recorded.as_deref().map(str::trim) == Some(image.as_str()));
             let request = install::Request {
                 image,
                 default_image,
@@ -858,18 +837,13 @@ fn run(
                 restore_host,
                 config_path: config_path.to_path_buf(),
                 media,
+                carried,
                 yes,
                 json,
             };
             install(disk.as_deref(), request)
         }
-        Cmd::Iso { tag, output, live } => {
-            if live {
-                live_iso(config_path, &tag, &output)
-            } else {
-                iso(config_path, &tag, &output)
-            }
-        }
+        Cmd::Iso { tag, output, download, live: _ } => iso(config_path, &tag, &output, download),
         Cmd::Update { tag, check, yes, json: _ } => {
             let path = read_config_path(config_path, explicit, !json);
             if check {
@@ -3606,7 +3580,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     }
 
     // The live ISO's root filesystem is built under a tag of its own,
-    // which `live_iso` calls disposable where it defines it: it exists
+    // which `iso` calls disposable where it defines it: it exists
     // between two podman calls and is worth nothing once the ISO is
     // written. Nothing reclaimed it, so a 4 GB image sat in storage until
     // somebody went looking for space.
@@ -3896,7 +3870,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
         &mut root,
         &raw,
         tag,
-        tag,
+        Source { updates: tag, local_origin: false, carried: None },
         &account,
         install::DEFAULT_HOSTNAME,
         ssh_key.as_deref(),
@@ -3931,12 +3905,24 @@ fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
 /// planned again here. It once was, from the size `stat` gives, which
 /// is 0 for every block device: 44.2.0 to 45.8.0 could install onto a
 /// disk image and never onto a disk.
+/// Where an install's image comes from, and where the machine it makes
+/// updates from.
+struct Source<'a> {
+    /// What the installed machine records as its origin.
+    updates: &'a str,
+    /// The origin names local storage, as on a machine `kuma switch`
+    /// moved onto its own build, rather than a registry.
+    local_origin: bool,
+    /// The OCI layout to load the image from instead of pulling it.
+    carried: Option<&'a Path>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_install(
     root: &mut host::ForRoot,
     disk: &Path,
     image: &str,
-    updates: &str,
+    source: Source,
     account: &install::Account,
     hostname: &str,
     ssh_key: Option<&str>,
@@ -3955,113 +3941,17 @@ fn run_install(
     note("Partitioning, formatting and installing (this destroys the target)...");
     let disk_str = path_str(disk)?;
     let ctx = path_str(root.path())?;
-    let args = [disk_str, ctx, updates];
+    let transport = if source.local_origin { "containers-storage" } else { "registry" };
+    let carried = match source.carried {
+        Some(dir) => path_str(dir)?,
+        None => "",
+    };
+    let args = [disk_str, ctx, source.updates, transport, carried];
     match passphrase {
         Some(passphrase) => root.run_stdin(&script, &args, &format!("{passphrase}\n"))?,
         None => root.run(&script, &args)?,
     }
     Ok(())
-}
-
-/// Installer media: the same bib pipeline as the VM disk, different
-/// output type. Unlike `kuma vm` nothing risky is preseeded — media
-/// meant for hardware gets no baked-in test user and no disk-wiping
-/// kickstart; Anaconda runs interactively.
-///
-/// The default because media made from somebody's own build has to
-/// install that build, and this is the kind that carries the image. Live
-/// media downloads what it installs, and cannot download an image that
-/// exists only here. 44.2.0 said the default would become `--live` in
-/// 45.0.0. It must not until live media can carry the image too.
-fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
-    println!(
-        "note: this builds the older Anaconda installer, which carries {tag} and installs it.\n\
-         `kuma iso --live` makes media you can try first, but it downloads what it installs, so\n\
-         it can't install an image that is only on this machine.\n"
-    );
-    let config = Config::load(config_path)?;
-    print_media_identity(&config);
-    std::fs::create_dir_all(output)
-        .with_context(|| format!("cannot create {}", output.display()))?;
-    let output = std::fs::canonicalize(output)?;
-    let local_id = sync_image_to_root(tag, None)?;
-    let bib_config = output.join("iso-config.toml");
-    std::fs::write(&bib_config, iso_config_toml(&config))?;
-
-    // bib picks the Anaconda environment's package set from a def file
-    // keyed by the image's os-release "ID-VERSION_ID" — kuma's branding
-    // makes that "kuma-44", which bib has never heard of (it ships defs
-    // for fedora, bluefin, bazzite, ...). Kuma's installer environment IS
-    // Fedora's, so lift the newest fedora def out of the bib image and
-    // mount it back in under kuma's name.
-    let distro = os_release_of_image(tag, "$ID-$VERSION_ID")
-        .context("cannot read os-release from the image")?;
-    let mut def = host_output(&[
-        "sudo",
-        "podman",
-        "run",
-        "--rm",
-        "--entrypoint",
-        "/bin/sh",
-        BIB_IMAGE,
-        "-c",
-        "cat \"$(ls /usr/share/bootc-image-builder/defs/fedora-*.yaml | sort -V | tail -1)\"",
-    ])
-    .context("cannot extract a fedora installer def from bootc-image-builder")?;
-    def.push('\n');
-    let def_path = output.join("installer-def.yaml");
-    std::fs::write(&def_path, def)?;
-    let def_mount =
-        format!("{}:/usr/share/bootc-image-builder/defs/{distro}.yaml:ro", path_str(&def_path)?);
-
-    // The same for the one line that says where the image keeps its
-    // repositories. Not a copy of them in the image: the media has to
-    // install exactly what was built.
-    let mut solver = host_output(&[
-        "sudo",
-        "podman",
-        "run",
-        "--rm",
-        "--entrypoint",
-        "cat",
-        BIB_IMAGE,
-        BIB_SOLVER,
-    ])
-    .context("cannot read how bootc-image-builder finds repositories")?;
-    solver.push('\n');
-    let solver_path = output.join("installer-solver.py");
-    std::fs::write(&solver_path, solver_with_dnf5_repos(&solver)?)?;
-    let solver_mount = format!("{}:{BIB_SOLVER}:ro", path_str(&solver_path)?);
-
-    println!("Building installer ISO with bootc-image-builder (this takes a while; it assembles a full Anaconda environment)...");
-    run_bib(&output, &bib_config, "anaconda-iso", tag, &[def_mount, solver_mount])?;
-    std::fs::write(output.join("image-id"), &local_id)?;
-    let iso_path = output.join("bootiso/install.iso");
-    println!("ISO ready: {}", iso_path.display());
-    println!("Boot it in GNOME Boxes, or write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.", iso_path.display());
-    Ok(())
-}
-
-/// bib's package solver, in `BIB_IMAGE`.
-const BIB_SOLVER: &str = "/usr/lib/python3.13/site-packages/osbuild/solver/dnf.py";
-
-/// The solver, looking for the image's repositories where Fedora 45
-/// keeps them as well as in /etc. Fedora 45 moved them to
-/// /usr/share/dnf5/repos.d, the pinned bib only knows the old place, and
-/// so it stopped at "There are no enabled repositories". The builder is
-/// pinned by digest, so this line can only change when somebody moves
-/// the pin, and then this says so.
-fn solver_with_dnf5_repos(solver: &str) -> Result<String> {
-    const OLD: &str = "self.base.conf.reposdir = repos_dir\n";
-    const NEW: &str = "self.base.conf.reposdir = [repos_dir, \
-                       os.path.join(self.root_dir, \"usr/share/dnf5/repos.d\")]\n";
-    if solver.matches(OLD).count() != 1 {
-        bail!(
-            "bootc-image-builder finds repositories in a way this kuma does not know, so it cannot \
-             be told where Fedora keeps them. This is a bug in kuma"
-        );
-    }
-    Ok(solver.replace(OLD, NEW))
 }
 
 /// What the plan prints, gathered rather than passed as eight
@@ -4737,6 +4627,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         restore_host,
         config_path,
         media,
+        carried,
         yes,
         json,
     } = request;
@@ -4751,8 +4642,18 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // installed unless told otherwise.
     let updates_owned = update_from.unwrap_or_else(|| image_owned.clone());
     let updates = updates_owned.as_str();
-    if let Some(why) = install::unreachable_update_source(updates) {
-        bail!("refusing to install: {why}");
+    // A machine installed from the image an ISO carries updates the way a
+    // machine built from its own declaration does: `kuma update` rebuilds
+    // it, and `kuma upgrade` adds the declaration to the newest release.
+    // Its origin says so, as `kuma switch`'s does, by naming local
+    // storage rather than a registry, so the local name is no stranding.
+    let local_origin = carried.is_some()
+        && updates == image
+        && install::unreachable_update_source(image).is_some();
+    if !local_origin {
+        if let Some(why) = install::unreachable_update_source(updates) {
+            bail!("refusing to install: {why}");
+        }
     }
     // Everything already on the command line is checked before the first
     // question, dry run or not: the command a dry run prints has to work.
@@ -4851,7 +4752,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // skipped rather than fatal when skopeo is missing, because a check
     // that cannot run is not a reason to refuse an install that would
     // have worked.
-    if installing && !local {
+    if installing && !local && carried.is_none() {
         note(&format!("Checking {image} is reachable..."));
         // --command-timeout, because the comment above promises "half a
         // second of skopeo" and an unbounded call delivers an indefinite
@@ -5253,7 +5154,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         // The install script runs as root, and root's podman is a
         // different store than the one that built this image. Everything
         // else that hands an image to a root-side tool syncs it first
-        // (switch for bootc, vm and iso for bootc-image-builder); this
+        // (switch and vm, for bootc); this
         // did not. So a local image was found only when some earlier
         // `kuma vm` had left a copy in root's storage: where that copy
         // existed it got installed *instead* of the image just built,
@@ -5293,11 +5194,14 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
     }
 
+    if carried.is_some() {
+        note(&format!("Installing {image} from this media. It needs no network."));
+    }
     run_install(
         &mut root,
         &resolved,
         image,
-        updates,
+        Source { updates, local_origin, carried: carried.as_deref() },
         &account,
         &hostname,
         None,
@@ -5395,15 +5299,15 @@ const ISO_BUILD_IMAGE: &str = "registry.fedoraproject.org/fedora:45";
 const LIVE_TAG: &str = "localhost/kuma-live:latest";
 
 /// Build live installer media: the image is its own installer
-/// environment, so the ISO carries one root filesystem instead of two.
-/// See `liveiso` for why this is assembled here rather than by
+/// environment, so the ISO boots one root filesystem, and carries the
+/// image beside it unless `download` says to leave it off. See
+/// `liveiso` for why this is assembled here rather than by
 /// bootc-image-builder.
 ///
-/// Unlike the Anaconda path this needs no root. bib runs as root and
-/// reads root's containers-storage; everything here is podman doing
-/// what podman does rootless, which is worth preserving: build media
-/// that needs a password is one more reason not to build it.
-fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
+/// This needs no root: everything here is podman and skopeo doing what
+/// they do rootless, which is worth preserving. Building media that
+/// needs a password is one more reason not to build it.
+fn iso(config_path: &Path, tag: &str, output: &Path, download: bool) -> Result<()> {
     let config = Config::load(config_path)?;
     if host_output(&["podman", "image", "exists", tag]).is_err() {
         bail!("no image {tag}. Build it first:\n\n  kuma build{}\n", state::tag_flag(tag));
@@ -5451,11 +5355,33 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     // second `kuma iso` from re-downloading Fedora's repo metadata
     // before installing squashfs-tools and xorriso. The compose's cache
     // volume is the same pattern for the same reason.
+    // The image the media carries, as an OCI layout on the same disk as
+    // the output rather than in a temporary directory, which is /tmp and
+    // so memory on most machines. zstd because the layers are what an
+    // install reads back off the stick, and smaller is faster there.
+    let carried = output.join(".kuma-image");
+    let _ = std::fs::remove_dir_all(&carried);
+    let mut carried_mount = Vec::new();
+    if !download {
+        note(&format!("Copying {tag} onto the media, so installing needs no network..."));
+        run_host(&[
+            "skopeo",
+            "copy",
+            "--quiet",
+            "--dest-compress-format",
+            "zstd",
+            &format!("containers-storage:{tag}"),
+            &format!("oci:{}:{}", path_str(&carried)?, liveiso::CARRIED_NAME),
+        ])
+        .with_context(|| format!("cannot copy {tag} onto the media"))?;
+        carried_mount = vec!["-v".to_string(), format!("{}:/carried:ro", path_str(&carried)?)];
+    }
+
     let script_mount = format!("{}:/src/build-iso:ro", path_str(&script)?);
     let rootfs_mount = format!("type=image,source={LIVE_TAG},dst=/rootfs");
     let out_mount = format!("{}:/output", path_str(&output)?);
     note("Assembling the ISO (squashing the root filesystem takes a while)...");
-    run_host(&[
+    let mut args = vec![
         "podman",
         "run",
         "--rm",
@@ -5469,36 +5395,37 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
         &rootfs_mount,
         "-v",
         &out_mount,
-        ISO_BUILD_IMAGE,
-        "/usr/bin/bash",
-        "/src/build-iso",
-        liveiso::ISO_LABEL,
-    ])?;
+    ];
+    args.extend(carried_mount.iter().map(String::as_str));
+    args.extend([ISO_BUILD_IMAGE, "/usr/bin/bash", "/src/build-iso", liveiso::ISO_LABEL]);
+    let assembled = run_host(&args);
+    let _ = std::fs::remove_dir_all(&carried);
+    assembled?;
 
     let iso_path = output.join(format!("{}.iso", liveiso::ISO_LABEL));
     let size = std::fs::metadata(&iso_path).map(|m| m.len()).unwrap_or(0);
     println!("\nISO ready: {} ({:.2} GB)", iso_path.display(), size as f64 / 1e9);
     println!(
-        "It boots to a live {} session as '{}'. `kuma install` there downloads the image\n\
-         it installs instead of copying this media.",
+        "It boots to a live {} session as '{}', and `kuma install` there installs the system.",
         match config.system.desktop {
             config::Desktop::Niri => "niri",
             config::Desktop::None => "console",
         },
         liveiso::LIVE_USER
     );
-    // Said here, where the media can still be built from something else.
-    let (installs, substituted) = install::image_for_media(Some(tag));
-    if substituted.is_some() {
+    // Said here, where the media can still be built differently.
+    let (installs, substituted) = install::image_for_media(Some(tag), !download);
+    if !download {
+        println!("It carries {tag}, so installing needs no network.");
+    } else if substituted.is_some() {
         println!(
-            "\nnote: {tag} exists only on this machine, so by default this media installs\n\
+            "\nnote: {tag} exists only on this machine, so this media installs\n\
              {installs} instead, not the system it boots. To install\n\
-             your own build, make the media without --live:\n\n  kuma iso{}\n\n\
-             Or push it to a registry and build live media with that --tag.",
+             your own build, make the media without --download:\n\n  kuma iso{}",
             state::tag_flag(tag)
         );
     } else {
-        println!("By default it installs {installs}.");
+        println!("Installing downloads {installs}.");
     }
     println!(
         "Write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.",
@@ -5507,7 +5434,7 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// bootc-image-builder runs as root and reads root's containers-storage.
+/// bootc runs as root and reads root's containers-storage.
 /// Sync by image ID, not tag existence: the root-side copy goes stale
 /// every time the rootless image is rebuilt. Returns the image ID.
 /// The invoking user's environment when kuma runs under sudo, resolved
@@ -5689,98 +5616,6 @@ fn sync_image_to_root(tag: &str, built: Option<&str>) -> Result<String> {
     Ok(local_id)
 }
 
-/// Mount points where a desktop automounter has grabbed a previous disk
-/// build's partitions.
-///
-/// bib partitions a loop device, and udisks2 mounts anything with a
-/// filesystem on it under `/run/media/<user>`. Those mounts then hold
-/// the loop device open, so bib cannot detach it when it finishes and
-/// the backing file is left deleted-but-attached.
-///
-/// That used to poison every later build. osbuild pins filesystem UUIDs
-/// in its manifest so builds reproduce, which means the next disk from
-/// the same declaration carries the same UUID, and XFS refuses outright
-/// to mount a UUID that is already mounted: "Filesystem has duplicate
-/// UUID ... - can't mount", forty lines into a Python traceback. One
-/// automount was enough to make every subsequent `kuma vm` fail, and
-/// each failure left another pair of mounts behind.
-///
-/// ext4 does not enforce that uniqueness, so the build survives now.
-/// The mounts still accumulate and still pin loop devices, which is
-/// worth saying out loud rather than leaving for whoever eventually
-/// wonders where their loop devices went.
-fn automounted_loop_mounts() -> Vec<String> {
-    let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
-        return Vec::new();
-    };
-    loop_mounts_in(&mountinfo)
-}
-
-/// The parse, split from the read so it is testable. On a machine that
-/// has never hit this the function above would otherwise ship having
-/// never matched a line, which is the same reason `scan_etc` takes its
-/// roots as parameters.
-fn loop_mounts_in(mountinfo: &str) -> Vec<String> {
-    mountinfo
-        .lines()
-        .filter_map(|line| {
-            // "<id> <parent> <maj:min> <root> <target> <opts> ... - <fstype> <source> <superopts>"
-            let (left, right) = line.split_once(" - ")?;
-            let target = left.split_whitespace().nth(4)?;
-            let source = right.split_whitespace().nth(1)?;
-            (target.starts_with("/run/media/") && source.starts_with("/dev/loop"))
-                .then(|| target.to_string())
-        })
-        .collect()
-}
-
-fn run_bib(
-    output: &Path,
-    bib_config: &Path,
-    image_type: &str,
-    tag: &str,
-    extra_mounts: &[String],
-) -> Result<()> {
-    // A warning rather than a refusal: on ext4 the build works anyway,
-    // and blocking a build that would have succeeded is the worse error.
-    let stray = automounted_loop_mounts();
-    if !stray.is_empty() {
-        note(&format!(
-            "WARNING: your desktop has automounted a previous disk build:\n\n  {}\n\n\
-             Those mounts pin the loop devices they sit on. To clear them:\n\n  \
-             sudo umount {}\n  sudo losetup -D\n",
-            stray.join("\n  "),
-            stray.join(" ")
-        ));
-    }
-    let out_mount = format!("{}:/output", path_str(output)?);
-    let config_mount = format!("{}:/config.toml:ro", path_str(bib_config)?);
-    let mut args = vec![
-        "sudo",
-        "podman",
-        "run",
-        "--rm",
-        "--privileged",
-        "--security-opt",
-        "label=type:unconfined_t",
-        "-v",
-        &out_mount,
-        "-v",
-        "/var/lib/containers/storage:/var/lib/containers/storage",
-        "-v",
-        &config_mount,
-    ];
-    for mount in extra_mounts {
-        args.extend(["-v", mount.as_str()]);
-    }
-    args.extend([BIB_IMAGE, "--type", image_type, "--rootfs", BIB_ROOTFS, tag]);
-    run_host(&args)?;
-    // bib ran as root, so its output is root-owned; hand it back to the
-    // user so QEMU (and cleanup) work without privileges.
-    let user = std::env::var("USER").context("USER is not set")?;
-    run_host(&["sudo", "chown", "-R", &format!("{user}:"), path_str(output)?])
-}
-
 const VM_SSH_OPTS: &[&str] = &[
     // the VM's host key changes with every rebuilt disk
     "-o",
@@ -5850,48 +5685,6 @@ fn vm_apply(tag: &str) -> Result<()> {
     Ok(())
 }
 
-/// Disk-image config: a login user so the VM is actually reachable.
-/// Password login on the console, plus the user's ssh key when one exists.
-/// The VM mirrors the host's timezone — timezone is machine state, not
-/// system definition, so it's detected here rather than put in kuma.toml.
-/// bib config for the installer ISO. The install stays interactive —
-/// language, keyboard, and destination disk are the machine owner's
-/// call — but everything kuma already speaks for is preseeded away.
-fn iso_config_toml(config: &Config) -> String {
-    let mut ks = String::new();
-    if config.system.hostname.is_none() {
-        // Anaconda writes /etc/hostname; left empty, the initrd's
-        // "localhost" beats os-release DEFAULT_HOSTNAME (same story the
-        // VM disks hit) — stamp the brand default at install time.
-        ks.push_str("network --hostname=kuma\n");
-    }
-    // kuma images ship no initial-setup; don't let installs wait on one
-    ks.push_str("firstboot --disable\n");
-    let mut out = format!("[customizations.installer.kickstart]\ncontents = \"\"\"\n{ks}\"\"\"\n");
-    if config.user.is_some() {
-        // kuma-user-sync creates the declared account on first boot, so
-        // Anaconda's user screen would only mint a duplicate. Dropping
-        // the module removes the screen and its create-a-user completion
-        // requirement in one move.
-        out.push_str(
-            "\n[customizations.installer.modules]\ndisable = [\"org.fedoraproject.Anaconda.Modules.Users\"]\n",
-        );
-    }
-    out
-}
-
-/// The shell the image says accounts on this machine should get.
-///
-/// Read from the image rather than from the declaration on disk, because
-/// the disk is built from an image and `--tag` can name one this working
-/// directory did not produce. Asked of a container rather than parsed
-/// out of a file kuma might not have: `sync_image_to_root` has already
-/// run podman against this tag by the time we get here, so it costs
-/// nothing new.
-///
-/// Every failure is None. A tag that is not a kuma image, an image from
-/// before this file existed, a declaration that declares no shell: all
-/// of them mean "say nothing to bib", which is what kuma did before.
 /// The baked declaration's shell. `--tag` can name an image kuma did not
 /// build, so a declaration read here has been through no build of kuma's
 /// and no check of kuma's: `Config::load` would validate it, and this
@@ -7164,75 +6957,6 @@ mod tests {
         );
         // and something already short, or not a digest at all, survives
         assert_eq!(super::short("sha256:abc"), "sha256:abc");
-    }
-
-    /// XFS refuses a duplicate UUID and osbuild pins UUIDs, so the two
-    /// together made one automounted disk poison every later build. The
-    /// choice is pinned here because it reads like a preference and is
-    /// not one; anything that reverts it brings the failure back.
-    #[test]
-    fn disks_are_built_on_a_filesystem_that_tolerates_duplicate_uuids() {
-        assert_eq!(super::BIB_ROOTFS, "ext4");
-    }
-
-    /// The desktop automounts each disk build's partitions under
-    /// /run/media/<user>, which pins the loop device they sit on. Only
-    /// that combination counts: a loop device mounted somewhere else is
-    /// someone's business, and a real disk under /run/media is a USB
-    /// stick.
-    #[test]
-    fn only_loop_devices_under_run_media_are_reported() {
-        let mountinfo = "\
-25 30 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
-99 33 7:4 / /run/media/mira/root ro,nosuid,nodev,relatime shared:1 - ext4 /dev/loop0p4 ro,seclabel
-98 33 7:3 / /run/media/mira/boot ro,nosuid,nodev,relatime shared:2 - xfs /dev/loop0p3 ro,seclabel
-97 33 8:17 / /run/media/mira/usb rw,nosuid,nodev,relatime shared:3 - vfat /dev/sdb1 rw
-96 33 7:9 / /mnt/scratch rw,relatime shared:4 - ext4 /dev/loop9 rw,seclabel
-";
-        assert_eq!(
-            super::loop_mounts_in(mountinfo),
-            ["/run/media/mira/root", "/run/media/mira/boot"]
-        );
-    }
-
-    /// Without this, `kuma iso` cannot build from a Fedora 45 image.
-    /// The old place stays in the list, for somebody's own repositories.
-    #[test]
-    fn the_iso_builder_looks_where_fedora_45_keeps_repositories() {
-        let solver =
-            "                repos_dir = os.path.join(self.root_dir, \"etc/yum.repos.d\")\n\
-                      \x20               self.base.conf.reposdir = repos_dir\n\
-                      \x20               self.base.read_all_repos()\n";
-        let patched = solver_with_dnf5_repos(solver).unwrap();
-        assert!(patched.contains(
-            "                self.base.conf.reposdir = [repos_dir, \
-             os.path.join(self.root_dir, \"usr/share/dnf5/repos.d\")]\n"
-        ));
-        assert_eq!(patched.lines().count(), solver.lines().count());
-        assert!(solver_with_dnf5_repos("something else").is_err());
-        assert!(solver_with_dnf5_repos(&patched).is_err());
-    }
-
-    #[test]
-    fn iso_config_reflects_declaration() {
-        let with_user: crate::config::Config =
-            toml::from_str("schema_version = 1\n[user]\nname = \"m\"\n").unwrap();
-        let out = super::iso_config_toml(&with_user);
-        // must be valid TOML — the kickstart rides in a multiline string
-        toml::from_str::<toml::Value>(&out).unwrap();
-        assert!(out.contains("network --hostname=kuma"));
-        assert!(out.contains("firstboot --disable"));
-        // declared user → Anaconda's user screen is dropped
-        assert!(out.contains("org.fedoraproject.Anaconda.Modules.Users"));
-
-        let bare: crate::config::Config =
-            toml::from_str("schema_version = 1\n[system]\nhostname = \"pine\"\n").unwrap();
-        let out = super::iso_config_toml(&bare);
-        toml::from_str::<toml::Value>(&out).unwrap();
-        // image already pins /etc/hostname; no user declared → Anaconda
-        // keeps its user screen so installs aren't left with no account
-        assert!(!out.contains("--hostname"));
-        assert!(!out.contains("Modules.Users"));
     }
 
     #[test]

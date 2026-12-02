@@ -158,49 +158,29 @@ small.
 
 ## Make a USB installer
 
-There are two kinds:
-
-| | `kuma iso` | `kuma iso --live` |
-|---|---|---|
-| Lets you try the desktop first | no | yes |
-| What it installs | your image | an image it downloads |
-| Installer | Fedora's | kuma's |
-| Size | about 1 GB larger | about 2 GB |
-
-**If the image is only on your computer, a live installer can't download
-it. It installs our niri image instead of yours.** kuma warns you when
-you make the installer and before it installs.
-
-To save space, the live desktop doesn't have manuals, most documentation,
-the Nostr Git tools or an extra Chinese, Japanese and Korean font for
-terminals. Installing doesn't copy the live desktop, so these aren't
-removed from the image you install.
-
-To make an installer that includes your image:
-
 ```console
 $ kuma iso
 ```
 
-You'll find it at `iso/bootiso/install.iso`. Making this kind needs
-`sudo`.
+You'll find it at `iso/KUMA.iso`. It starts a desktop you can try, and `kuma install` there installs your image. The installer carries a copy of your image, so installing doesn't need the internet.
 
-A live installer can only install your image if you put it in a registry
-it can download from. Build that image with `--tag`, push it, then use
-the same name here:
+A computer installed this way updates like one you built yourself: `kuma update` rebuilds it from its `kuma.toml`, and `kuma upgrade` adds your setup to the newest kumaOS release.
+
+To save space, the live desktop doesn't have manuals, most documentation, the Nostr Git tools or an extra Chinese, Japanese and Korean font for terminals. Installing doesn't copy the live desktop, so these aren't removed from the image you install.
+
+To make a smaller installer, leave the image off with `--download`. Installing then downloads the image. That only works for an image in a registry, so build it with `--tag`, push it, and use the same name here:
 
 ```console
-$ kuma iso --live --tag ghcr.io/<owner>/kuma:<tag>
+$ kuma iso --download --tag ghcr.io/<owner>/kuma:<tag>
 ```
 
-You'll find it at `iso/KUMA.iso`. You can also choose the image when you
-install:
+Made with `--download` from an image that's only on your computer, the installer installs our niri image instead of yours, and kuma warns you when you make it and before it installs. You can also choose the image when you install:
 
 ```console
 $ kuma install --image ghcr.io/<owner>/kuma:<tag>
 ```
 
-To put either one on a USB stick, use the steps in
+To put the installer on a USB stick, use the steps in
 [Make the USB stick](install.md#1-make-the-usb-stick).
 
 ## Before you share an image or installer

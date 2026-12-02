@@ -188,7 +188,7 @@ These commands can use `sudo` or need to be run with it:
 | `snapshot` | to restore files you don't own |
 | `hibernate` | to set up space on the disk and change startup options |
 | `keymap apply` | to change the keyboard layout for the whole system |
-| `vm`, `iso` | to make a disk or installer. `iso --live` doesn't need it. |
+| `vm` | to make a disk for a virtual machine |
 | `clean` | to remove images that belong to root |
 | `doctor` | to check parts of the system that only root can read |
 

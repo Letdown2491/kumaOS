@@ -5,10 +5,16 @@
 **Before you update:**
 
 - **COSMIC is gone.** A `kuma.toml` with `desktop = "cosmic"` now stops with a message instead of building. Move to niri first, using [the tested steps](docs/desktops.md#move-from-cosmic-to-niri): change the desktop line, then `kuma build` and `kuma switch --yes` with the kuma you have. Your files, Flatpaks and Homebrew packages stay, and `kuma rollback --yes` takes you back. kuma never changes your desktop for you.
+- **`kuma iso` makes only the live installer.** The Anaconda installer it used to make is gone, without the usual release of notice: the live installer now does everything it did. Scripts that run `kuma iso --live` keep working. Plain `kuma iso` now puts your image on the installer, so it is about 1.5 GB larger; add `--download` to leave it off.
+
+### Added
+
+- **The live installer carries your image** ([#134](https://github.com/Letdown2491/kumaOS/issues/134)). An ISO made with `kuma iso` installs the image it was built from, with no network. The installed computer updates like one you built yourself: `kuma update` rebuilds it from its `kuma.toml`, and `kuma upgrade` adds your setup to the newest release. `kuma iso --download` leaves the image off, as the published ISO does, to stay under GitHub's 2 GB limit for release files.
 
 ### Removed
 
 - **The COSMIC desktop** ([#139](https://github.com/Letdown2491/kumaOS/issues/139)), announced in 45.9.0. Its example declaration and its build, CI and publish options are gone too. The niri image no longer carries `mate-polkit`, which only COSMIC used.
+- **The Anaconda installer** that plain `kuma iso` made, along with bootc-image-builder, the archived tool that built it. Building an installer no longer needs `sudo`.
 
 ### Fixed
 

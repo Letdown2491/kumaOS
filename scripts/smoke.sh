@@ -4280,7 +4280,7 @@ smoke_iso() {
 
     rm -rf "$dir"; mkdir -p "$dir"
     echo "   .. building live ISO"
-    "$KUMA" --config "$file" iso --live --tag "$tag" --output "$dir" >"$dir/build.log" 2>&1 \
+    "$KUMA" --config "$file" iso --download --tag "$tag" --output "$dir" >"$dir/build.log" 2>&1 \
         || { tail -20 "$dir/build.log"; bad "ISO build failed"; }
     [ -f "$iso" ] || bad "no ISO at $iso"
 

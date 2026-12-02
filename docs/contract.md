@@ -67,6 +67,8 @@ later one.
 
 So far we've removed one thing this way: the COSMIC desktop, announced in 45.9.0 and removed in 45.10.0. A `kuma.toml` that still asks for it stops with a message that links to [the steps for moving to niri](desktops.md#move-from-cosmic-to-niri).
 
+One removal skipped the notice: the Anaconda installer that plain `kuma iso` used to make, removed in 45.10.0. In the same release, the live installer learned to carry your image and install it without a network, so it does everything the old one did. The old one was built by a tool whose project had been archived, and our tests never built or installed it. `kuma iso` now makes the live installer, and `--live` is still accepted.
+
 **We also announce other changes that could break something.** This
 includes renaming a command, option or JSON field, or changing what a
 setting means. If an update can't read your `kuma.toml`, it stops instead

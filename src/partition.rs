@@ -634,6 +634,7 @@ pub fn install_script(
         .replace("@SWAPFSTAB@", &swap_fstab)
         .replace("@STORE@", STORE_SUBVOL)
         .replace("@TAG@", INSTALL_TAG)
+        .replace("@CARRIED@", crate::liveiso::CARRIED_NAME)
         .replace("@SUBVOL@", ROOT_SUBVOL)
 }
 
@@ -735,6 +736,11 @@ export PATH
 target=${1:?disk or disk image to install onto}
 ctx=${2:?build context holding the Containerfile and the answers}
 updates=${3:?where the installed machine fetches updates from}
+# registry, or containers-storage for a machine that updates like a local
+# build: one installed from the image an ISO carries.
+transport=${4:-registry}
+# The image an ISO carries, as an OCI layout, or empty to pull.
+carried=${5:-}
 
 @READPASS@# Fixed paths, not mktemp. These have to be reachable by that name from
 # inside a container as well as out here, so a name chosen at random by
@@ -870,6 +876,15 @@ case "$(findmnt -no FSTYPE --target /var/tmp)" in
         bound_tmp=1
         ;;
 esac
+# An image the ISO carries goes into the target's store first, so the
+# build below finds it there and pulls nothing. The copy writes to the
+# target, through the TMPDIR set above, so a live session's RAM holds
+# none of it.
+if [ -n "$carried" ]; then
+    source=$(sed -n 's/^FROM //p' "$ctx/Containerfile" | head -n 1)
+    skopeo copy --quiet "oci:$carried:@CARRIED@" \
+        "containers-storage:[overlay@$store+/run/kuma-install]$source"
+fi
 podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
     --storage-opt additionalimagestore=/var/lib/containers/storage \
     build -q -t @TAG@ -f "$ctx/Containerfile" "$ctx" >/dev/null
@@ -954,6 +969,7 @@ podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
         --boot-mount-spec "UUID=$boot_uuid" \
         --karg "rootflags=subvol=@SUBVOL@" \
 @LUKSKARG@@SWAPKARG@@KEYKARG@        --target-imgref "$updates" \
+        --target-transport "$transport" \
         "$mnt"
 
 # The bootloader for a file. Only the EFI half, and never the firmware.
@@ -982,6 +998,27 @@ mod tests {
     /// Most of these tests are about the disk, not the settings.
     fn install_script(plan: &[Partition], encrypt: bool, swap_mib: Option<u64>) -> String {
         super::install_script(plan, encrypt, swap_mib, &Settings::default())
+    }
+
+    /// An ISO's image is loaded into the target's store before the build
+    /// that derives from it, and after TMPDIR moves onto the target: the
+    /// other order stages a gigabyte and a half of layers in a live
+    /// session's RAM. The machine it makes records the transport it was
+    /// told, so one installed from a local build updates like one.
+    #[test]
+    fn a_carried_image_loads_onto_the_target_before_the_build() {
+        let layout = plan(64 << 30, false, &Sizes::DEFAULT).unwrap();
+        let script = install_script(&layout, false, None);
+        let at = |needle: &str| script.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        let copy = at(r#"skopeo copy --quiet "oci:$carried:kuma""#);
+        assert!(at(r#"export TMPDIR="$fsmnt/tmp""#) < copy);
+        assert!(at("mount --bind \"$TMPDIR\" /var/tmp") < copy);
+        assert!(copy < at("build -q -t "));
+        assert!(script.contains(r#"containers-storage:[overlay@$store+/run/kuma-install]$source""#));
+        assert!(script.contains(r#"if [ -n "$carried" ]; then"#));
+        assert!(script.contains("transport=${4:-registry}"));
+        let install = script.rfind("bootc install to-filesystem").unwrap();
+        assert!(script[install..].contains(r#"--target-transport "$transport""#));
     }
 
     /// Retrying can fail with nothing but sfdisk's complaint about a disk

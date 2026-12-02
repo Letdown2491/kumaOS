@@ -93,6 +93,10 @@ pub struct Request {
     pub config_path: std::path::PathBuf,
     /// What is running the install, for the target's record of it.
     pub media: &'static str,
+    /// The copy of `image` this media carries, which installs with no
+    /// network. None when the media carries nothing, or carries a
+    /// different image from the one asked for.
+    pub carried: Option<std::path::PathBuf>,
     pub yes: bool,
     pub json: bool,
 }
@@ -847,9 +851,9 @@ pub fn unreachable_update_source(reference: &str) -> Option<String> {
 /// Which image a bare `kuma install` writes, given what the media it is
 /// running on recorded about itself, and what to say about the choice.
 ///
-/// Installing pulls from a registry rather than copying the media, so
-/// the media's own image is only installable when it came from one. The
-/// three cases are worth keeping apart:
+/// Installing never copies the live root, which leaves files out. It pulls
+/// the image from a registry, or loads the copy the media carries. The
+/// four cases are worth keeping apart:
 ///
 /// - Nothing recorded: an ordinary machine, or media built before kuma
 ///   recorded this. The published image, silently, as before.
@@ -857,16 +861,20 @@ pub fn unreachable_update_source(reference: &str) -> Option<String> {
 ///   built media from their declaration and booted it was looking at
 ///   their own system, and installing something else is a surprise no
 ///   message makes acceptable.
-/// - A `localhost/` reference: the common case, since `kuma build`
-///   writes one. It cannot be pulled from anywhere, so the published
-///   image is the only thing that can be installed, and the difference
-///   has to be said out loud rather than discovered afterwards.
-pub fn image_for_media(recorded: Option<&str>) -> (String, Option<String>) {
+/// - A `localhost/` reference the media carries a copy of: install that
+///   copy, with no network. This is what `kuma iso` makes from a local
+///   build.
+/// - A `localhost/` reference the media does not carry, which is media
+///   built with `--download` or by a kuma older than 45.10.0. It cannot
+///   be pulled from anywhere, so the published image is the only thing
+///   that can be installed, and the difference has to be said out loud
+///   rather than discovered afterwards.
+pub fn image_for_media(recorded: Option<&str>, carried: bool) -> (String, Option<String>) {
     let published = crate::PUBLISHED_IMAGE.to_string();
     let Some(recorded) = recorded.map(str::trim).filter(|r| !r.is_empty()) else {
         return (published, None);
     };
-    if unreachable_update_source(recorded).is_none() {
+    if carried || unreachable_update_source(recorded).is_none() {
         return (recorded.to_string(), None);
     }
     let note = format!(
@@ -1837,19 +1845,19 @@ tmpfs /tmp tmpfs rw 0 0
     #[test]
     fn a_bare_install_writes_the_media_it_can_actually_pull() {
         // An ordinary machine, and media built before this was recorded.
-        let (image, note) = image_for_media(None);
+        let (image, note) = image_for_media(None, false);
         assert_eq!(image, crate::PUBLISHED_IMAGE);
         assert!(note.is_none(), "nothing recorded is not worth a paragraph");
 
         // Media built from something installable: install what you booted.
-        let (image, note) = image_for_media(Some("ghcr.io/someone/kuma:cosmic"));
+        let (image, note) = image_for_media(Some("ghcr.io/someone/kuma:cosmic"), false);
         assert_eq!(image, "ghcr.io/someone/kuma:cosmic");
         assert!(note.is_none());
 
         // The common case, since `kuma build` writes a localhost tag. The
         // published image is the only installable answer, and the
         // difference is said rather than left to be discovered.
-        let (image, note) = image_for_media(Some("localhost/kuma:latest"));
+        let (image, note) = image_for_media(Some("localhost/kuma:latest"), false);
         assert_eq!(image, crate::PUBLISHED_IMAGE);
         let note = note.expect("a substitution this surprising has to be announced");
         assert!(note.contains("localhost/kuma:latest"));
@@ -1858,8 +1866,15 @@ tmpfs /tmp tmpfs rw 0 0
 
         // A file with a trailing newline is what `printf` writes, and an
         // empty one is a record that failed to say anything.
-        assert_eq!(image_for_media(Some("ghcr.io/o/k:t\n")).0, "ghcr.io/o/k:t");
-        assert_eq!(image_for_media(Some("  ")).0, crate::PUBLISHED_IMAGE);
+        assert_eq!(image_for_media(Some("ghcr.io/o/k:t\n"), false).0, "ghcr.io/o/k:t");
+        assert_eq!(image_for_media(Some("  "), false).0, crate::PUBLISHED_IMAGE);
+
+        // Media that carries its local build installs that build, and has
+        // nothing to warn about. Carrying cannot conjure a record, though.
+        let (image, note) = image_for_media(Some("localhost/kuma:latest"), true);
+        assert_eq!(image, "localhost/kuma:latest");
+        assert!(note.is_none());
+        assert_eq!(image_for_media(None, true).0, crate::PUBLISHED_IMAGE);
     }
 
     #[test]
