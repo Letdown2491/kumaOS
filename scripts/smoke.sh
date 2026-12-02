@@ -444,8 +444,9 @@ bad()  {
         # difference between "rc=139 after 1s" and a culprit. The list
         # first (what dumped, when), then each regular suspect's stack.
         guest 'coredumpctl --no-pager --since=-2h list 2>/dev/null | tail -5' || true
+        # The loop goes to sh because the account's shell can be fish.
         # shellcheck disable=SC2016  # $p must expand on the guest, not here
-        guest 'for p in kuma-greeter kuma-shell niri kuma-files; do coredumpctl --no-pager info "$p" 2>/dev/null | tail -50; done' || true
+        guest sh <<<'for p in kuma-greeter kuma-shell niri kuma-files; do coredumpctl --no-pager info "$p" 2>/dev/null | tail -50; done' || true
         guest 'journalctl -b --no-pager | grep -iE "greetd|niri|noctalia|kuma-shell|kuma-greeter" | tail -30' || true
         guest 'journalctl -b --no-pager | grep -vE "sshd|logind|audit|session-[0-9]+" | tail -30' || true
         guest 'journalctl --user -b --no-pager | grep -vE "sshd|logind|audit|session-[0-9]+" | tail -30' || true
@@ -4721,7 +4722,9 @@ smoke_boot() {
         || bad "greetd's PAM file is not kuma's; a typed password can wait for the reader"
     guest 'printf "" | /usr/libexec/kuma-empty-password' \
         || bad "an empty password does not choose the fingerprint reader"
-    guest 'if printf x | /usr/libexec/kuma-empty-password; then exit 1; fi' \
+    # sh, because the account's shell can be fish, which has no
+    # if-then-fi. Only the helper's own "no" counts as a pass.
+    guest sh <<<'printf x | /usr/libexec/kuma-empty-password; [ $? -eq 1 ]' \
         || bad "a typed password chooses the fingerprint reader"
     guest 'grep -q pam_fprintd /usr/lib/pam.d/kuma-lock-touch' \
         || bad "the lock screen's fingerprint service is missing"
