@@ -46,7 +46,7 @@ on:
       example:
         description: Declaration to build from
         type: choice
-        options: [niri, cosmic]
+        options: [niri]
         default: niri
       promote:
         description: >-
@@ -103,8 +103,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$EXAMPLE" in
-            niri | cosmic) ;;
-            *) echo "::error::example must be niri or cosmic; the API does not enforce the choice list, this does" >&2; exit 1 ;;
+            niri) ;;
+            *) echo "::error::example must be niri; the API does not enforce the choice list, this does" >&2; exit 1 ;;
           esac
           echo "example=$EXAMPLE" >> "$GITHUB_OUTPUT"
 
@@ -525,9 +525,9 @@ jobs:
       # exactly this digest before promote moves a tag. The same
       # digest pin the laps boot is the pin the gate upgrades onto.
       # Niri only: the lap's fixture derives from the niri-* pinned
-      # tags, and a cosmic publish has no niri-shaped road to prove --
-      # an empty delta_target skips the lap rather than aiming a niri
-      # machine at bytes it would never be offered.
+      # tags, so any other example gets an empty delta_target, which
+      # skips the lap rather than aiming a niri machine at bytes it
+      # would never be offered.
       delta_target: ${{ needs.publish.outputs.example == 'niri' && format('{0}@{1}', needs.publish.outputs.repo, needs.publish.outputs.digest) || '' }}
 
   # The tags move here, and only here, and only by digest: `crane tag`

@@ -124,8 +124,7 @@ The second way uses the kuma you already have. It may not know about
 every package or script that's new in this version. After you restart,
 you'll have the new kuma. Run `kuma update --yes` to get the rest.
 
-Only niri has a published image. If you use COSMIC or don't use a
-desktop, `kuma update` gets Fedora's updates. To get a new version of
+Only niri has a published image. If you don't use a desktop, `kuma update` gets Fedora's updates. To get a new version of
 kumaOS, you need to build with a newer copy of kuma.
 
 When we publish a new niri image, we install it and test that it starts

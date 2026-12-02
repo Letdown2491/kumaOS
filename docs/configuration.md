@@ -22,7 +22,7 @@ schema_version = 1
 
 | Setting | Default | What it does |
 |---|---|---|
-| `desktop` | no desktop | `"niri"` gives you the kumaOS desktop. `"cosmic"` still works, but it's deprecated. |
+| `desktop` | no desktop | `"niri"` gives you the kumaOS desktop. `"cosmic"` was removed in 45.10.0; see [Move from COSMIC to niri](desktops.md#move-from-cosmic-to-niri). |
 | `shell` | bash | The shell for the account that `kuma install` creates, such as `"fish"`. It must be installed. It doesn't apply to `[user]` or `[other_users]`. |
 | `brew` | `false` | Installs Homebrew. Adding anything to `packages.brew` does this too. |
 | `hostname` | the computer's own | Sets the same computer name on every computer built from this file. Usually, leave it out. |

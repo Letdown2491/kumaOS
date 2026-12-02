@@ -15,10 +15,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use blocks::{
     registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS,
 };
-pub(crate) use blocks::{
-    COSIGN_PUB_PATH, COSMIC_GREETER_CONF, COSMIC_SESSION, FLATHUB_URL, GREETD_CONF,
-    LOCAL_RELAY_URL, NIRI_SESSION,
-};
+pub(crate) use blocks::{COSIGN_PUB_PATH, FLATHUB_URL, GREETD_CONF, LOCAL_RELAY_URL, NIRI_SESSION};
 // The nostr git transport's pin, read by the doctor's identity check:
 // the image bakes the pinned pair, and the doctor reads the versions
 // back against the same number the build extracted with.
@@ -821,7 +818,6 @@ mod tests {
     const GOLDEN_CASES: &[(&str, &str)] = &[
         ("minimal", "schema_version = 1\n"),
         ("niri", "schema_version = 1\n[system]\ndesktop = \"niri\"\n"),
-        ("cosmic", "schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"),
         // The keymap: the compose block (vconsole.conf, the initramfs
         // regen), the session stanza COPY ahead of its validate, and
         // the include line's bytes — all gated on this one field, so
@@ -1624,11 +1620,11 @@ mod tests {
         // The polkit half of the old pairing retired under niri: the
         // session's authentication agent is kuma-shell's own (pinned
         // in the kuma-shell action, kumaui #65/#68), so the mate
-        // agent's spawn and its autostart off-switch are asserted gone
-        // while the package stays - the cosmic arm's agent lives in
-        // it. The helper rides the socket with the setuid bit dropped.
+        // agent's spawn, its autostart off-switch and, since COSMIC's
+        // removal, its package are asserted gone. The helper rides the
+        // socket with the setuid bit dropped.
         assert!(out.contains("COPY autostart-blueman /etc/xdg/autostart/blueman.desktop"));
-        assert!(out.contains("mate-polkit"));
+        assert!(!out.contains("mate-polkit"));
         assert!(!out.contains("/etc/xdg/autostart/polkit-mate"));
         assert!(!NIRI_EXTRAS.contains("polkit"));
         assert!(out.contains("systemctl enable polkit-agent-helper.socket"));
@@ -1659,11 +1655,9 @@ mod tests {
     /// would otherwise take `kuma vm` and the boot smoke stage with it.
     #[test]
     fn sshd_is_enabled_by_name_in_every_image() {
-        for declaration in [
-            "schema_version = 1",
-            "schema_version = 1\n[system]\ndesktop = \"niri\"\n",
-            "schema_version = 1\n[system]\ndesktop = \"cosmic\"\n",
-        ] {
+        for declaration in
+            ["schema_version = 1", "schema_version = 1\n[system]\ndesktop = \"niri\"\n"]
+        {
             let out = generate(&config(declaration));
             assert!(
                 out.contains("RUN systemctl enable sshd.service"),
@@ -1703,11 +1697,9 @@ mod tests {
     /// slirp rule is the lane the gate reaches the guest through.
     #[test]
     fn hardening_floor_is_in_every_image() {
-        for declaration in [
-            "schema_version = 1",
-            "schema_version = 1\n[system]\ndesktop = \"niri\"\n",
-            "schema_version = 1\n[system]\ndesktop = \"cosmic\"\n",
-        ] {
+        for declaration in
+            ["schema_version = 1", "schema_version = 1\n[system]\ndesktop = \"niri\"\n"]
+        {
             let out = generate(&config(declaration));
             for named in [
                 "COPY hardening-sysctl.conf /usr/lib/sysctl.d/70-kuma-hardening.conf",
@@ -1987,7 +1979,8 @@ mod tests {
 
     #[test]
     fn greeter_check_guards_every_desktop() {
-        for desktop in ["niri", "cosmic"] {
+        {
+            let desktop = "niri";
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
             )));
@@ -2000,7 +1993,7 @@ mod tests {
         assert!(GREETER_CHECK.contains("is-active display-manager.service"));
         assert!(!GREETER_CHECK.contains("is-active graphical.target"));
         let dir = tempfile::tempdir().unwrap();
-        context("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n", dir.path());
+        context("schema_version = 1\n[system]\ndesktop = \"niri\"\n", dir.path());
         let script = std::fs::read_to_string(dir.path().join("kuma-greeter-check")).unwrap();
         assert!(script.starts_with("#!/usr/bin/bash"));
     }
@@ -2136,14 +2129,14 @@ mod tests {
             out.contains("COPY kuma-lock /etc/pam.d/kuma-lock"),
             "the file lands where the shell's existence check reads it:\n{out}"
         );
-        // Scoped to the desktop that runs the shell: a COSMIC image has
+        // Scoped to the desktop that runs the shell: a headless image has
         // no kuma-lock chain to feed, and the file would be an unused
         // service name answering from the `other` policy — the exact
         // thing the chain skips.
-        let cosmic = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
+        let headless = generate(&config("schema_version = 1\n"));
         assert!(
-            !cosmic.contains("kuma-lock"),
-            "the PAM service rides the shell's desktop, not the image:\n{cosmic}"
+            !headless.contains("kuma-lock"),
+            "the PAM service rides the shell's desktop, not the image:\n{headless}"
         );
     }
 
@@ -2223,7 +2216,8 @@ mod tests {
         }
     }
 
-    /// COSMIC signs in through its own service, so it gets none of this.
+    /// A headless image has no greeter to sign in through, so it gets
+    /// none of this.
     #[test]
     fn niri_checks_fedoras_greetd_file_before_replacing_it() {
         let toml = "schema_version = 1\n[system]\ndesktop = \"niri\"\n";
@@ -2250,9 +2244,9 @@ mod tests {
         );
         assert!(out.contains("COPY kuma-lock-touch /usr/lib/pam.d/kuma-lock-touch\n"));
 
-        let cosmic = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
-        assert!(!cosmic.contains("greetd.pam"));
-        assert!(!cosmic.contains("kuma-empty-password"));
+        let headless = generate(&config("schema_version = 1\n"));
+        assert!(!headless.contains("greetd.pam"));
+        assert!(!headless.contains("kuma-empty-password"));
     }
 
     #[test]
@@ -2444,7 +2438,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     /// replacement.
     #[test]
     fn the_seam_is_on_every_desktop() {
-        for desktop in ["niri", "cosmic"] {
+        {
+            let desktop = "niri";
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\""
             )));
@@ -2626,7 +2621,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert_eq!(lines.len(), 12);
         assert!(lines.iter().all(|l| l.chars().count() == 24), "{lines:?}");
         // both desktops get the helper beside the card
-        for desktop in ["niri", "cosmic"] {
+        {
+            let desktop = "niri";
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
             )));
@@ -2808,7 +2804,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let minimal = generate(&config("schema_version = 1"));
         assert!(!minimal.contains("rpmfusion"), "a desktopless image reached RPM Fusion");
         assert!(!minimal.contains("freeworld"));
-        for desktop in ["niri", "cosmic"] {
+        {
+            let desktop = "niri";
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
             )));
@@ -3309,7 +3306,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let niri = config("schema_version = 1\n[system]\ndesktop = \"niri\"\n");
         let minimal = config("schema_version = 1\n");
         assert!(blocks::emitted(&niri, "desktop-niri").contains("kuma-sleep-guard"));
-        assert!(blocks::emitted(&niri, "desktop-cosmic").is_empty());
         assert!(blocks::emitted(&minimal, "desktop-niri").is_empty());
         assert!(blocks::emitted(&minimal, "snapshots").is_empty());
         assert!(blocks::emitted(
@@ -4120,7 +4116,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
 
     #[test]
     fn no_desktop_pulls_in_packagekit_or_the_file_indexer() {
-        for desktop in ["niri", "cosmic"] {
+        {
+            let desktop = "niri";
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
             )));
@@ -4130,7 +4127,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         }
         // localsearch is out, and was all that kept upower in.
         assert!(NIRI_PACKAGES.contains(&"upower"));
-        assert!(COSMIC_PACKAGES.contains(&"upower"));
     }
 
     /// The base skips its own initramfs, so an image that made none
@@ -4139,7 +4135,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     fn every_image_makes_the_initramfs_its_base_skips() {
         let base = crate::compose::manifest(&config("schema_version = 1"));
         assert!(base.contains("\nno-initramfs: true\n"));
-        for desktop in ["none", "niri", "cosmic"] {
+        for desktop in ["none", "niri"] {
             let out = generate(&config(&format!(
                 "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
             )));
@@ -4249,8 +4245,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             "vulkan-loader",
             "avahi",
         ];
-        // niri-only: COSMIC's set has no waybar to lose its glyphs, and
-        // fonts follow the arm that renders with them.
+        // Explained in their own list because they are fonts, and fonts
+        // follow what renders with them.
         const EXPLAINED_NIRI: &[&str] = &["fontawesome-fonts-all", "google-noto-sans-cjk-vf-fonts"];
 
         let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/desktops.md"))
@@ -4268,7 +4264,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
 
         for pkg in EXPLAINED {
             assert!(NIRI_PACKAGES.contains(pkg), "{pkg} left the niri set");
-            assert!(COSMIC_PACKAGES.contains(pkg), "{pkg} left the COSMIC set");
             assert!(why.contains(pkg), "docs/desktops.md stopped explaining {pkg}");
         }
         for pkg in EXPLAINED_NIRI {
@@ -4987,99 +4982,26 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(kargs.contains("quiet"));
     }
 
-    #[test]
-    fn cosmic_desktop_composes_from_the_session() {
-        let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
-        assert!(out.contains("cosmic-session"));
-        // Fedora's cosmic-greeter.service owns the display-manager alias;
-        // enabling greetd.service alongside it fails the build
-        assert!(out.contains("systemctl enable cosmic-greeter.service"));
-        assert!(!out.contains("enable greetd.service"));
-        // kuma declares the user — the first-boot wizard must not fire
-        assert!(out.contains("rm /etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop"));
-        // the session pulls only the pipewire library; the daemon is on us
-        assert!(out.contains("pipewire"));
-        // kuma-files rides cosmic too: the full libav build swaps in here
-        // the same as the niri arm
-        assert!(out.contains("--allowerasing ffmpeg-libs"));
-        // the store would fight convergence — its installs get removed daily
-        assert!(!out.contains("cosmic-store"));
-        // the default dock pins the editor; the session alone doesn't pull it
-        assert!(out.contains("cosmic-edit"));
-        // wallpaper is identity, and the packaged dock/background defaults
-        // are overwritten in place, guarded so a moved path fails the build
-        assert!(
-            out.contains("COPY kuma-wallpaper.jpg /usr/share/backgrounds/kuma/kuma-wallpaper.jpg")
-        );
-        assert!(out.contains("test -f /usr/share/cosmic/com.system76.CosmicAppList/v1/favorites"));
-        assert!(out.contains(
-            "COPY cosmic-favorites /usr/share/cosmic/com.system76.CosmicAppList/v1/favorites"
-        ));
-        assert!(out.contains(
-            "COPY cosmic-background /usr/share/cosmic/com.system76.CosmicBackground/v1/all"
-        ));
-        // the baked dock pins only what the image ships: no store, and no
-        // browser — that's the declaration's choice
-        assert!(!COSMIC_FAVORITES.contains("Store"));
-        assert!(!COSMIC_FAVORITES.contains("firefox"));
-        // flathub remote ships in-image, same as the niri desktop
-        assert!(out.contains("flathub.flatpakrepo"));
-        assert!(out.contains("set-default graphical.target"));
-        // codec restoration applies to every desktop, not just niri
-        assert!(out.contains("mesa-va-drivers-freeworld"));
-        // AMD DCC-on-scanout static bands: both knobs baked, not a
-        // hand-edit on the installed machine — overlay alone recurred
-        assert!(out.contains("COSMIC_DISABLE_OVERLAY_SCANOUT=1"));
-        assert!(out.contains("COSMIC_DISABLE_DIRECT_SCANOUT=1"));
-    }
-
-    #[test]
-    fn cosmic_autologin_appends_initial_session() {
-        let with = generate(&config(
-            "schema_version = 1\n[system]\ndesktop = \"cosmic\"\n[user]\nname = \"mira\"\nautologin = true\n",
-        ));
-        assert!(with.contains("[initial_session]"));
-        assert!(with.contains("command = \"start-cosmic\""));
-        assert!(with.contains("user = \"mira\""));
-        // appended to the config cosmic-greeter.service actually reads
-        assert!(with.contains(">> /etc/greetd/cosmic-greeter.toml"));
-        let without = generate(&config(
-            "schema_version = 1\n[system]\ndesktop = \"cosmic\"\n[user]\nname = \"mira\"\n",
-        ));
-        assert!(!without.contains("initial_session"));
-    }
-
-    /// The keyring failed silently on both desktops until 2026-08-07:
+    /// The keyring failed silently until 2026-08-07:
     /// gnome-keyring was installed but gnome-keyring-pam, which carries
     /// the module, was not, and the greeter's '-' prefixed PAM lines
     /// skip a missing module without logging a word. Nothing observable
     /// broke except that every keyring-using app prompted on launch, so
     /// the package and the assert are pinned here per desktop.
     #[test]
-    fn keyring_unlocks_with_the_login_password_on_every_desktop() {
+    fn keyring_unlocks_with_the_login_password() {
         let niri = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
-        let cosmic = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
-        for out in [&niri, &cosmic] {
-            // the module is a subpackage; nothing else pulls it in
-            assert!(out.contains("gnome-keyring-pam"));
-            // and the build fails if a Fedora update stops shipping it
-            assert!(out.contains("test -f /usr/lib64/security/pam_gnome_keyring.so"));
-        }
-        // each greeter authenticates against its own PAM service, and
-        // asserting the other one would pass while proving nothing. The
+        // the module is a subpackage; nothing else pulls it in
+        assert!(niri.contains("gnome-keyring-pam"));
+        // and the build fails if a Fedora update stops shipping it
+        assert!(niri.contains("test -f /usr/lib64/security/pam_gnome_keyring.so"));
+        // the greeter authenticates against its own PAM service. The
         // stack is asserted in either directory, because Fedora 45 moved
         // vendor stacks to /usr/lib/pam.d and the assert reads both
         // (see keyring_pam)
         assert!(niri.contains(
             "grep -q pam_gnome_keyring /etc/pam.d/greetd /usr/lib/pam.d/greetd 2>/dev/null\n"
         ));
-        assert!(!niri.contains("/etc/pam.d/cosmic-greeter"));
-        assert!(cosmic.contains(
-            "grep -q pam_gnome_keyring /etc/pam.d/cosmic-greeter /usr/lib/pam.d/cosmic-greeter 2>/dev/null\n"
-        ));
-        // greetd's file exists in the COSMIC image too (cosmic-greeter
-        // pulls greetd in), so a stale assert there would look healthy
-        assert!(!cosmic.contains("pam_gnome_keyring /etc/pam.d/greetd\n"));
     }
 
     /// Ownership of an /etc file is "this build writes it", and the two
@@ -5198,12 +5120,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(niri.iter().any(|p| p == "/etc/niri/config.kdl"));
         assert!(niri.iter().any(|p| p == "/etc/greetd/config.toml"));
 
-        // /etc/environment is where the COSMIC scanout vars live, and the
-        // file whose hand-edited copy motivated the drift check.
-        let cosmic = etc_paths(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
-        assert!(cosmic.iter().any(|p| p == "/etc/environment"));
-        assert!(!cosmic.iter().any(|p| p == "/etc/niri/config.kdl"));
-
         // A headless image owns almost nothing in /etc, and must not
         // claim a desktop's files.
         let minimal = etc_paths(&config("schema_version = 1\n"));
@@ -5228,11 +5144,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     /// and then delegates it to org.gnome.Nautilus, a package kuma does
     /// not install, so the interface has to be named to the gtk backend
     /// rather than left to `default=gnome;gtk;` to resolve.
-    ///
-    /// COSMIC is deliberately not given the same treatment: its own
-    /// backend implements FileChooser, verified by reading cosmic.portal
-    /// out of a built COSMIC image. Routing it to gtk there would replace
-    /// a working native picker with a worse one.
     #[test]
     fn niri_routes_the_file_chooser_at_a_backend_that_implements_it() {
         let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
@@ -5273,11 +5184,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // kuma has an opinion about.
         let owned = etc_paths(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
         assert!(owned.iter().any(|p| p == conf));
-
-        // COSMIC's own backend implements it; leave that alone.
-        let cosmic = generate(&config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"));
-        assert!(!cosmic.contains("niri-portals.conf"));
-        assert!(!cosmic.contains("FileChooser"));
     }
 
     /// The cheap tier of the smoke tests, and the only one that runs
@@ -5344,25 +5250,6 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             }
             checked += 1;
         }
-        assert!(checked >= 3, "expected the committed examples, found {checked}");
-    }
-
-    #[test]
-    fn cosmic_context_ships_identity_not_niri_glue() {
-        let dir = tempfile::tempdir().unwrap();
-        context("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n", dir.path());
-        // identity and kargs travel with every desktop
-        assert!(dir.path().join("fastfetch-logo.txt").exists());
-        assert!(dir.path().join("kargs-desktop.toml").exists());
-        assert!(dir.path().join("kuma-wallpaper.jpg").exists());
-        // the dock and background overrides are cosmic-only context
-        assert!(dir.path().join("cosmic-favorites").exists());
-        assert!(dir.path().join("cosmic-background").exists());
-        // flatpak convergence ships even with an empty list
-        assert!(dir.path().join("flatpaks").exists());
-        // the niri glue stays home: COSMIC provides all of it natively
-        assert!(!dir.path().join("greetd-config.toml").exists());
-        assert!(!dir.path().join("mako.conf").exists());
-        assert!(!dir.path().join("xsettingsd.conf").exists());
+        assert!(checked >= 2, "expected the committed examples, found {checked}");
     }
 }

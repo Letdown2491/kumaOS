@@ -169,11 +169,6 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
     // face kuma's own renderers paint is vendored, see NOTO_COLOR_EMOJI.
     // Both faces stay: dropping either strand half the desktop.
     "default-fonts-core-emoji",
-    // The cosmic arm's polkit agent is mate's, and this package is the
-    // only place that arm gets an agent from. Under niri it is inert:
-    // the autostart entry is staged off, nothing spawns it, and the
-    // agent there is kuma-shell's own.
-    "mate-polkit",
     "firewalld",
     // niri's built-in screenshot UI covers the Print keys; grim+slurp are
     // the wlr-screencopy tools everything scriptable builds on
@@ -225,91 +220,6 @@ fn desktop_install(excludes: &[&str], packages: &[&str]) -> String {
         excludes.iter().chain(DESKTOP_EXCLUDES).map(|p| format!("--exclude={p}")).collect();
     dnf_install(&format!("{} {}", excludes.join(" "), packages.join(" ")))
 }
-
-/// The curated COSMIC desktop. Unlike niri's hand-assembled set, COSMIC
-/// curates itself: cosmic-session hard-requires the whole coherent
-/// desktop (compositor, panel, applets, settings, files, terminal,
-/// notifications, OSD, screenshot, portal, fonts), so this list is the
-/// session plus the hardware enablement a desktop lives on. pipewire is
-/// explicit because nothing in the session requires the daemon, only
-/// its client library. cosmic-store is absent, though no longer because
-/// convergence would fight it: a store is a user-facing app, so which
-/// one a machine gets is the declaration's call, not the desktop set's.
-pub(crate) const COSMIC_PACKAGES: &[&str] = &[
-    "cosmic-session",
-    // the loader's runtime for 128-bit atomics: prebuilt third-party
-    // binaries link it and die at the loader without it. Same why as
-    // the niri set's entry.
-    "libatomic",
-    // the session requires files, term, and settings but not the text
-    // editor — which the default dock pins, so ship it or the pin is dead
-    "cosmic-edit",
-    "flatpak",
-    "fastfetch",
-    // unlocked with the login password via PAM, same as the niri set,
-    // and the -pam subpackage is the module that does the unlocking
-    "gnome-keyring",
-    "gnome-keyring-pam",
-    "pipewire",
-    "pipewire-pulseaudio",
-    "wireplumber",
-    "mesa-dri-drivers",
-    "mesa-vulkan-drivers",
-    "vulkan-loader",
-    "glibc-langpack-en",
-    "NetworkManager-wifi",
-    "wpa_supplicant",
-    "power-profiles-daemon",
-    "upower", // see DESKTOP_EXCLUDES
-    "bluez",
-    "firewalld",
-    "zram-generator-defaults",
-    // same story as the niri set: the desktop enables avahi-daemon, so
-    // the desktop ships it
-    "avahi",
-    "nss-mdns",
-    "cups",
-    "system-config-printer",
-    "spice-vdagent",
-    // cosmic-files mounts removable media through udisks2 directly
-    "udisks2",
-    "default-fonts-core-emoji",
-    "google-noto-sans-cjk-vf-fonts",
-    // the seam's dependencies, named rather than assumed: kuma's desktop
-    // entries draw Adwaita's symbolic icons and the build validates them
-    // with desktop-file-validate. Both ride in today on cosmic-session's
-    // closure, and a seam that silently loses its icons because an
-    // unrelated package stopped depending on a theme is not a seam
-    "adwaita-icon-theme",
-    "desktop-file-utils",
-];
-
-/// COSMIC's packaged dock pins the Firefox flatpak and cosmic-store —
-/// neither of which a kuma image guarantees: the browser is the
-/// declaration's choice, and the store is deliberately absent. The
-/// baked default pins only what the image ships; anything declared is
-/// one right-click from a pin.
-pub(crate) const COSMIC_FAVORITES: &str = r#"[
-    "com.system76.CosmicFiles",
-    "com.system76.CosmicEdit",
-    "com.system76.CosmicTerm",
-    "com.system76.CosmicSettings",
-]
-"#;
-
-/// The packaged default, pointed at the Kuma wallpaper. filter_by_theme
-/// must go false: left on, COSMIC swaps the wallpaper back out for its
-/// own theme-matched set.
-pub(crate) const COSMIC_BACKGROUND: &str = r#"(
-    output: "all",
-    source: Path("/usr/share/backgrounds/kuma/kuma-wallpaper.jpg"),
-    filter_by_theme: false,
-    rotation_frequency: 3600,
-    filter_method: Lanczos,
-    scaling_mode: Zoom,
-    sampling_method: Alphanumeric,
-)
-"#;
 
 /// kuma's own signing key, baked into the binary so that any build has
 /// it. A build runs from the binary and not from a checkout, so reading
@@ -521,9 +431,9 @@ pub(crate) fn dnf_install(packages: &str) -> String {
 /// succeeds, nothing is logged, and the keyring is simply never
 /// unlocked (which is exactly how it shipped until 2026-08-07).
 ///
-/// `service` is the greeter's own PAM stack file: greetd's own for
-/// niri, cosmic-greeter's for COSMIC. They are not interchangeable;
-/// asserting the wrong one proves nothing. Which directory the file
+/// `service` is the greeter's own PAM stack file, greetd's own for
+/// niri. Each greeter reads only its own, so asserting another one
+/// proves nothing. Which directory the file
 /// lives in is the release's business, and it moved: Fedora 45 ships
 /// vendor stacks in /usr/lib/pam.d (greetd-0.10.3-10.fc45 owns
 /// /usr/lib/pam.d/greetd and nothing in /etc), where Fedora 44 shipped
@@ -577,7 +487,7 @@ pub(crate) fn keyring_no_activation() -> String {
 /// `gnome-keyring-daemon --daemonize --login` unlocks the keyring in
 /// a daemon that owns no bus name — and the session half whose `--start`
 /// adopts it and registers the name is gnome-keyring's autostart
-/// entry, `OnlyShowIn=GNOME;Unity;MATE`, which niri (and COSMIC) never
+/// entry, `OnlyShowIn=GNOME;Unity;MATE`, which niri never
 /// satisfy: the generated autostart units skip on their exec-condition
 /// on every boot. Dbus activation was this desktop's adopt road by
 /// accident — the first client ask spawned `--start --foreground`,
@@ -674,7 +584,7 @@ RUN find /run /tmp -mindepth 1 -delete; \
 /// dbus launch helper — the standard Fedora set, nothing that arrived
 /// by surprise. Beyond the floor, deliberate additions: polkit's
 /// agent helper (/usr/lib/polkit-1/polkit-agent-helper-1) — the first
-/// path the gate caught in the wild, pulled by the cosmic preset's
+/// path the gate caught in the wild, pulled by the old cosmic preset's
 /// tree, the standard shim between a desktop's auth agent and the
 /// polkit daemon that every graphical admin prompt rides — and nfs
 /// mount's helper (/usr/bin/mount.nfs), the second catch, nfs-utils'
@@ -995,12 +905,7 @@ pub(crate) const GREETER_TMPFILES: &str = "d /var/lib/greetd/cache 0700 greetd g
 /// change and break autologin in exactly one of the two places, and the
 /// live one is the copy no CI boots.
 pub(crate) const NIRI_SESSION: &str = "niri-session";
-pub(crate) const COSMIC_SESSION: &str = "start-cosmic";
 pub(crate) const GREETD_CONF: &str = "/etc/greetd/config.toml";
-/// cosmic-greeter authenticates against its own file. greetd's exists in
-/// a COSMIC image too, pulled in as a dependency, so writing there would
-/// look healthy and prove nothing.
-pub(crate) const COSMIC_GREETER_CONF: &str = "/etc/greetd/cosmic-greeter.toml";
 
 /// greetd's initial_session is exactly autologin semantics: straight
 /// into the desktop at boot, greeter on logout.
@@ -1048,7 +953,8 @@ pub(crate) const DESKTOP_KARGS: &str = "kargs = [\"quiet\", \"rhgb\"]\n";
 ///
 /// The low CPU/IO weights matter most on first boot, when every declared
 /// app downloads at once while the user logs in for the first time: that
-/// storm once starved cosmic-panel into a session with no panel at all.
+/// storm once starved COSMIC's panel (since removed) into a session
+/// with no panel at all.
 /// Convergence is background work; the session it converges for is not.
 /// Permissions converge at boot and on an explicit `kuma sync`, and
 /// deliberately not on the daily timer that carries installs. An install
@@ -2030,8 +1936,8 @@ done
 
 # NetworkManager's own property, not a desktop setting: kuma is
 # desktop-agnostic and NM is on every kuma image, so the same GNOME
-# toggle that pauses uupd pauses this, and niri and COSMIC machines get
-# it for free. 1 and 3 are "yes" and "guessed yes". A failed read or an
+# toggle that pauses uupd pauses this, and niri machines get it for
+# free. 1 and 3 are "yes" and "guessed yes". A failed read or an
 # unknown answers no: the gate may starve a run on a bad guess, but not
 # on a missing answer.
 metered=$(busctl get-property org.freedesktop.NetworkManager \
@@ -2754,8 +2660,8 @@ pub(crate) const GREETER_CHECK: &str = r#"#!/usr/bin/bash
 # A desktop boot is healthy when the greeter is on screen, not when
 # multi-user is reached: a broken compositor or greeter update boots
 # "fine" into a black screen, and that is exactly the regression this
-# check exists to roll back. display-manager.service is the alias both
-# greetd (niri) and cosmic-greeter carry; it starts in parallel with
+# check exists to roll back. display-manager.service is greetd's
+# alias; it starts in parallel with
 # this check and its Restart= may be mid-retry, so only the deadline
 # decides. DO NOT wait on graphical.target here: it waits for
 # multi-user.target, which waits for this check: instant deadlock.
@@ -3295,8 +3201,8 @@ pub(crate) fn autostart_off(name: &str) -> String {
 /// hands the job to whatever the launcher believes a terminal is, which
 /// differs per launcher, is configured separately in several, and is
 /// nothing at all in some. kuma knows which terminal it put in the
-/// image, so it opens that one, and the entries stay identical on niri
-/// and COSMIC because the difference lives here instead of in them.
+/// image, so it opens that one, and the entries never have to name a
+/// terminal because the choice lives here instead of in them.
 ///
 /// The window is held open after the verb exits. A terminal launched as
 /// `<terminal> -e <command>` closes the instant the command returns; every
@@ -3314,12 +3220,9 @@ fi
 # Not a fallback chain into xterm: an image either has the terminal its
 # desktop set installed or it has no graphical session to launch from.
 terminal=
-for candidate in kuma-term cosmic-term; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-        terminal=$candidate
-        break
-    fi
-done
+if command -v kuma-term >/dev/null 2>&1; then
+    terminal=kuma-term
+fi
 if [ -z "$terminal" ]; then
     printf "kuma-launch: this image ships no terminal to run 'kuma %s' in\n" "$1" >&2
     exit 1
@@ -4501,100 +4404,9 @@ fn desktop_niri(e: &mut Emitter<'_>) {
     // binary. The shell prefers the socket when it is present, so the
     // enablement flips its path, and the setuid bit goes with it - a
     // fallback that cannot work is worse than no fallback, because it
-    // answers nothing and looks like it can. Cosmic keeps mate's agent
-    // and its setuid spawn; this is the arm that owns its agent.
+    // answers nothing and looks like it can.
     e.raw(
         "RUN systemctl enable polkit-agent-helper.socket \\\n    && chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1\n",
-    );
-}
-
-fn desktop_cosmic(e: &mut Emitter<'_>) {
-    let config = e.config;
-    if config.system.desktop != Desktop::Cosmic {
-        return;
-    }
-    let favorites = e.stage("cosmic-favorites", COSMIC_FAVORITES);
-    let background = e.stage("cosmic-background", COSMIC_BACKGROUND);
-    // Shared with the greeter-seam block's desktop-common staging; same
-    // contents, asserted by the walk.
-    let kargs = e.stage("kargs-desktop.toml", DESKTOP_KARGS);
-    let fastfetch = e.stage("fastfetch-config.jsonc", FASTFETCH_CONFIG);
-    let fastfetch_logo = e.stage("fastfetch-logo.txt", FASTFETCH_LOGO);
-    let wallpaper = e.stage("kuma-wallpaper.jpg", WALLPAPER);
-
-    e.raw("\n");
-    e.raw(&desktop_install(&[], COSMIC_PACKAGES));
-    e.raw(&mesa_freeworld());
-    e.raw(&ffmpeg_libs());
-    // Fedora ships cosmic-greeter.service (preset-enabled, aliased as
-    // display-manager.service) running `greetd --config
-    // /etc/greetd/cosmic-greeter.toml` — kuma writes no greeter config
-    // of its own here, unlike the niri arm.
-    if let Some(name) = autologin_account(config) {
-        // same greetd initial_session semantics as the niri arm
-        // (straight into the desktop at boot, greeter on logout),
-        // appended to the config cosmic-greeter.service reads.
-        // test -f first so a moved config fails the build instead
-        // of autologin silently not happening.
-        // Appended once, guarded by its own marker: a base that
-        // already carries the stanza must not carry it twice — a duplicated [initial_session]
-        // table is a TOML parse error at greetd, not a cosmetic one.
-        e.raw(&format!(
-            "RUN test -f /etc/greetd/cosmic-greeter.toml && ! grep -q '^\\[initial_session\\]' /etc/greetd/cosmic-greeter.toml && printf '\\n[initial_session]\\ncommand = \"start-cosmic\"\\nuser = \"{name}\"\\n' >> /etc/greetd/cosmic-greeter.toml\n"
-        ));
-    }
-    // kuma declares the user and its look is settings, not a wizard —
-    // the first-boot setup must not fire. Plain rm so the build fails
-    // if COSMIC ever moves the autostart file, instead of the wizard
-    // silently resurfacing.
-    e.raw("RUN rm /etc/xdg/autostart/com.system76.CosmicInitialSetup.desktop\n");
-    // cosmic-comp promotes buffers straight to scanout, and on AMD
-    // GFX10+ (seen on Rembrandt/680M) a promoted buffer can carry a
-    // DCC-compressed modifier the scanout path reads as raw pixels —
-    // intermittent bands of static across the panel. Disabling only
-    // overlay scanout was not enough: the band recurred with that var
-    // verifiably active, because fullscreen direct scanout takes the
-    // same DCC path. Both knobs together are the verified cure on
-    // bare metal; the cost is scanout-bypass power savings only,
-    // composed output is unaffected. pam_env applies /etc/environment
-    // to the greetd-spawned session, which is where cosmic-comp lives.
-    // Upstream: pop-os/cosmic-comp#1039, #2152.
-    e.raw(
-        "RUN printf 'COSMIC_DISABLE_OVERLAY_SCANOUT=1\\nCOSMIC_DISABLE_DIRECT_SCANOUT=1\\n' >> /etc/environment\n",
-    );
-    // cosmic-greeter authenticates against its own PAM service, not
-    // greetd's: asserting /etc/pam.d/greetd here would pass while
-    // the stack COSMIC logs in through went unchecked.
-    e.raw(&keyring_pam("cosmic-greeter"));
-    // Same cut as the niri face: the activation road carries no
-    // password, and COSMIC's session asks the Secret Service as early
-    // as niri's does. The adopt half rides for the same reason —
-    // COSMIC satisfies gnome-keyring's OnlyShowIn no better than
-    // niri does.
-    e.raw(&keyring_no_activation());
-    let keyring = e.stage("kuma-keyring.service", KEYRING_SERVICE);
-    let keyring_preset = e.stage("50-kuma-desktop.preset", KEYRING_PRESET);
-    e.copy(&keyring, "/usr/lib/systemd/user/kuma-keyring.service");
-    e.copy(&keyring_preset, "/usr/lib/systemd/user-preset/50-kuma-desktop.preset");
-    e.preset_global(&["kuma-keyring.service"]);
-    e.copy(&kargs, "/usr/lib/bootc/kargs.d/10-kuma-desktop.toml");
-    e.copy(&fastfetch, "/etc/xdg/fastfetch/config.jsonc");
-    e.copy(&fastfetch_logo, "/usr/lib/kuma/fastfetch-logo.txt");
-    e.copy(&wallpaper, "/usr/share/backgrounds/kuma/kuma-wallpaper.jpg");
-    // Overwrite COSMIC's packaged defaults in place, guarded so the
-    // build fails if an update moves them — an override at a path
-    // nothing reads would silently ship the stock look.
-    e.raw(
-        "RUN test -f /usr/share/cosmic/com.system76.CosmicAppList/v1/favorites \\\n    && test -f /usr/share/cosmic/com.system76.CosmicBackground/v1/all\n",
-    );
-    e.copy(&favorites, "/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites");
-    e.copy(&background, "/usr/share/cosmic/com.system76.CosmicBackground/v1/all");
-    // cosmic-greeter.service, not greetd.service: it already owns the
-    // display-manager alias via preset — enabling greetd would fight
-    // it (and did, failing the first prototype build). Explicit enable
-    // is idempotent with the preset and keeps intent visible.
-    e.raw(
-        "RUN systemctl set-default graphical.target && systemctl enable cosmic-greeter.service firewalld.service power-profiles-daemon.service bluetooth.service cups.service avahi-daemon.service chronyd.service\n",
     );
 }
 
@@ -6309,12 +6121,6 @@ pub(super) static BLOCKS: &[Block] = &[
             ("kuma-keyring.service", Live::Masked("a live session converges nothing, and a live boot's autologin never PAM-unlocks a keyring for it to adopt")),
         ],
     },
-    Block { name: "desktop-cosmic", emit: desktop_cosmic, units: &[
-        // Same adopt, same reason: COSMIC's face has no gnome-keyring
-        // autostart either (OnlyShowIn), so the adopt rides both faces
-        // and is masked on live media for the same convergence rule.
-        ("kuma-keyring.service", Live::Masked("a live session converges nothing, and a live boot's autologin never PAM-unlocks a keyring for it to adopt")),
-    ] },
     Block { name: "flatpak-remote", emit: flatpak_remote, units: &[] },
     Block {
         name: "flatpak-sync",

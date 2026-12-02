@@ -15,8 +15,7 @@ schema_version = 1
 # things like Wi-Fi, sound or graphics might not work.
 # firmware = ["amd-gpu-firmware", "amd-ucode-firmware", "mt7xxx-firmware"]
 
-# The desktop to use. Leave this out for a system without one. "cosmic"
-# also works, but it's deprecated and a later version will remove it.
+# The desktop to use. Leave this out for a system without one.
 desktop = "niri"
 
 # The shell for the account that `kuma install` creates. Accounts in this

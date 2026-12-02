@@ -107,14 +107,14 @@ fi
 
 # Autologin is a property of the image, so it rides into every machine
 # installed from it, naming an account those machines will not have.
-for greeter in etc/greetd/config.toml etc/greetd/cosmic-greeter.toml; do
-    [ -f "$mnt/$greeter" ] || continue
+greeter=etc/greetd/config.toml
+if [ -f "$mnt/$greeter" ]; then
     if grep -q 'initial_session' "$mnt/$greeter"; then
         bad "/$greeter has an initial_session" "a published image must not autologin"
     else
         ok "/$greeter has no autologin"
     fi
-done
+fi
 
 if [ -d "$mnt/etc/kuma/keys" ] && [ -n "$(ls -A "$mnt/etc/kuma/keys" 2>/dev/null)" ]; then
     bad "/etc/kuma/keys is not empty" "declared ssh public keys are baked in"

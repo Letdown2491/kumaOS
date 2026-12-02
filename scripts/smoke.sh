@@ -1785,9 +1785,9 @@ smoke_published() {
         # nothing in CI has one.
         #
         # Asked of the niri image only, and asked by its config rather
-        # than by the tag: --published takes any image, and a COSMIC one
-        # failing these would be this harness reporting the wrong
-        # desktop rather than a broken one.
+        # than by the tag: --published takes any image, and a headless
+        # one failing these would be this harness reporting the wrong
+        # image rather than a broken one.
         #
         # The shell ships no config file of its own — the unit's env pair
         # is the whole surface the session hands it — so the probes here
@@ -3727,7 +3727,7 @@ run_delta_arm() {
     local release_tag
     release_tag=$(gsudo "sed -n 's/^desktop *= *\"\([a-z]*\)\".*/\1/p' /usr/lib/kuma/kuma.toml")
     case "$release_tag" in
-        niri | cosmic) ;;
+        niri) ;;
         *) bad "the machine's desktop ('$release_tag') names no release tag; the delta lane has nothing to aim at" ;;
     esac
 
@@ -5020,15 +5020,10 @@ PROBE
     if [ -n "$(declared "$file" user.autologin)" ]; then
         # Two separate claims, and only the second one is the feature.
         # A greeter can be configured for autologin and still not
-        # perform it: the COSMIC arm once wrote initial_session into a
-        # file that greeter does not read, and asserting the config
+        # perform it: the old COSMIC arm once wrote initial_session into
+        # a file its greeter did not read, and asserting the config
         # alone would have called that a pass.
-        #
-        # Both greetd files are named because the arms write different
-        # ones: niri generates config.toml wholesale, COSMIC appends to
-        # the one cosmic-greeter.service reads. cat tolerates the
-        # absent one.
-        guest cat /etc/greetd/config.toml /etc/greetd/cosmic-greeter.toml \
+        guest cat /etc/greetd/config.toml \
             | grep -q "user = \"$want_user\"" \
             || bad "no greetd initial_session names $want_user"
         ok "greetd is configured to autologin $want_user"
@@ -5072,7 +5067,7 @@ PROBE
     # published N-1 as the machine.
     if [ $DELTA -eq 1 ]; then
         case "$name" in
-            niri | cosmic) ;;
+            niri) ;;
             *) bad "--delta needs a desktop example; $name has no release tag" ;;
         esac
 

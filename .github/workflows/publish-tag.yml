@@ -9,23 +9,17 @@
 # moving tags have not moved (publish.yml promotes only after its own
 # validation laps), and the run fails with the failed leg's URL.
 #
-# Why only niri: the registry's own history. Every version ghcr has
-# ever carried is `niri` / `niri-<version>` — no cosmic tag of any kind
-# has ever existed, so no machine could be on one, and the tag road
-# publishes the tier machines actually run. Publishing a first-ever
-# cosmic image — a tier that has never been through this road, composed
-# from a declaration no publish has ever validated — is not something a
-# tag push should decide unattended. When that day comes, the tier
-# returns here: append it to the loop below and the road carries it,
-# signed and lap-proven like niri.
+# Why only niri: it is the one desktop kuma has. Every version ghcr has
+# ever carried is `niri` / `niri-<version>`, and COSMIC, which never had
+# a published tag, was removed in 45.10.0. A future tier joins the loop
+# below and the road carries it, signed and lap-proven like niri.
 #
 # Why dispatch instead of an `on: push: tags:` block in publish.yml
 # itself: publish.yml is one image per run — a structure whose step
 # bodies carry the staging/prove/promote history of three failed
 # publishes — and the tag road keeps that file byte-identical, calling
-# the proven pipeline rather than forking it. A one-off re-publish of a
-# tier (cosmic included, when wanted) stays a manual dispatch of
-# publish.yml exactly as it was.
+# the proven pipeline rather than forking it. A one-off re-publish stays
+# a manual dispatch of publish.yml exactly as it was.
 #
 # A leg is frozen at the tag's code: this workflow dispatches each leg
 # with `--ref $TAG`, so the leg runs the tag's own publish.yml, and any
@@ -225,8 +219,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # niri only — see the header. The loop shape stays: a leg's
           # matching-window bookkeeping is identical per tier, and the
-          # day cosmic (or any tier) earns a publish, its name joins
-          # this list and nothing else changes.
+          # day another tier earns a publish, its name joins this list
+          # and nothing else changes.
           for example in niri; do
             started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             gh workflow run publish.yml --ref "$TAG" -f "example=${example}"

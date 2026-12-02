@@ -163,14 +163,7 @@ programs stops supporting what we need, the build fails.
 
 ## COSMIC
 
-**COSMIC is deprecated, and a later version will remove it**
-([#139](https://github.com/Letdown2491/kumaOS/issues/139)). We recommend
-niri for new computers.
-
-`desktop = "cosmic"` still works for now, but we don't publish an image
-for it. We check that it builds, but it gets much less testing than niri.
-On an installed computer, change its keyboard layout in COSMIC's
-settings.
+COSMIC was removed in kumaOS 45.10.0 ([#139](https://github.com/Letdown2491/kumaOS/issues/139)). A `kuma.toml` that still says `desktop = "cosmic"` stops with a message that links here. kuma never changes your desktop for you.
 
 ### Move from COSMIC to niri
 

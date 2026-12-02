@@ -243,9 +243,7 @@ version of kumaOS. Use `kuma update` in between to get Fedora's security
 fixes sooner. `kuma doctor` reminds you if your system is more than a
 month old.
 
-If you don't use a desktop, or you use COSMIC, there isn't a published
-image to upgrade to. Use `kuma update` for Fedora's updates. To get a new
-version of kumaOS, build with a newer copy of kuma.
+If you don't use a desktop, there isn't a published image to upgrade to. Use `kuma update` for Fedora's updates. To get a new version of kumaOS, build with a newer copy of kuma.
 
 ## Go back to the previous system
 
@@ -280,8 +278,7 @@ $ sudo kuma keymap apply de
 
 This changes niri, the login screen and text consoles. To see your
 current layout, run `kuma keymap status`. The disk passphrase screen
-keeps the layout you picked when you installed kumaOS. On COSMIC, change
-the desktop's layout in its own settings.
+keeps the layout you picked when you installed kumaOS.
 
 ### Hibernation
 

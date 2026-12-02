@@ -1,0 +1,171 @@
+# A system with the niri desktop, showing every setting.
+#
+# To use a setting that starts with #, remove the #. If there's a section
+# heading above it, such as [user], remove the # from that too.
+# docs/configuration.md explains every setting.
+schema_version = 1
+
+[system]
+# Build on another bootc image. If you leave this out, kuma builds its
+# own base from Fedora packages. Most people should leave it out.
+# base = "quay.io/fedora/fedora-bootc:45"
+
+# Only include this firmware. Without this setting, you get firmware for
+# most home computers. If you leave out something your computer needs,
+# things like Wi-Fi, sound or graphics might not work.
+# firmware = ["amd-gpu-firmware", "amd-ucode-firmware", "mt7xxx-firmware"]
+
+# The desktop to use. Leave this out for a system without one.
+desktop = "niri"
+
+# The shell for the account that `kuma install` creates. Accounts in this
+# file have their own shell setting.
+shell = "fish"
+
+# Set up Homebrew without choosing any tools to install. You don't need
+# this if you list tools in packages.brew.
+# brew = true
+
+# You can set the time zone with `timedatectl` and the computer's name
+# with `hostnamectl`. Those choices stay after updates. Only use these
+# settings if you want every computer built from this file to match.
+# timezone = "America/Denver"
+# hostname = "kuma-laptop"
+
+# The language, and the formats for things like dates and numbers.
+# locale = "en_US.UTF-8"
+
+# The keyboard layout for the desktop, login screen, text consoles and
+# disk passphrase. To change it without a rebuild, run
+# `sudo kuma keymap apply de`. That doesn't change the layout for the
+# disk passphrase.
+# keymap = "de"
+
+# Your account. kuma creates it when the computer first starts. After
+# that, it keeps the shell and SSH keys the same as this file, and adds
+# any missing groups.
+#
+# If you're going to share the image or installer, leave this whole
+# section out. Anyone who has it can read this file, including your
+# password hash. If you build an installer from this file with `kuma
+# iso`, a [user] without a password_hash can't sign in with a password.
+#
+# If you already have an account, use the same name here.
+# [user]
+# name = "me"
+# shell = "fish"
+
+# Run `kuma passwd` to make this. It's only used when the account is
+# created. To change your password later, use `passwd`.
+# password_hash = '$6$...'
+
+# groups = ["wheel"]                  # wheel makes this an administrator
+# ssh_keys = ["ssh-ed25519 AAAA..."]  # public keys that can sign in with SSH
+# autologin = true                    # sign in without a password
+
+# Other accounts. Change "partner" to the account's name. These have the
+# same settings as [user], except for name. Only one account in this file
+# can use autologin.
+# [other_users.partner]
+# shell = "fish"
+# password_hash = '$6$...'            # run `kuma passwd partner`
+# ssh_keys = ["ssh-ed25519 AAAA..."]
+# groups = []                         # this account isn't an administrator
+# autologin = true
+
+[packages]
+# Fedora packages. Build, switch and restart after you change these.
+rpm = ["fish", "git-core", "distrobox"]
+
+# Apps from Flathub. kuma only removes an app you take off this list if
+# kuma installed it. It leaves apps you installed yourself alone, and
+# `kuma capture` can add them here. It keeps all your apps up to date.
+flatpak = [
+    "app.zen_browser.zen",
+    "io.github.celluloid_player.Celluloid",
+]
+
+# Command-line tools from Homebrew. kuma leaves tools you installed
+# yourself alone, and `kuma capture` can add them here.
+brew = ["ripgrep", "fd", "jq", "gh", "lazygit", "nano"]
+
+# Services to turn on or off. The ones the desktop needs are already on.
+# If you use a name that doesn't exist, the build fails.
+#
+# To use Tailscale, add "tailscale" to rpm above and turn on its service
+# here. Don't install it with Homebrew, because that doesn't set up the
+# service.
+[services]
+# enable = ["tailscaled.service"]
+# disable = ["mdmonitor.service"]
+
+# Keep copies of your files on this computer. They help if you delete
+# something, but not if the disk fails. This needs /var/home to be a
+# Btrfs subvolume, which `kuma install` sets up for you.
+[snapshots]
+enable = true
+# target = "/var/home"   # what to copy
+# interval = "hourly"    # how often, as a systemd OnCalendar value
+# keep_recent = 6        # how many of the newest copies to keep
+# keep_daily = 2         # also keep the newest one from this many other days
+
+# Back up your files to another place. You need to turn on snapshots too.
+#
+# Don't put the password in this file. "secret" is the name of a separate
+# file on the computer. For this example, it's
+# /var/lib/kuma/secrets/backup.env. docs/backups.md explains how to make
+# it.
+# [backup]
+# enable = true
+# repo = "s3:https://minio.example:9000/kuma"   # a restic repository
+# secret = "backup"
+# interval = "daily"       # how often, as a systemd OnCalendar value
+# keep_daily = 7
+# keep_weekly = 4
+# keep_monthly = 6
+# exclude = ["~/Videos"]   # skip these as well as kuma's usual ones
+# network_connections = false   # true also backs up your Wi-Fi passwords
+
+# The Nostr signer keeps your Nostr key and signs things for your apps.
+# It's off by default, but this example turns it on. It won't connect to
+# a relay until you add a key. You can turn it off again without losing
+# your key. docs/nostr.md explains how to use it.
+[nostr]
+enable = true
+# relays = ["wss://relay.nip46.com"]   # this is the default
+# inactivity_lock_secs = 86400         # lock after this many seconds. Must
+#                                      # be at least 3600, or 0 for never.
+# serve = true                         # share the local relay below.
+#                                      # This also needs Tailscale.
+#
+# Run a relay on this computer, so apps on it can connect without using
+# the internet. To stop using other relays, set relays = [] above.
+# [nostr.relay]
+# enable = true
+
+# Extra certificate authorities to trust. Put the whole certificate here.
+# Only add one if you trust whoever runs it. They could make your
+# computer trust fake versions of secure websites.
+# [system.ca_certificates]
+# "my-root-ca" = """
+# -----BEGIN CERTIFICATE-----
+# MIIBkTCB+wIJAKZ...
+# -----END CERTIFICATE-----
+# """
+
+# Change what a Flatpak app is allowed to do. kuma only changes the
+# settings you list here, so you can use Flatseal for the rest. It
+# applies them when the computer starts and when you run `kuma sync`.
+# These come from the image, so build, switch and restart after you
+# change them.
+# [overrides."org.mozilla.firefox"]
+# scope = "system"     # all accounts, or use "user" for only the [user] account
+# filesystems = ["home", "!xdg-config/kitty"]   # ! removes a permission
+# sockets = ["wayland", "!x11"]
+# devices = ["dri"]
+# shared = ["network"]
+# features = ["devel"]
+# persistent = [".mozilla"]
+# environment = { MOZ_ENABLE_WAYLAND = "1" }
+# session-bus = { "org.freedesktop.Flatpak" = "talk" }   # none, see, talk or own
+# system-bus = { "org.freedesktop.UPower" = "see" }

@@ -5,7 +5,7 @@
 # committed. A binary nobody reads has no business in a repository whose
 # case rests on being auditable.
 __pycache__/
-# vm, vm-cosmic, vm-smoke, and any future disk directories
+# vm, vm-smoke, and any future disk directories
 /vm*
 /.claude
 # gertie keeps its notes here. Untracked files mark a build -dirty.

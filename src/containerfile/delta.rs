@@ -522,7 +522,6 @@ pub(crate) fn compile(
     let autologin = autologin_account(&declared);
     let greeter = match declared.system.desktop {
         Desktop::Niri => Some((blocks::GREETD_CONF, blocks::NIRI_SESSION)),
-        Desktop::Cosmic => Some(("/etc/greetd/cosmic-greeter.toml", blocks::COSMIC_SESSION)),
         Desktop::None => None,
     };
     if let Some((conf, session)) = greeter.filter(|_| autologin != baked_autologin) {

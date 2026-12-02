@@ -467,16 +467,35 @@ impl Config {
 }
 
 /// A desktop is a curated set (compositor, greeter, portals, audio, fonts),
-/// not a package list; the curation is Kuma's job. Niri is hand-assembled
-/// (a compositor needs a desktop built around it); COSMIC curates itself
-/// and kuma adds only hardware enablement and identity.
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default, JsonSchema)]
+/// not a package list; the curation is Kuma's job. Niri is hand-assembled,
+/// because a compositor needs a desktop built around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Desktop {
     #[default]
     None,
     Niri,
-    Cosmic,
+}
+
+/// What a declaration that still says `desktop = "cosmic"` gets. COSMIC
+/// was announced as deprecated in 45.9.0 and removed in 45.10.0
+/// (docs/contract.md). The file still parses this far so the message can
+/// name the move, and kuma never switches the desktop by itself.
+pub const COSMIC_REMOVED: &str = "COSMIC was removed in kumaOS 45.10.0. To move this \
+     computer to niri, change desktop = \"cosmic\" to desktop = \"niri\" and follow \
+     https://github.com/Letdown2491/kumaOS/blob/main/docs/desktops.md#move-from-cosmic-to-niri. \
+     kuma doesn't change your desktop for you.";
+
+impl<'de> Deserialize<'de> for Desktop {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        match String::deserialize(deserializer)?.as_str() {
+            "none" => Ok(Desktop::None),
+            "niri" => Ok(Desktop::Niri),
+            "cosmic" => Err(D::Error::custom(COSMIC_REMOVED)),
+            other => Err(D::Error::unknown_variant(other, &["none", "niri"])),
+        }
+    }
 }
 
 /// The release tier a desktop's machines track on the release axis: the
@@ -485,23 +504,10 @@ pub enum Desktop {
 /// the mapping). None for a headless machine: no release tier exists to
 /// fetch, and upgrade refuses there.
 impl Desktop {
-    /// What to say about a desktop whose removal has been announced. It
-    /// keeps working until a later release removes it (docs/contract.md).
-    pub fn deprecation(&self) -> Option<&'static str> {
-        match self {
-            Desktop::Cosmic => Some(
-                "note: COSMIC support is deprecated and will be removed in a later \
-                 release. It still works for now. Use desktop = \"niri\" instead.",
-            ),
-            Desktop::None | Desktop::Niri => None,
-        }
-    }
-
     pub fn release_tag(&self) -> Option<&'static str> {
         match self {
             Desktop::None => None,
             Desktop::Niri => Some("niri"),
-            Desktop::Cosmic => Some("cosmic"),
         }
     }
 }
@@ -1259,13 +1265,6 @@ pub(crate) mod tests {
     /// system tool does not link the nostr layer, and twins drift.
     /// This table is the anti-drift: every case is accepted or refused
     /// by BOTH, the URI's through the percent-encoding its paste rides.
-    #[test]
-    fn only_cosmic_is_deprecated_and_it_names_niri() {
-        assert!(Desktop::Cosmic.deprecation().unwrap().contains("desktop = \"niri\""));
-        assert!(Desktop::Niri.deprecation().is_none());
-        assert!(Desktop::None.deprecation().is_none());
-    }
-
     #[test]
     fn the_declaration_and_the_uri_refuse_the_same_relays() {
         use kuma::nostr::bunker::parse_nostrconnect_uri;
@@ -2462,7 +2461,7 @@ pub(crate) mod tests {
     #[test]
     fn every_declaration_this_project_ever_shipped_still_works() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/declarations");
-        let mut checked = 0;
+        let (mut checked, mut removed) = (0, 0);
         for entry in std::fs::read_dir(dir).expect("the corpus directory exists").flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("toml") {
@@ -2470,12 +2469,25 @@ pub(crate) mod tests {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
+            // COSMIC's removal was announced in 45.9.0 and made in 45.10.0
+            // (docs/contract.md). Its declarations stay here so they keep
+            // failing the same way: with the message that names the move,
+            // never a bare parse error.
+            if text.lines().any(|l| l.trim() == "desktop = \"cosmic\"") {
+                let err = toml::from_str::<Config>(&text)
+                    .expect_err(&format!("{name} still builds COSMIC"))
+                    .to_string();
+                assert!(err.contains(COSMIC_REMOVED), "{name}: {err}");
+                removed += 1;
+                continue;
+            }
             let config: Config =
                 toml::from_str(&text).unwrap_or_else(|e| panic!("{name} no longer parses: {e}"));
             config.validate().unwrap_or_else(|e| panic!("{name} no longer validates: {e}"));
             checked += 1;
         }
         assert!(checked >= 7, "the corpus should hold every shape that shipped, found {checked}");
+        assert_eq!(removed, 8, "the eight COSMIC declarations that shipped");
 
         // What keeps the corpus from rotting: whatever ships today is
         // what somebody copies tomorrow, so it has to be in here before

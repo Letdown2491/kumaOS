@@ -210,9 +210,7 @@ To check for updates without building anything, use <code>--check</code>.</p>
 version of kumaOS. Use <code>kuma update</code> in between to get Fedora’s security
 fixes sooner. <code>kuma doctor</code> reminds you if your system is more than a
 month old.</p>
-<p>If you don’t use a desktop, or you use COSMIC, there isn’t a published
-image to upgrade to. Use <code>kuma update</code> for Fedora’s updates. To get a new
-version of kumaOS, build with a newer copy of kuma.</p>
+<p>If you don’t use a desktop, there isn’t a published image to upgrade to. Use <code>kuma update</code> for Fedora’s updates. To get a new version of kumaOS, build with a newer copy of kuma.</p>
 <h2 id="go-back-to-the-previous-system">Go back to the previous system</h2>
 <p>If something is wrong after an update, go back, then restart:</p>
 <pre tabindex="0">kuma rollback --yes</pre>
@@ -231,8 +229,7 @@ properly. If it fails three times, it goes back by itself.</p>
 <pre tabindex="0">sudo kuma keymap apply de</pre>
 <p>This changes niri, the login screen and text consoles. To see your
 current layout, run <code>kuma keymap status</code>. The disk passphrase screen
-keeps the layout you picked when you installed kumaOS. On COSMIC, change
-the desktop’s layout in its own settings.</p>
+keeps the layout you picked when you installed kumaOS.</p>
 <h3 id="hibernation">Hibernation</h3>
 <p>Hibernation saves what you have open to the disk and turns off the
 computer. See what turning it on would do:</p>

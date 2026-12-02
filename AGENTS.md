@@ -48,9 +48,8 @@ is named by a commit — but `git push`, branch or tag, moves only on an
 explicit go: a branch push starts a 35-minute battery, and a `v*` tag
 starts the release road — the release files and the niri image publish
 with its validation battery, side by side, and whichever finishes last
-publishes the release page (the tag road is niri-only:
-publish-tag.yml has never carried a cosmic tag, and cosmic stays a
-manual publish.yml dispatch) — and neither
+publishes the release page (the tag road is niri-only, and COSMIC
+was removed in 45.10.0) — and neither
 is the agent's call to spend. And when a battery is red and a fix is
 ready: the fix commits, but the push waits until the running workflows
 have all concluded — a mid-battery push cuts the remaining laps off

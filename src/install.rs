@@ -395,7 +395,7 @@ pub fn restore_file_is_usable(text: &str) -> Result<(), String> {
 /// lending it is the same move.
 ///
 /// Cut at the section header, because kuma writes this block last in
-/// both files it appears in, and because a greeter that has lost its
+/// greetd's file, and because a greeter that has lost its
 /// autologin still greets. Only when the names differ: installing an
 /// image onto a machine for the account it already declares is the case
 /// where autologin was meant.
@@ -415,7 +415,7 @@ fn drop_foreign_autologin(name: &str) -> String {
          # installer's person is. Only the primary's autologin is the\n\
          # primary's own, and only that one gets dropped here.\n\
          RUN primary=\"$(sed -n \"/^KUMA_USER=/s/KUMA_USER='\\\\(.*\\\\)'/\\\\1/p\" /usr/lib/kuma/user 2>/dev/null)\"; \\\n    \
-         for conf in {} {}; do \\\n    \
+         for conf in {}; do \\\n    \
          [ -f \"$conf\" ] || continue; \\\n    \
          grep -q '^\\[initial_session\\]' \"$conf\" || continue; \\\n    \
          conf_user=\"$(sed -n 's/^user *= *\"\\(.*\\)\"/\\1/p' \"$conf\" | tail -1)\"; \\\n    \
@@ -424,7 +424,6 @@ fn drop_foreign_autologin(name: &str) -> String {
          sed -i '/^\\[initial_session\\]/,$d' \"$conf\"; \\\n\
          done\n",
         crate::containerfile::GREETD_CONF,
-        crate::containerfile::COSMIC_GREETER_CONF,
     )
 }
 
@@ -1900,10 +1899,7 @@ tmpfs /tmp tmpfs rw 0 0
     #[test]
     fn autologin_for_an_account_this_machine_lacks_is_removed() {
         let out = install_containerfile("localhost/kuma:latest", &account(), None);
-        // Both files, because the two desktops autologin through
-        // different ones and only one of them would be noticed.
         assert!(out.contains(crate::containerfile::GREETD_CONF));
-        assert!(out.contains(crate::containerfile::COSMIC_GREETER_CONF));
         // Cut at the section header, which is where kuma writes it.
         assert!(out.contains(r"sed -i '/^\[initial_session\]/,$d'"));
         // And only when the name differs: an image installed for the

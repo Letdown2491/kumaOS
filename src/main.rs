@@ -1076,9 +1076,6 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
                     config.packages.flatpak.len(),
                     config.packages.brew.len()
                 );
-                if let Some(warning) = config.system.desktop.deprecation() {
-                    println!("{warning}");
-                }
                 print_convergence_prose(config_path);
                 print_actions(&next);
             }
@@ -1269,7 +1266,7 @@ schema_version = 1
 # built on. Naming a base here is the escape hatch, and a first
 # declaration should not take it before anybody knows there is a choice.
 # base = "quay.io/fedora/fedora-bootc:45"
-# A desktop is a curated set kuma maintains: "niri" or "cosmic".
+# The desktop kuma sets up: "niri", or leave it out for none.
 # desktop = "niri"
 # Pin an IANA timezone across all machines built from this file. Usually
 # leave unset: timezone is machine state (`timedatectl set-timezone`).
@@ -1583,9 +1580,6 @@ enum Pin {
 
 fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<lock::Lock>> {
     let mut config = Config::load(config_path)?;
-    if let Some(warning) = config.system.desktop.deprecation() {
-        note(warning);
-    }
     let config_text = std::fs::read_to_string(config_path)
         .with_context(|| format!("cannot read {}", config_path.display()))?;
     // For a declared image this is that reference; for kuma's own
@@ -5488,7 +5482,6 @@ fn live_iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
         "It boots to a live {} session as '{}'. `kuma install` there downloads the image\n\
          it installs instead of copying this media.",
         match config.system.desktop {
-            config::Desktop::Cosmic => "COSMIC",
             config::Desktop::Niri => "niri",
             config::Desktop::None => "console",
         },
@@ -6485,11 +6478,6 @@ mod tests {
             panic!("a local build must take the delta lane");
         };
         assert_eq!(inferred, format!("{}:niri", published_repo()));
-        // Cosmic infers its own tier, not niri's.
-        let UpgradeLane::Delta { inferred } = upgrade_lane(config::Desktop::Cosmic, &booted) else {
-            panic!("cosmic must infer its own tier");
-        };
-        assert_eq!(inferred, format!("{}:cosmic", published_repo()));
     }
 
     #[test]
@@ -7100,7 +7088,8 @@ mod tests {
             "publish.yml no longer tags the image with its guarded example input"
         );
         assert!(
-            workflow.contains(&format!("options: [{tag}, "))
+            workflow.contains(&format!("options: [{tag}]"))
+                || workflow.contains(&format!("options: [{tag}, "))
                 || workflow.contains(&format!(", {tag}]")),
             "publish.yml cannot publish the tag `{tag}` that kuma install defaults to"
         );

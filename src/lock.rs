@@ -868,8 +868,8 @@ mod tests {
     fn the_lock_sits_beside_its_declaration() {
         assert_eq!(path_for(Path::new("kuma.toml")), Path::new("kuma.lock"));
         assert_eq!(
-            path_for(Path::new("examples/cosmic.kuma.toml")),
-            Path::new("examples/cosmic.kuma.lock")
+            path_for(Path::new("examples/laptop.kuma.toml")),
+            Path::new("examples/laptop.kuma.lock")
         );
     }
 }

@@ -31,8 +31,7 @@ on:
   # vulnerable on the day the advisory lands, and a Fedora update can
   # break a boot that was green yesterday. So the audit and the heavy
   # tier both run daily. The image job opts out below: the heavy tier
-  # already builds niri, minimal is for advanced users, and COSMIC is
-  # going away.
+  # already builds niri, and minimal is for advanced users.
   schedule:
     - cron: "0 5 * * *"
 
@@ -465,13 +464,11 @@ jobs:
       # builds every committed example on every push, so nothing here is
       # untested, it is un-booted.
       #
-      # cosmic is the experimental desktop and its live arm has never
-      # booted anywhere; boot-gating it would mean debugging a desktop
-      # through a harness that is itself new. minimal is not a competing
-      # desktop at all, it is the fast lane: it names a base rather than
-      # composing one, which makes it the only example covering
-      # `base = "..."`, and that coverage lives in the image job where it
-      # is cheap. Neither belongs in the slow tier yet.
+      # minimal is not a competing desktop at all, it is the fast lane:
+      # it names a base rather than composing one, which makes it the
+      # only example covering `base = "..."`, and that coverage lives in
+      # the image job where it is cheap. It does not belong in the slow
+      # tier.
       matrix:
         example: [niri]
     steps:
@@ -752,9 +749,7 @@ jobs:
   # console because installer media has no disk to inspect and its
   # account has no password for ssh to use.
   #
-  # niri only, and for the same reason the boot job is niri only: one
-  # desktop is first class and COSMIC's live arm has still never booted
-  # anywhere.
+  # niri only, because it is the one desktop with live media.
   #
   # This job is why a tag can attach an ISO at all. It builds and boots
   # one on the daily cron and on a heavy dispatch, so the failures live

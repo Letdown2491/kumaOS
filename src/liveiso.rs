@@ -238,8 +238,8 @@ pub fn live_containerfile(config: &Config, base_tag: &str) -> String {
             "RUN desktop-file-validate /usr/share/applications/app.zen_browser.zen.desktop\n\n",
         );
     }
-    // Only niri has a list. It is made for the declaration's flatpaks,
-    // and none of those are here.
+    // Only a desktop has a list. It is made for the declaration's
+    // flatpaks, and none of those are here.
     if config.system.desktop == Desktop::Niri {
         out.push_str("COPY live-mimeapps.list /etc/xdg/mimeapps.list\n\n");
     }
@@ -337,9 +337,6 @@ pub fn live_containerfile(config: &Config, base_tag: &str) -> String {
     // in the copy nothing in CI ever boots.
     let (file, command) = match config.system.desktop {
         Desktop::Niri => (crate::containerfile::GREETD_CONF, crate::containerfile::NIRI_SESSION),
-        Desktop::Cosmic => {
-            (crate::containerfile::COSMIC_GREETER_CONF, crate::containerfile::COSMIC_SESSION)
-        }
         // A desktopless image has no greeter to autologin into. The live
         // session is a console, and the account is still there to use.
         Desktop::None => return out,
@@ -651,14 +648,6 @@ mod tests {
         );
         assert!(niri.contains("/etc/greetd/config.toml"));
         assert!(niri.contains("niri-session"));
-        assert!(!niri.contains("cosmic-greeter.toml"));
-
-        let cosmic = super::live_containerfile(
-            &config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"),
-            "t",
-        );
-        assert!(cosmic.contains("/etc/greetd/cosmic-greeter.toml"));
-        assert!(cosmic.contains("start-cosmic"));
 
         // A desktopless image has no greeter to autologin into, but the
         // account still has to exist for the console.
@@ -768,10 +757,10 @@ mod tests {
     fn the_live_layer_records_the_image_it_was_built_from() {
         let out = super::live_containerfile(
             &config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"),
-            "ghcr.io/someone/kuma:cosmic",
+            "ghcr.io/someone/kuma:custom",
         );
         assert!(out.contains(super::LIVE_SOURCE));
-        assert!(out.contains("'ghcr.io/someone/kuma:cosmic' > /usr/lib/kuma/live-source"));
+        assert!(out.contains("'ghcr.io/someone/kuma:custom' > /usr/lib/kuma/live-source"));
         // Beside the marker and in the same layer: media carrying one and
         // not the other is media that says where it is without saying
         // what it is.
@@ -812,12 +801,6 @@ mod tests {
             assert!(list.contains(&format!("x-scheme-handler/https={entry}")));
             assert!(!list.contains("Celluloid"), "live media does not have it:\n{list}");
         }
-        let cosmic = super::live_containerfile(
-            &config("schema_version = 1\n[system]\ndesktop = \"cosmic\"\n"),
-            "t",
-        );
-        assert!(!cosmic.contains("mimeapps"));
-
         let policies: serde_json::Value = serde_json::from_str(super::LIVE_ZEN_POLICIES).unwrap();
         assert_eq!(policies["policies"]["DisableAppUpdate"], true);
 

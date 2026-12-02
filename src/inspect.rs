@@ -2459,8 +2459,8 @@ fn check_niri_shadow_at(
     sysroot: &Path,
     report: &mut impl FnMut(Grade, &str, String, Option<Action>),
 ) {
-    // Only where the image ships a niri config. A headless or COSMIC
-    // machine has no session config to shadow.
+    // Only where the image ships a niri config. A headless machine has
+    // no session config to shadow.
     if !sysroot.join("etc/niri/config.kdl").exists() {
         return;
     }
@@ -2543,9 +2543,9 @@ fn check_niri_shadow(report: &mut impl FnMut(Grade, &str, String, Option<Action>
 /// the readback: a fact a command can check, which is the whole reason
 /// the unit exists rather than the spawn.
 ///
-/// Asked only where kuma put a shell and only inside a session. A server,
-/// a COSMIC image, or an ssh login to a machine sitting at its greeter
-/// has no shell to miss, and grading one there would be this check
+/// Asked only where kuma put a shell and only inside a session. A server
+/// or an ssh login to a machine sitting at its greeter has no shell to
+/// miss, and grading one there would be this check
 /// reporting the wrong desktop rather than a broken one.
 /// The variables the shell has to have been handed, read off the running
 /// process rather than off any file. Returns the first one missing.

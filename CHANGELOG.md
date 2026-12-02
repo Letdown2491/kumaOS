@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Before you update:**
+
+- **COSMIC is gone.** A `kuma.toml` with `desktop = "cosmic"` now stops with a message instead of building. Move to niri first, using [the tested steps](docs/desktops.md#move-from-cosmic-to-niri): change the desktop line, then `kuma build` and `kuma switch --yes` with the kuma you have. Your files, Flatpaks and Homebrew packages stay, and `kuma rollback --yes` takes you back. kuma never changes your desktop for you.
+
+### Removed
+
+- **The COSMIC desktop** ([#139](https://github.com/Letdown2491/kumaOS/issues/139)), announced in 45.9.0. Its example declaration and its build, CI and publish options are gone too. The niri image no longer carries `mate-polkit`, which only COSMIC used.
+
 ### Image
 
 - **fastfetch shows the kumaOS logo.** The website's k icon, drawn in color, replaces the bear. The card names kumaUI and its version beside the window manager, and calls kumaUI's terminal Higuma, with its version. The package counts fit on one line, and the color swatches at the bottom are gone. A fastfetch config in your home folder still wins.

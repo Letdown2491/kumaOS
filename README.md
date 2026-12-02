@@ -75,8 +75,7 @@ menu, settings and lock screen. It also has its own file manager,
 terminal and system monitor. Press `Super + Shift + /` to see the
 keyboard shortcuts.
 
-COSMIC (`desktop = "cosmic"`) is deprecated, and a later version will
-remove it. Leave out `desktop` if you don't want one.
+Leave out `desktop` if you don't want one. COSMIC was removed in 45.10.0, and [the desktops guide](docs/desktops.md#move-from-cosmic-to-niri) shows how to move a COSMIC computer to niri.
 
 ## Build it on another Linux system
 

@@ -156,10 +156,7 @@ The files in `.github/workflows/` are the full reference:
 - **`published.yml`** installs, starts and upgrades published images.
 - **`scope-check.yml`** checks which files a pull request changes.
 
-COSMIC is built on each push, but we don't start it. We set the exact
-commit for other people's GitHub Actions and the exact image for some
-tools, so they can't change without us knowing. When Dependabot suggests
-an update, check what changed before you merge it.
+We set the exact commit for other people's GitHub Actions and the exact image for some tools, so they can't change without us knowing. When Dependabot suggests an update, check what changed before you merge it.
 
 ### Pull request scope
 

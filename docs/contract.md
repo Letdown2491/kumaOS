@@ -65,6 +65,8 @@ we're removing and what to use instead. kuma might also show a warning.
 It keeps working until the release that removes it, which is always a
 later one.
 
+So far we've removed one thing this way: the COSMIC desktop, announced in 45.9.0 and removed in 45.10.0. A `kuma.toml` that still asks for it stops with a message that links to [the steps for moving to niri](desktops.md#move-from-cosmic-to-niri).
+
 **We also announce other changes that could break something.** This
 includes renaming a command, option or JSON field, or changing what a
 setting means. If an update can't read your `kuma.toml`, it stops instead
