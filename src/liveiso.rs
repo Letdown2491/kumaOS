@@ -531,6 +531,16 @@ cp -aT "${grub_efi[0]}" "$work/EFI"
 cp "$work/EFI/fedora/grubx64.efi" "$work/EFI/BOOT/grubx64.efi"
 cp "$work/EFI/fedora/mmx64.efi" "$work/EFI/BOOT/mmx64.efi" 2>/dev/null || true
 
+# Shim's fallback loader is for installed disks: finding it beside
+# BOOTX64.EFI, shim runs it, and it writes a boot entry into the
+# computer's firmware for whatever BOOTX64.CSV names. Removable media has
+# no business doing that to the machine it boots on, and on Fedora's own
+# OVMF the attempt fails ("LoadImage failed: Not Found") and drops to the
+# firmware's boot menu, so the stick never boots at all. shim 16.1 ships
+# it in EFI/BOOT. CI's Ubuntu OVMF boots the stick anyway, which is why
+# only a local boot showed it.
+rm -f "$work/EFI/BOOT/fbx64.efi"
+
 # rd.live.image tells dracut this root is a live image; CDLABEL is how it
 # finds the ISO again from inside the initramfs, which is why the label
 # is one constant on the kuma side. overlayfs rather than the older
@@ -637,6 +647,16 @@ xorriso -as mkisofs \
 #[cfg(test)]
 mod tests {
     use crate::config::Config;
+
+    /// Without this the media boots on some firmware and not on others,
+    /// and writes a boot entry into the computer's firmware where it does.
+    #[test]
+    fn the_iso_leaves_shims_fallback_loader_off() {
+        let script = super::BUILD_ISO_SCRIPT;
+        let removed = script.find(r#"rm -f "$work/EFI/BOOT/fbx64.efi""#).unwrap();
+        assert!(script.find(r#"cp -aT "${shim_efi[0]}" "$work/EFI""#).unwrap() < removed);
+        assert!(removed < script.find("mcopy -i").unwrap());
+    }
 
     /// The ISO puts the image where the live session looks for it. dracut
     /// mounts the ISO at /run/initramfs/live, so the graft's name and the
