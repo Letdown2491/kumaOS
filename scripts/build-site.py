@@ -160,7 +160,7 @@ def page_html(page, title, lead, body, guides=True):
     toc = '\n'.join(f'<a href="#{i}">{re.sub("<[^>]+>", "", t)}</a>' for i, t in heads)
     nav = '\n'.join(
         f'<a href="{n.lower()}.html"' + (' aria-current="page"' if guides and n == 'Help' else '') + f'>{n}</a>'
-        for n in ('Features', 'Security', 'Help', 'About', 'Download'))
+        for n in ('Features', 'Desktop', 'Security', 'Help', 'About', 'Download'))
     more = ''
     if guides:
         more = '<nav aria-label="Guides"><strong>All guides</strong>\n' + '\n'.join(

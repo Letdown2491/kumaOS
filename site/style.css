@@ -112,3 +112,5 @@ a:focus-visible, pre:focus-visible, .table:focus-visible { outline: 3px solid va
 .scroll th, .scroll td { padding: 12px 16px 12px 0; border-top: 1px solid #b9bd72; font-weight: 600; }
 .scroll td + td { font-weight: 400; }
 .scroll tbody tr:last-child td { border-bottom: 1px solid #b9bd72; }
+.photo { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; }
+.photo img { display: block; width: 100%; height: auto; border-radius: 14px; }
