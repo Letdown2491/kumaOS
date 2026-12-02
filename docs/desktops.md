@@ -172,8 +172,26 @@ for it. We check that it builds, but it gets much less testing than niri.
 On an installed computer, change its keyboard layout in COSMIC's
 settings.
 
-If you already use COSMIC, you don't need to change anything yet. We'll
-write and test steps for moving to niri before we remove it.
+### Move from COSMIC to niri
+
+You can move without reinstalling. Your files, Flatpak apps and Homebrew packages stay. COSMIC's own apps, such as its file manager and terminal, are replaced by kumaUI's. COSMIC's settings, like its wallpaper, panel and shortcuts, don't carry over. They stay in `~/.config/cosmic`, where niri ignores them.
+
+1. Back up your files. See [Backups and recovery](backups.md).
+2. Open your `kuma.toml` with `kuma edit`. If you don't have one yet, [make your own copy](using.md#make-your-own-kumatoml) first. Change `desktop = "cosmic"` to `desktop = "niri"`, and leave everything else as it is.
+3. Build the new system and choose it for your next restart:
+
+   ```console
+   $ kuma build
+   $ kuma switch --yes
+   ```
+
+   Don't put `sudo` in front. kuma asks for your password when it needs it.
+4. Restart. You'll see the kumaOS login screen. Sign in with your usual password.
+5. If your keyboard isn't a US layout, set it again with `sudo kuma keymap apply`, as [the user guide shows](using.md#keyboard-layout).
+
+From then on, [keep it up to date](using.md#keep-it-up-to-date) like any niri computer.
+
+To go back to COSMIC, run `kuma rollback --yes` and restart, or pick the previous system from the boot menu. Your files are the same on both.
 
 ## No desktop
 
