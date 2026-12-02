@@ -3613,23 +3613,12 @@ pub(crate) fn clipboard_bridge() -> String {
     )
 }
 
-/// Joan G. Stark's classic ASCII bear (her "jgs" signature moved here so
-/// it doesn't render on every run), wallpaper-bear warm brown ($1). The
-/// wordmark under her went: the OS line beside her already says kumaOS,
-/// and the bear speaks for herself. Identity you invoke: fastfetch is
-/// baked but nothing runs it at shell startup.
-pub(crate) const FASTFETCH_LOGO: &str = r#"$1 .--.              .--.
-$1: (\ ". _......_ ." /) :
-$1 '.    `        `    .'
-$1  /'   _        _   `\
-$1 /     0}      {0     \
-$1|       /      \       |
-$1|     /'        `\     |
-$1 \   | .  .==.  . |   /
-$1  '._ \.' \__/ './ _.'
-$1  /  ``'._-''-_.'``  \
-$1          `--`
-"#;
+/// The website's icon, a cream k on a green rounded square, drawn in
+/// half-block characters with 24-bit color: 24 columns by 12 lines.
+/// `scripts/fastfetch-logo.py` regenerates it from site/images/icon.png.
+/// Identity you invoke: fastfetch is baked but nothing runs it at shell
+/// startup.
+pub(crate) const FASTFETCH_LOGO: &str = include_str!("../../assets/fastfetch-logo.ansi");
 
 /// System-wide default via XDG_CONFIG_DIRS; a user config in
 /// ~/.config/fastfetch still wins, same as every other config here. Keys
@@ -3637,20 +3626,18 @@ $1          `--`
 /// names the codepoint (the penguin is the brands face, everything else
 /// free-solid): the terminal's fontconfig fallback resolves them from
 /// the fonts fontawesome-fonts-all already ships, so no font package
-/// joins the image for a fetch line — a tofu box means the terminal
-/// you're in isn't falling back. No kuma-owned lines: `kuma --version`
-/// answers in the CLI and the signer's state in `systemctl --user
-/// status`, and a card repeats neither. The padding top is the vertical
-/// centering — fastfetch has none, so the number carries the
-/// arithmetic: the info block runs ~20 lines, the bear 11, and
-/// (20 − 11) / 2 rounds to 4. Identity you invoke: nothing runs
-/// fastfetch at shell startup.
+/// joins the image for a fetch line. A tofu box means the terminal
+/// you're in isn't falling back. KUMA_FETCH writes the desktop and
+/// terminal lines, because fastfetch can't name kumaUI or Higuma. No
+/// line for kuma itself: the OS line already carries its version. The
+/// padding top is the vertical centering, since fastfetch has none: the
+/// info block runs 16 lines (17 while media plays) and the logo 12, so
+/// (16 - 12) / 2 = 2.
 pub(crate) const FASTFETCH_CONFIG: &str = r#"{
     "logo": {
-        "type": "file",
+        "type": "file-raw",
         "source": "/usr/lib/kuma/fastfetch-logo.txt",
-        "color": { "1": "38;2;226;190;146" },
-        "padding": { "top": 4, "right": 3 }
+        "padding": { "top": 2, "right": 3 }
     },
     "display": {
         "color": { "keys": "38;2;192;197;222" },
@@ -3659,25 +3646,75 @@ pub(crate) const FASTFETCH_CONFIG: &str = r#"{
     "modules": [
         "title",
         "separator",
-        { "type": "os", "key": "\uf17c" },
-        { "type": "kernel", "key": "\uf013" },
-        { "type": "uptime", "key": "\uf017" },
-        { "type": "packages", "key": "\uf1b3" },
+        { "type": "os", "key": "" },
+        { "type": "kernel", "key": "" },
+        { "type": "uptime", "key": "" },
+        { "type": "packages", "key": "", "format": "{all} ({rpm} rpm, {flatpak-all} flatpak, {brew-all} brew)" },
         "break",
-        { "type": "shell", "key": "\uf120" },
-        { "type": "wm", "key": "\uf2d0" },
-        { "type": "terminal", "key": "\uf2d2" },
+        { "type": "command", "key": "", "text": "/usr/libexec/kuma-fetch desktop" },
+        { "type": "command", "key": "", "text": "/usr/libexec/kuma-fetch terminal" },
+        { "type": "shell", "key": "" },
         "break",
-        { "type": "cpu", "key": "\uf2db" },
-        { "type": "gpu", "key": "\uf108" },
-        { "type": "memory", "key": "\uf538" },
-        { "type": "disk", "folders": "/var", "key": "\uf1c0" },
-        { "type": "battery", "key": "\uf240" },
-        { "type": "media", "key": "\uf001" },
-        "break",
-        "colors"
+        { "type": "cpu", "key": "" },
+        { "type": "gpu", "key": "" },
+        { "type": "memory", "key": "" },
+        { "type": "disk", "folders": "/var", "key": "" },
+        { "type": "battery", "key": "" },
+        { "type": "media", "key": "" }
     ]
 }
+"#;
+
+/// The desktop and terminal lines on fastfetch's card. fastfetch shows
+/// the window manager but not kumaUI, and names kumaUI's terminal by
+/// its program name, kuma-term, with no version. A line that prints
+/// nothing is left off the card.
+///
+/// The terminal is found the way fastfetch finds it, by walking up from
+/// the caller past shells and fastfetch. Asking a nested fastfetch
+/// doesn't work: it finds the outer fastfetch. Other terminals show
+/// their program name.
+pub(crate) const KUMA_FETCH: &str = r#"#!/usr/bin/bash
+# Generated by kuma. The desktop and terminal lines for fastfetch's card.
+set -uo pipefail
+case "${1:-}" in
+desktop)
+    wm=$(fastfetch -c none -s wm --pipe true -l none 2>/dev/null | sed -n '1s/^[^:]*: //p')
+    wm=${wm% (Wayland)}
+    ui=$(kuma-shell --version 2>/dev/null | cut -d' ' -f2)
+    line=$wm
+    if [ -n "$ui" ]; then
+        line="kumaUI $ui${wm:+ on $wm}"
+    fi
+    if [ -n "$line" ]; then
+        echo "$line"
+    fi
+    ;;
+terminal)
+    pid=$PPID
+    while [ "$pid" -gt 1 ] && read -r name <"/proc/$pid/comm"; do
+        case $name in
+        sh | bash | dash | zsh | fish | ksh | mksh | tcsh | csh | nu | xonsh | elvish | fastfetch | kuma-fetch | sudo | su | doas | run0 | login) ;;
+        kuma-term)
+            version=$(kuma-term --version 2>/dev/null | cut -d' ' -f2)
+            echo "Higuma${version:+ $version}"
+            exit 0
+            ;;
+        *)
+            echo "$name"
+            exit 0
+            ;;
+        esac
+        stat=$(<"/proc/$pid/stat") || exit 0
+        stat=${stat##*) }
+        read -r _ pid _ <<<"$stat"
+    done
+    ;;
+*)
+    echo "usage: kuma-fetch desktop|terminal" >&2
+    exit 2
+    ;;
+esac
 "#;
 
 /// Theme files for the curated desktop. All system-wide (never /etc/skel):
@@ -5175,6 +5212,7 @@ fn greeter_seam(e: &mut Emitter<'_>) {
     e.stage("kuma-wallpaper.jpg", WALLPAPER);
     let greeter_check = e.stage("kuma-greeter-check", GREETER_CHECK);
     let launch = e.stage("kuma-launch", KUMA_LAUNCH);
+    let fetch = e.stage("kuma-fetch", KUMA_FETCH);
     // The VT escape hatch, on both desktop roads: logind's on-demand
     // VT console resolves through `autovt@.service`, and systemd 262
     // stopped shipping that alias — it became an `Alias=` in
@@ -5203,6 +5241,7 @@ fn greeter_seam(e: &mut Emitter<'_>) {
     // On both desktops, deliberately: the seam is the thing being
     // tested, and it is only a seam if it is not niri's.
     e.copy_exec(&launch, "/usr/libexec/kuma-launch");
+    e.copy_exec(&fetch, "/usr/libexec/kuma-fetch");
     for (entry, file) in seam::ENTRIES.iter().zip(&entries) {
         e.copy(file, &seam::path(entry));
     }

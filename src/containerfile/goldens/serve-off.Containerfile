@@ -173,6 +173,7 @@ RUN ln -sfn getty@.service /usr/lib/systemd/system/autovt@.service \
     && test "$(readlink /usr/lib/systemd/system/autovt@.service)" = getty@.service
 COPY --chmod=755 kuma-greeter-check /usr/lib/greenboot/check/required.d/50-kuma-greeter.sh
 COPY --chmod=755 kuma-launch /usr/libexec/kuma-launch
+COPY --chmod=755 kuma-fetch /usr/libexec/kuma-fetch
 COPY kuma-edit.desktop /usr/share/applications/kuma-edit.desktop
 COPY kuma-drift.desktop /usr/share/applications/kuma-drift.desktop
 COPY kuma-proposals.desktop /usr/share/applications/kuma-proposals.desktop

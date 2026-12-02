@@ -2588,6 +2588,106 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(dir.path().join("fastfetch-logo.txt").exists());
     }
 
+    /// The card is valid JSON, draws the logo as raw color, names kumaUI
+    /// and Higuma through the helper, and carries no palette swatches.
+    #[test]
+    fn the_fastfetch_card_has_the_k_logo_and_the_helper_lines() {
+        let card: serde_json::Value = serde_json::from_str(FASTFETCH_CONFIG).unwrap();
+        assert_eq!(card["logo"]["type"], "file-raw");
+        assert_eq!(card["logo"]["padding"]["top"], 2);
+        let modules = card["modules"].as_array().unwrap();
+        assert!(!modules.contains(&serde_json::json!("colors")));
+        let commands: Vec<_> = modules
+            .iter()
+            .filter(|m| m["type"] == "command")
+            .map(|m| m["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            commands,
+            ["/usr/libexec/kuma-fetch desktop", "/usr/libexec/kuma-fetch terminal"]
+        );
+        // 24 columns by 12 lines once the color codes are gone
+        let lines: Vec<String> = FASTFETCH_LOGO
+            .lines()
+            .map(|l| {
+                let mut plain = String::new();
+                let mut escape = false;
+                for c in l.chars() {
+                    match c {
+                        '\x1b' => escape = true,
+                        'm' if escape => escape = false,
+                        _ if escape => {}
+                        _ => plain.push(c),
+                    }
+                }
+                plain
+            })
+            .collect();
+        assert_eq!(lines.len(), 12);
+        assert!(lines.iter().all(|l| l.chars().count() == 24), "{lines:?}");
+        // both desktops get the helper beside the card
+        for desktop in ["niri", "cosmic"] {
+            let out = generate(&config(&format!(
+                "schema_version = 1\n[system]\ndesktop = \"{desktop}\"\n"
+            )));
+            assert!(
+                out.contains("COPY --chmod=755 kuma-fetch /usr/libexec/kuma-fetch\n"),
+                "{desktop}"
+            );
+        }
+    }
+
+    /// kumaUI goes in front of the window manager only where it is
+    /// installed, and Higuma is found by walking up to kuma-term.
+    #[test]
+    fn kuma_fetch_names_kumaui_and_higuma() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("kuma-fetch");
+        std::fs::write(&script, KUMA_FETCH).unwrap();
+        let stub = |dir: &Path, name: &str, body: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let with_ui = dir.path().join("with-ui");
+        let without_ui = dir.path().join("without-ui");
+        for bin in [&with_ui, &without_ui] {
+            stub(bin, "fastfetch", "echo 'WM: niri 26.04 (Wayland)'");
+            for tool in ["sed", "cut"] {
+                symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
+            }
+        }
+        stub(&with_ui, "kuma-shell", "echo 'kuma-shell 0.12.0 (gabc1234)'");
+        stub(&with_ui, "kuma-term", "echo 'kuma-term 0.6.1 (gabc1234)'");
+        let run = |path: &Path, arg: &str| {
+            let out = Command::new("/usr/bin/bash")
+                .arg(&script)
+                .arg(arg)
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run(&with_ui, "desktop"), "kumaUI 0.12.0 on niri 26.04\n");
+        assert_eq!(run(&without_ui, "desktop"), "niri 26.04\n");
+        // a bash started under the name kuma-term stands in for the
+        // terminal; the trailing `true` keeps it from exec'ing the helper
+        let fake_term = dir.path().join("kuma-term");
+        symlink("/usr/bin/bash", &fake_term).unwrap();
+        let out = Command::new(&fake_term)
+            .arg("-c")
+            .arg(format!("/usr/bin/bash {} terminal; true", script.display()))
+            .env("PATH", &with_ui)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "Higuma 0.6.1\n");
+        let usage = Command::new("/usr/bin/bash").arg(&script).arg("other").output().unwrap();
+        assert_eq!(usage.status.code(), Some(2));
+    }
+
     #[test]
     fn branding_names_the_release() {
         let out = generate(&config("schema_version = 1\n"));

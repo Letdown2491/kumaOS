@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Image
+
+- **fastfetch shows the kumaOS logo.** The website's k icon, drawn in color, replaces the bear. The card names kumaUI and its version beside the window manager, and calls kumaUI's terminal Higuma, with its version. The package counts fit on one line, and the color swatches at the bottom are gone. A fastfetch config in your home folder still wins.
+
 ## v45.9.0 (2026-12-01)
 
 Security fixes for `kuma run`, Homebrew, the nostr bunker and more. `kuma
