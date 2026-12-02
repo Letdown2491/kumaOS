@@ -5276,8 +5276,12 @@ fn user(e: &mut Emitter<'_>) {
     // Unconditional, like the Containerfile lines that copy them: the
     // converger has to be present in an image that declares no account,
     // because that is the image an installer writes /var/lib/kuma/user onto.
-    let keys_primary = config.user.as_ref().is_some_and(|user| !user.ssh_keys.is_empty());
-    let mut sshd_conf = None;
+    // The sshd conf is unconditional too. `kuma vm` hands its host key to
+    // whatever account the installer's answer names, and that key lands
+    // in /etc/kuma/keys at boot whether or not the declaration listed
+    // any; staged only for declared keys, sshd never read it (#148). The
+    // directory is root's and empty until kuma writes a key there.
+    let sshd_conf = e.stage("kuma-sshd-keys.conf", SSHD_KUMA_KEYS);
 
     // The additional accounts, one declaration file each: the same keys
     // as the primary's, the name carried by the file it lands in. They
@@ -5307,13 +5311,6 @@ fn user(e: &mut Emitter<'_>) {
             keys_others.push((name, e.stage(&format!("kuma-user-keys.{name}"), joined)));
         }
     }
-    // One sshd conf covers every account's key file: the
-    // AuthorizedKeysFile line serves /etc/kuma/keys/%u by name. Staged
-    // once, when any account carried keys at all.
-    if keys_primary || !keys_others.is_empty() {
-        sshd_conf = Some(e.stage("kuma-sshd-keys.conf", SSHD_KUMA_KEYS));
-    }
-
     e.raw("\n");
     e.copy_exec(&sync, "/usr/libexec/kuma-user-sync");
     e.copy(&sync_service, "/usr/lib/systemd/system/kuma-user-sync.service");
@@ -5333,9 +5330,9 @@ fn user(e: &mut Emitter<'_>) {
     for (name, keys) in &keys_others {
         e.copy(keys, &format!("/etc/kuma/keys/{name}"));
     }
-    if let Some(sshd_conf) = &sshd_conf {
-        e.copy(sshd_conf, "/etc/ssh/sshd_config.d/40-kuma-keys.conf");
-    }
+    // One sshd conf covers every account's key file: the
+    // AuthorizedKeysFile line serves /etc/kuma/keys/%u by name.
+    e.copy(&sshd_conf, "/etc/ssh/sshd_config.d/40-kuma-keys.conf");
 }
 
 /// The declared account's files: what the converger reads, and its keys.

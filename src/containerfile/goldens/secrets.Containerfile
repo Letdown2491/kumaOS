@@ -97,6 +97,7 @@ COPY --chmod=755 kuma-user-sync /usr/libexec/kuma-user-sync
 COPY kuma-user-sync.service /usr/lib/systemd/system/kuma-user-sync.service
 RUN systemctl enable kuma-user-sync.service
 COPY --chmod=600 kuma-user /usr/lib/kuma/user
+COPY kuma-sshd-keys.conf /etc/ssh/sshd_config.d/40-kuma-keys.conf
 
 COPY hostname /etc/hostname
 

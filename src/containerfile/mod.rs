@@ -3800,6 +3800,27 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(FLATPAK_SYNC_SCRIPT.contains(r#"xargs -r -d '\n' -a "$declared" flatpak install"#));
     }
 
+    /// `kuma vm` writes the host's key to /etc/kuma/keys at first boot
+    /// whatever the declaration says, so sshd has to read that folder in
+    /// every image, not only in one that lists keys (#148).
+    #[test]
+    fn every_image_serves_the_kuma_keys_folder() {
+        for declaration in [
+            "schema_version = 1\n",
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\n",
+            "schema_version = 1\n[user]\nname = \"mira\"\n",
+        ] {
+            let out = generate(&config(declaration));
+            assert!(
+                out.contains("COPY kuma-sshd-keys.conf /etc/ssh/sshd_config.d/40-kuma-keys.conf\n"),
+                "no sshd keys conf for: {declaration}"
+            );
+        }
+        assert!(
+            SSHD_KUMA_KEYS.contains("AuthorizedKeysFile .ssh/authorized_keys /etc/kuma/keys/%u")
+        );
+    }
+
     #[test]
     fn user_generates_boot_sync_not_build_time_useradd() {
         let out = generate(&config(

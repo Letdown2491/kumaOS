@@ -10,6 +10,10 @@
 
 - **The COSMIC desktop** ([#139](https://github.com/Letdown2491/kumaOS/issues/139)), announced in 45.9.0. Its example declaration and its build, CI and publish options are gone too. The niri image no longer carries `mate-polkit`, which only COSMIC used.
 
+### Fixed
+
+- **`kuma vm` lets you sign in with your SSH key again** ([#148](https://github.com/Letdown2491/kumaOS/issues/148)). The VM used to refuse the key unless your `kuma.toml` listed SSH keys, so only the password worked. Every image now has the sshd setting that reads kuma's key folder.
+
 ### Image
 
 - **fastfetch shows the kumaOS logo.** The website's k icon, drawn in color, replaces the bear. The card names kumaUI and its version beside the window manager, and calls kumaUI's terminal Higuma, with its version. The package counts fit on one line, and the color swatches at the bottom are gone. A fastfetch config in your home folder still wins.
