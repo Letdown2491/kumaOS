@@ -3964,6 +3964,8 @@ struct PlanView<'a> {
     to_file: bool,
     image: &'a str,
     local: bool,
+    /// Installed from the live media itself rather than pulled.
+    from_media: bool,
     updates: &'a str,
     encrypt: bool,
     /// The swapfile, if one was asked for, and what is worth saying
@@ -3993,7 +3995,13 @@ fn print_install_plan(view: &PlanView) {
     println!(
         "  image    {}  ({})",
         view.image,
-        if view.local { "in local storage" } else { "pulled when you confirm" }
+        if view.from_media {
+            "from this media"
+        } else if view.local {
+            "in local storage"
+        } else {
+            "pulled when you confirm"
+        }
     );
     println!("  updates  fetched from {} afterwards", view.updates);
     // Shown in full because none of it can be changed afterwards, and
@@ -5040,6 +5048,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             to_file,
             image,
             local,
+            from_media: carried.is_some(),
             updates,
             encrypt,
             swap: swap_view.clone(),

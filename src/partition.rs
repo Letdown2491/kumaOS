@@ -904,7 +904,7 @@ if [ -n "$carried" ]; then
         local digest
         digest=$(sha256sum "$1" | cut -d' ' -f1)
         mv "$1" "$restore/oci/blobs/sha256/$digest"
-        printf '%s %s' "$digest" "$(stat -c %s "$restore/oci/blobs/sha256/$digest")"
+        printf '%s %s\n' "$digest" "$(stat -c %s "$restore/oci/blobs/sha256/$digest")"
     }
     read -r layer layer_size < <(blob "$restore/layer.tar")
     sed "s/__DIFFID__/$layer/" "$carried/config.json" > "$restore/config.json"
@@ -1049,6 +1049,9 @@ mod tests {
         assert!(at("mount --bind \"$TMPDIR\" /var/tmp") < copy);
         assert!(copy < at("build -q -t "));
         assert!(script.contains("lowerdir=/run/rootfsbase,"));
+        // `read` fails on a line with no newline, and under `set -e` that
+        // ended the install with no message.
+        assert!(script.contains(r#"printf '%s %s\n' "$digest""#));
         assert!(script.contains(r#"containers-storage:[overlay@$store+/run/kuma-install]$source""#));
         assert!(script.contains(r#"if [ -n "$carried" ]; then"#));
         assert!(script.contains("transport=${4:-registry}"));
