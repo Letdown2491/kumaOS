@@ -95,7 +95,7 @@ and other hardware. If you need to reinstall, you can
 <a href="backups.html#restore-your-computer">restore your files from a backup</a>.</p>
 <h2 id="my-apps-are-missing-after-i-install">My apps are missing after I install</h2>
 <p>They’re probably still downloading. Run <code>kuma</code>. If it says <code>converging</code>,
-give it time. If it doesn’t, check your internet connection, then run:</p>
+give it time. If you installed without the internet, they download once you connect. If it doesn’t say <code>converging</code>, check your internet connection, then run:</p>
 <pre tabindex="0">kuma sync</pre>
 <h2 id="i-changed-kumatoml-but-nothing-happened">I changed kuma.toml, but nothing happened</h2>
 <ol>
@@ -115,6 +115,7 @@ to you, and nobody else can have permission to change it. To fix the
 permissions, run:</p>
 <pre tabindex="0">chmod go-w ~/.config/kuma/kuma.toml</pre>
 <h2 id="the-update-button-doesnt-work">The Update button doesn’t work</h2>
+<p>This section is about kumaOS 44.6.0 to 45.8.0. From 45.10.0, Kuma Updates on the bar installs both kinds of update.</p>
 <p>From kumaOS 44.6.0 to 45.8.0, <code>kuma build</code>, <code>kuma update</code> and the Update
 button don’t work with the copy of kuma that comes with niri. If
 <code>kuma build</code> says <code>it is not beside the running kuma</code>, this is why.</p>

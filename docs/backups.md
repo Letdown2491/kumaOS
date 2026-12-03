@@ -205,7 +205,7 @@ checks that the file has the right settings, not whether they work.
 4. Start the installer. Replace `/dev/nvme0n1` with your disk:
 
    ```console
-   $ sudo kuma install --disk /dev/nvme0n1 --restore recovery.env
+   $ kuma install --disk /dev/nvme0n1 --restore recovery.env
    ```
 
 5. Answer the questions. **Use the same username as before,** so that

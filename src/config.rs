@@ -2139,7 +2139,7 @@ pub(crate) mod tests {
         ("kuma backup", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("sudo kuma backup --list", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("sudo kuma backup --restore /var/home/me/Documents/notes.txt", Proof::Unexecuted("the dead-disk lap restores a whole home, not one path")),
-        ("sudo kuma install --disk /dev/nvme0n1 --restore recovery.env", Proof::Runs("scripts/smoke.sh", "restore_args=(--restore \"$restore\")")),
+        ("kuma install --disk /dev/nvme0n1 --restore recovery.env", Proof::Runs("scripts/smoke.sh", "restore_args=(--restore \"$restore\")")),
         ("journalctl -b -u kuma-restore.service", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("echo host=old-name | sudo tee /var/lib/kuma/restore-request", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("sudo systemctl start kuma-backup.service", Proof::Unexecuted("not a kuma command; nothing here runs it")),

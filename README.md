@@ -24,7 +24,7 @@ anything you can't lose before you install it.
 
 ## Install it
 
-Download the installer (about 2 GB):
+Download the installer (about 1.9 GB):
 
 ```console
 $ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso

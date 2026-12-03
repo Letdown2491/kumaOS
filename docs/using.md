@@ -208,6 +208,8 @@ depends on where your current system came from:
 `kuma update --yes` always builds a system on your computer, so it takes
 longer. It uses your `kuma.toml` if you have one.
 
+You can also click **Kuma Updates** on the bar. It shows both kinds of update, with a button for each, and asks for your password before it installs. The rest of this section uses the terminal.
+
 To see if there's a new version of kumaOS:
 
 ```console

@@ -126,7 +126,7 @@ If you turned on encryption, type your passphrase. Then sign in with the
 username and password you chose.
 
 Your apps download in the background, about 1 GB in total. This can take
-several minutes, so some apps might not show up right away. To see how
+several minutes, so some apps might not show up right away. If you installed without the internet, they start once you connect. To see how
 it's going, open a terminal and run:
 
 ```console

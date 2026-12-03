@@ -60,6 +60,8 @@ you make to your displays are in `~/.config/niri/local.kdl`. You can put
 your own niri settings there too. System updates don't change either
 file.
 
+If you change a display's mode, scale or rotation, or turn a display off, and can't see the screen anymore, wait 15 seconds. The change is undone unless you keep it.
+
 ### Signing in with a fingerprint
 
 First, save a fingerprint by running `fprintd-enroll` in a terminal. On
@@ -75,6 +77,8 @@ to open your saved passwords.
 By default, the screen locks after 15 minutes and turns off a minute
 later. It also locks before the computer goes to sleep. You can change
 this in settings. `kuma doctor` checks that locking works.
+
+To stop the screen locking for a while, turn on **Keep awake** in quick settings. Choose 1 hour, 2 hours, or until you turn it off. Locking the screen turns it off again.
 
 If the desktop stops working, kumaOS restarts it. If it isn't running
 when the computer is about to sleep, **kumaOS signs you out instead, and

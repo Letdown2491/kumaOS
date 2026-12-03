@@ -29,7 +29,7 @@ and other hardware. If you need to reinstall, you can
 ## My apps are missing after I install
 
 They're probably still downloading. Run `kuma`. If it says `converging`,
-give it time. If it doesn't, check your internet connection, then run:
+give it time. If you installed without the internet, they download once you connect. If it doesn't say `converging`, check your internet connection, then run:
 
 ```console
 $ kuma sync
@@ -65,6 +65,8 @@ $ chmod go-w ~/.config/kuma/kuma.toml
 ```
 
 ## The Update button doesn't work
+
+This section is about kumaOS 44.6.0 to 45.8.0. From 45.10.0, Kuma Updates on the bar installs both kinds of update.
 
 From kumaOS 44.6.0 to 45.8.0, `kuma build`, `kuma update` and the Update
 button don't work with the copy of kuma that comes with niri. If
