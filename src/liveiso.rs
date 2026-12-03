@@ -159,11 +159,18 @@ pub fn restore_lists(diff: &serde_json::Value) -> anyhow::Result<(Vec<u8>, Vec<u
 }
 
 /// The image's OCI config as the rebuilt image's: one layer, whose
-/// digest the installer writes over `__DIFFID__`, no history to match the
-/// layers it no longer has, and no ostree labels naming them.
+/// digest the installer writes over `__DIFFID__`, one history entry for
+/// it (bootc refuses an image with fewer entries than layers: "Truncated
+/// history"), and no ostree labels naming the layers it no longer has.
 pub fn restore_config(mut config: serde_json::Value) -> serde_json::Value {
     if let Some(object) = config.as_object_mut() {
-        object.remove("history");
+        let created = object.get("created").cloned().unwrap_or(serde_json::Value::Null);
+        let mut entry =
+            serde_json::json!({"created_by": "kuma: the image, rebuilt from live media"});
+        if !created.is_null() {
+            entry["created"] = created;
+        }
+        object.insert("history".into(), serde_json::json!([entry]));
         object.insert(
             "rootfs".into(),
             serde_json::json!({"type": "layers", "diff_ids": ["sha256:__DIFFID__"]}),
@@ -734,7 +741,8 @@ mod tests {
             "history": [{}, {}],
         }));
         assert_eq!(config["rootfs"]["diff_ids"], serde_json::json!(["sha256:__DIFFID__"]));
-        assert!(config.get("history").is_none());
+        assert_eq!(config["history"].as_array().unwrap().len(), 1);
+        assert!(config["history"][0].get("empty_layer").is_none());
         let labels = config["config"]["Labels"].as_object().unwrap();
         assert_eq!(labels.len(), 2);
         assert_eq!(labels["containers.bootc"], "1");
