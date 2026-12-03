@@ -4396,11 +4396,134 @@ PROBE
     kill $qemu 2>/dev/null || true
     wait $qemu 2>/dev/null || true
     trap - EXIT
+
+    smoke_iso_offline_install "$dir" "$iso" "$ovmf_code" "$ovmf_vars"
+
     if [ $KEEP -eq 0 ]; then
-        rm -rf "$dir/vars.fd" "$sock"
+        rm -rf "$dir/vars.fd" "$sock" "$dir/disk.raw" "$dir"/install-vars.fd "$dir"/*.sock
     else
         echo "   .. ISO kept at $iso"
     fi
+}
+
+# The ISO's other promise (#134): it installs with no network, from the
+# live root and the restore pack beside it, and the machine it makes
+# boots. Two VMs, both with no network device at all: the live session
+# installing onto a blank disk, then that disk on its own.
+#
+# A separate live boot from the one above, because that one has a
+# network and checks for failed units, and offline the Homebrew setup
+# unit fails by design.
+smoke_iso_offline_install() {
+    local dir=$1 iso=$2 ovmf_code=$3 ovmf_vars=$4
+    local raw="$dir/disk.raw" sock="$dir/install.sock" log="$dir/install-console.log"
+    local blog="$dir/installed-console.log"
+    rm -f "$raw" "$sock" "$log" "$blog"
+    truncate -s 24G "$raw"
+    cp "$ovmf_vars" "$dir/install-vars.fd"
+
+    qemu-system-x86_64 \
+        -enable-kvm -cpu host -smp 4 -m 8192 \
+        -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
+        -drive "if=pflash,format=raw,file=$dir/install-vars.fd" \
+        -device qemu-xhci \
+        -drive "file=$iso,format=raw,if=none,id=stick,readonly=on" \
+        -device usb-storage,drive=stick,bootindex=0 \
+        -drive "file=$raw,format=raw,if=none,id=target" \
+        -device virtio-blk-pci,drive=target,bootindex=1 \
+        -nic none \
+        -device "$QEMU_VGA" -display "$QEMU_DISPLAY_ARG" \
+        -chardev "socket,id=kumacon,path=$sock,server=on,wait=off,logfile=$dir/install-serial.log" \
+        -serial chardev:kumacon \
+        >"$dir/install-qemu.log" 2>&1 &
+    local qemu=$!
+    # shellcheck disable=SC2064
+    trap "kill $qemu 2>/dev/null || true" EXIT
+    local waited=0
+    while [ ! -S "$sock" ]; do
+        kill -0 "$qemu" 2>/dev/null || { tail -5 "$dir/install-qemu.log"; bad "qemu exited before it opened a console"; }
+        [ "$waited" -lt 60 ] || bad "qemu never created $sock"
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    # Quoted for the same reasons as the probe above. The install's own
+    # output goes to a file and only its tail comes back, so a failure
+    # still explains itself in the transcript. After it, the boot entry
+    # gets a serial console, so the second VM's boot can be watched.
+    #
+    # Sent as one line. The whole script is typed at once, and sudo
+    # takes the lines still waiting at the terminal and hands them to its
+    # command, so nothing after the first sudo ran and the session waited
+    # out its deadline. A line is read whole before any of it runs, so
+    # one line leaves nothing waiting.
+    local install
+    install=$(cat <<'INSTALL'
+p=KUMA_ISOI
+printf '%s\n%s\n' smoke-password smoke-password | kuma install --disk /dev/vda --user smoketest --hostname isotest --yes >/tmp/install.log 2>&1
+echo "${p}_RC=$?"
+tail -15 /tmp/install.log
+echo "${p}_MEDIA=$(grep -c 'from this media' /tmp/install.log)"
+sudo mkdir -p /mnt/root /mnt/boot </dev/null
+sudo mount -o subvol=root /dev/vda3 /mnt/root </dev/null && echo "${p}_ORIGIN=$(sudo cat /mnt/root/ostree/deploy/*/deploy/*.origin </dev/null | grep -o 'containers-storage:[^ ]*' | head -1)"
+sudo umount /mnt/root </dev/null
+sudo mount /dev/vda2 /mnt/boot </dev/null && sudo sed -i 's/^options .*/& console=ttyS0,115200/' /mnt/boot/loader/entries/*.conf </dev/null && echo "${p}_CONSOLE=added"
+sudo umount /mnt/boot </dev/null
+INSTALL
+)
+    install=$(printf '%s\n' "$install" | paste -sd ';' -)
+
+    echo "   .. installing from the ISO with no network"
+    local out
+    if ! out=$(python3 scripts/console-session.py "$sock" liveuser "$install" 2400 2>&1); then
+        printf '%s\n' "$out" >"$log"
+        printf '%s\n' "$out" | tail -30
+        bad "the offline install never finished (see $log)"
+    fi
+    printf '%s\n' "$out" >"$log"
+    out=$(printf '%s' "$out" | tr -d '\r')
+    kill $qemu 2>/dev/null || true
+    wait $qemu 2>/dev/null || true
+
+    local value
+    value=$(printf '%s\n' "$out" | grep -o 'KUMA_ISOI_RC=[0-9]*' | tail -1 | cut -d= -f2)
+    [ "$value" = 0 ] || { printf '%s\n' "$out" | tail -25; bad "kuma install on the ISO failed with no network (status ${value:-none}; see $log)"; }
+    value=$(printf '%s\n' "$out" | grep -o 'KUMA_ISOI_MEDIA=[0-9]*' | tail -1 | cut -d= -f2)
+    [ "${value:-0}" -gt 0 ] || bad "the install did not say it installed from the media"
+    ok "installed from the ISO with no network"
+    value=$(printf '%s\n' "$out" | grep -o 'KUMA_ISOI_ORIGIN=[^ ]*' | tail -1 | cut -d= -f2)
+    [ -n "$value" ] || bad "the installed machine's origin is not local storage, so it would not update like a local build"
+    ok "the installed machine updates like a local build ($value)"
+    printf '%s\n' "$out" | grep -q 'KUMA_ISOI_CONSOLE=added' \
+        || bad "could not add a serial console to the installed boot entry"
+
+    # The installed disk alone, still with no network: the restored image
+    # and its rebuilt initramfs have to boot to a login prompt.
+    echo "   .. booting the installed disk with no network"
+    qemu-system-x86_64 \
+        -enable-kvm -cpu host -smp 4 -m 8192 \
+        -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
+        -drive "if=pflash,format=raw,file=$dir/install-vars.fd" \
+        -drive "file=$raw,format=raw,if=virtio" \
+        -nic none \
+        -device "$QEMU_VGA" -display "$QEMU_DISPLAY_ARG" \
+        -chardev "socket,id=kumacon,path=$dir/installed.sock,server=on,wait=off,logfile=$blog" \
+        -serial chardev:kumacon \
+        >"$dir/installed-qemu.log" 2>&1 &
+    qemu=$!
+    # shellcheck disable=SC2064
+    trap "kill $qemu 2>/dev/null || true" EXIT
+    waited=0
+    until grep -qa 'isotest login:' "$blog" 2>/dev/null; do
+        kill -0 "$qemu" 2>/dev/null || { tail -20 "$blog" 2>/dev/null; bad "the installed machine's VM died before a login prompt"; }
+        [ "$waited" -lt 600 ] || { tail -30 "$blog" 2>/dev/null; bad "the installed machine never reached a login prompt (see $blog)"; }
+        sleep 2
+        waited=$((waited + 2))
+    done
+    ok "the installed machine boots with no network"
+    kill $qemu 2>/dev/null || true
+    wait $qemu 2>/dev/null || true
+    trap - EXIT
 }
 
 # --- stage: boot -------------------------------------------------------
