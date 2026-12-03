@@ -2468,10 +2468,16 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
     // the same resolution update --check uses, for the same reason
     // (the dispatch arm already resolved the path).
     let config = Config::load(config_path)?;
-    let status = host_output(&["sudo", "bootc", "status", "--format", "json"])
-        .context("cannot read bootc status (is this a bootc machine?)")?;
-    let deps = deployment::Deployments::from_status_json(
-        &serde_json::from_str(&status).context("cannot parse bootc status")?,
+    // rpm-ostree, not bootc: `bootc status` needs root, and `--check` is
+    // asked by a normal user with no terminal (the desktop's updates
+    // panel, every few hours). With no terminal, sudo still asks PAM,
+    // and each ask counts as a failed login (#150). rpm-ostree answers
+    // anyone, with the same deployment, digest and version, so every
+    // form of the verb reads it the same way.
+    let status = host_output(&["rpm-ostree", "status", "--json"])
+        .context("cannot read what this machine runs from rpm-ostree status")?;
+    let deps = deployment::Deployments::from_rpm_ostree_json(
+        &serde_json::from_str(&status).context("cannot parse rpm-ostree status")?,
     );
     match upgrade_lane(config.system.desktop, &deps.booted) {
         UpgradeLane::Headless => bail!(
@@ -2611,15 +2617,11 @@ fn upgrade_check(
     // signatures, so this only reports. The download that would be
     // installed is what gets checked.
     // Bounded like the delta lane's read: a registry that accepts the
-    // connection and stalls must not hold `--check` forever.
-    let raw = host_output(&[
-        "sudo",
-        "timeout",
-        "60",
-        "skopeo",
-        "inspect",
-        &format!("docker://{origin}"),
-    ])?;
+    // connection and stalls must not hold `--check` forever. Run as the
+    // user, never through sudo, for the same reason the deployment is
+    // read from rpm-ostree (#150): the release image is public, so
+    // reading it needs no credentials.
+    let raw = host_output(&["timeout", "60", "skopeo", "inspect", &format!("docker://{origin}")])?;
     let inspect: serde_json::Value =
         serde_json::from_str(raw.trim()).context("skopeo inspect returned nothing readable")?;
     let digest = inspect

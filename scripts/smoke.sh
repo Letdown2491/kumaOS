@@ -1403,6 +1403,21 @@ smoke_published() {
     # otherwise land in the output being parsed.
     gsudo() { guest "sudo -S -p '' $*" <<<"$pass"; }
 
+    # `kuma upgrade --check` the way the desktop's updates panel runs it
+    # (#150): as the user, with no terminal, never through sudo. Without
+    # a terminal sudo still asks PAM, and faillock counts each ask as a
+    # failed login, so the probe also reads the user's faillock record,
+    # cleared first. Arguments are extra environment for the check.
+    user_check() {
+        local out=$1; shift
+        gsudo "faillock --user $user --reset" || bad "could not clear $user's faillock record"
+        guest "setsid env $* kuma upgrade --check --json </dev/null 2>/tmp/kuma-user-check.err" >"$out" \
+            || { guest "cat /tmp/kuma-user-check.err" || true; bad "kuma upgrade --check failed as $user with no terminal"; }
+        local failed
+        failed=$(gsudo "faillock --user $user" | grep -c '^[0-9]') || true
+        [ "$failed" = 0 ] || bad "kuma upgrade --check as $user left $failed failed logins"
+    }
+
     # One ssh hop into a machine that has just booted or just resumed is
     # this stage's one flaky thing. The plain hibernate cycle learned it
     # as "Run 12" and retries its post-resume /proc/uptime read by hand;
@@ -3259,6 +3274,13 @@ assert d["current"] is False, d
 assert d["release"]["digest"], d' "$dir/upgrade-fetch-check.json" \
             || bad "the check did not report the fetch lane and a newer release"
         ok "kuma upgrade --check reports the fetch lane and a newer release"
+        user_check "$dir/upgrade-fetch-check-user.json"
+        python3 -c 'import json,sys
+user, root = (json.load(open(p)) for p in sys.argv[1:])
+for key in ("lane", "running", "release", "status"):
+    assert user[key] == root[key], (key, user, root)' "$dir/upgrade-fetch-check-user.json" "$dir/upgrade-fetch-check.json" \
+            || bad "the check as $user with no terminal answered differently from root's"
+        ok "the check as $user, with no terminal, answers like root's and counts no failed login"
 
         echo "   .. upgrading to $UPGRADE_TO (pulling inside the guest)"
         # Captured, not discarded: a three-second failure says nothing on
@@ -3555,6 +3577,13 @@ assert d["release"]["digest"], d' "$dir/upgrade-check.json" ||
     want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"]["digest"])' \
         "$dir/upgrade-check.json")
     ok "the check reports a newer release ($want)"
+    user_check "$dir/upgrade-check-user.json" "KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma"
+    python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+assert d["lane"] == "delta", d
+assert d["release"]["digest"] == sys.argv[2], d' "$dir/upgrade-check-user.json" "$want" \
+        || bad "the delta lane's check as $user with no terminal did not see the release"
+    ok "the delta lane's check as $user, with no terminal, sees the release and counts no failed login"
 
     gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
         >"$dir/upgrade-yes.json" \

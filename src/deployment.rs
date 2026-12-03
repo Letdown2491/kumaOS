@@ -6,6 +6,12 @@
 //! once: the field read as working, because null is also what a local
 //! image without a digest looks like. The slots are parsed here, once,
 //! and the walkers read the fields.
+//!
+//! `bootc status` refuses to run without root, so a read-only question
+//! asked by a normal user (`kuma upgrade --check`, which the desktop's
+//! updates panel runs in the background) reads `rpm-ostree status
+//! --json` instead, which answers anyone. Both parse into the same
+//! slots.
 
 /// One bootable system on the machine, in the shape bootc reports it.
 pub(crate) struct Slot {
@@ -61,6 +67,66 @@ impl Deployments {
     }
 }
 
+impl Deployments {
+    /// The same slots from `rpm-ostree status --json`. Its deployments
+    /// are a list in boot order with `booted` and `staged` flags; the
+    /// rollback is the first deployment after the booted one that is not
+    /// staged, which is the one `bootc rollback` lands on.
+    pub fn from_rpm_ostree_json(json: &serde_json::Value) -> Deployments {
+        let list: &[serde_json::Value] =
+            json.get("deployments").and_then(|d| d.as_array()).map_or(&[], Vec::as_slice);
+        let flag =
+            |d: &serde_json::Value, name: &str| d.get(name).and_then(|v| v.as_bool()) == Some(true);
+        let one = |d: &serde_json::Value| {
+            let field = |name: &str| d.get(name).and_then(|v| v.as_str()).map(str::to_string);
+            let (transport, image) =
+                match field("container-image-reference").as_deref().and_then(image_reference) {
+                    Some((transport, image)) => (Some(transport), Some(image)),
+                    None => (None, None),
+                };
+            Slot {
+                image,
+                digest: field("container-image-reference-digest"),
+                // rpm-ostree reports the commit time in seconds, and
+                // nothing that reads this document grades staleness.
+                timestamp: None,
+                transport,
+                version: field("version"),
+            }
+        };
+        let booted_at = list.iter().position(|d| flag(d, "booted"));
+        Deployments {
+            booted: one(booted_at.map_or(&serde_json::Value::Null, |i| &list[i])),
+            staged: list.iter().find(|d| flag(d, "staged")).map(one),
+            rollback: booted_at
+                .and_then(|i| list[i + 1..].iter().find(|d| !flag(d, "staged")).map(one)),
+        }
+    }
+}
+
+/// An ostree container reference split into the transport and image
+/// bootc reports: `ostree-unverified-registry:ghcr.io/x/kuma:niri` is
+/// (`registry`, `ghcr.io/x/kuma:niri`), and
+/// `ostree-unverified-image:containers-storage:localhost/kuma:latest` is
+/// (`containers-storage`, `localhost/kuma:latest`). The signed and
+/// remote forms carry the same tail after their own prefix.
+fn image_reference(reference: &str) -> Option<(String, String)> {
+    let registry = |image: &str| Some(("registry".to_string(), image.to_string()));
+    let (kind, rest) = reference.split_once(':')?;
+    let tail = match kind {
+        "ostree-unverified-image" | "ostree-image-signed" => rest,
+        "ostree-unverified-registry" => return registry(rest),
+        // ostree-remote-*:<remote>:<tail>
+        "ostree-remote-image" => rest.split_once(':')?.1,
+        "ostree-remote-registry" => return registry(rest.split_once(':')?.1),
+        _ => return None,
+    };
+    match tail.split_once(':')? {
+        ("docker", image) => registry(image.trim_start_matches("//")),
+        (transport, image) => Some((transport.to_string(), image.to_string())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +179,60 @@ mod tests {
     fn a_null_slot_is_absent() {
         let deps = Deployments::from_status_json(&status());
         assert!(deps.staged.is_none());
+    }
+
+    /// rpm-ostree's answer, which a normal user can read, gives the same
+    /// slots bootc's does: the booted deployment's image, transport,
+    /// digest and version, the staged one, and the rollback after the
+    /// booted one. The document is the shape rpm-ostree writes, trimmed.
+    #[test]
+    fn rpm_ostree_status_reads_into_the_same_slots() {
+        let doc = serde_json::json!({"deployments": [
+            {"staged": true, "booted": false,
+             "container-image-reference": "ostree-unverified-registry:ghcr.io/letdown2491/kuma:niri",
+             "container-image-reference-digest": "sha256:staged", "version": "45.10.0"},
+            {"staged": false, "booted": true,
+             "container-image-reference":
+                 "ostree-unverified-image:containers-storage:localhost/kuma:latest",
+             "container-image-reference-digest": "sha256:booted", "version": "45.9.0"},
+            {"staged": false, "booted": false,
+             "container-image-reference": "ostree-image-signed:docker://ghcr.io/letdown2491/kuma:niri",
+             "container-image-reference-digest": "sha256:rollback", "version": "45.8.0"},
+        ]});
+        let deps = Deployments::from_rpm_ostree_json(&doc);
+        assert_eq!(deps.booted.image.as_deref(), Some("localhost/kuma:latest"));
+        assert_eq!(deps.booted.transport.as_deref(), Some("containers-storage"));
+        assert_eq!(deps.booted.digest.as_deref(), Some("sha256:booted"));
+        assert_eq!(deps.booted.version.as_deref(), Some("45.9.0"));
+        let staged = deps.staged.expect("the staged deployment");
+        assert_eq!(staged.image.as_deref(), Some("ghcr.io/letdown2491/kuma:niri"));
+        assert_eq!(staged.transport.as_deref(), Some("registry"));
+        let rollback = deps.rollback.expect("the rollback");
+        assert_eq!(rollback.image.as_deref(), Some("ghcr.io/letdown2491/kuma:niri"));
+        assert_eq!(rollback.transport.as_deref(), Some("registry"));
+        assert_eq!(rollback.digest.as_deref(), Some("sha256:rollback"));
+        // No deployments at all reads as an empty machine, as bootc's does.
+        let empty = Deployments::from_rpm_ostree_json(&serde_json::json!({}));
+        assert!(empty.booted.image.is_none());
+        assert!(empty.staged.is_none() && empty.rollback.is_none());
+    }
+
+    /// Every reference form ostree writes splits into what bootc reports.
+    #[test]
+    fn ostree_references_split_into_transport_and_image() {
+        let split = |r: &str| image_reference(r).map(|(t, i)| format!("{t} {i}"));
+        let registry = Some("registry ghcr.io/x/kuma:niri".to_string());
+        assert_eq!(split("ostree-unverified-registry:ghcr.io/x/kuma:niri"), registry);
+        assert_eq!(split("ostree-image-signed:docker://ghcr.io/x/kuma:niri"), registry);
+        assert_eq!(split("ostree-unverified-image:docker://ghcr.io/x/kuma:niri"), registry);
+        assert_eq!(
+            split("ostree-unverified-image:containers-storage:localhost/kuma:latest").as_deref(),
+            Some("containers-storage localhost/kuma:latest"),
+        );
+        let fedora = Some("registry quay.io/f/f:45".to_string());
+        assert_eq!(split("ostree-remote-registry:fedora:quay.io/f/f:45"), fedora);
+        assert_eq!(split("ostree-remote-image:fedora:docker://quay.io/f/f:45"), fedora);
+        assert_eq!(split("not-a-reference"), None);
     }
 
     /// Missing sections read as absent too — a non-bootc machine's

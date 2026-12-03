@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- **`kuma upgrade --check` no longer needs `sudo`** ([#150](https://github.com/Letdown2491/kumaOS/issues/150)). It asked for your password, and with no terminal, the way the desktop's Kuma Updates panel runs it, `sudo` failed and still counted a failed login. The check now reads what the computer runs from `rpm-ostree` and asks the registry as you. `kuma upgrade --yes` still asks for your password.
 - **`kuma update` no longer warns that it cannot write `/usr/lib/kuma/kuma.lock`.** Without a `kuma.toml` of your own, the lock now goes in `~/.local/state/kuma`, so the next update can show which packages changed.
 - **`kuma vm` lets you sign in with your SSH key again** ([#148](https://github.com/Letdown2491/kumaOS/issues/148)). The VM used to refuse the key unless your `kuma.toml` listed SSH keys, so only the password worked. Every image now has the sshd setting that reads kuma's key folder.
 
