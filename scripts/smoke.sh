@@ -4294,6 +4294,10 @@ smoke_iso() {
     # UEFI only, deliberately: the ISO carries an EFI System Partition and
     # no BIOS boot image, so a firmware-less qemu silently falls through
     # to "no bootable device" and looks like a broken ISO.
+    #
+    # Attached as a USB stick, which is how people boot it, rather than as
+    # a CD: the CD path goes through the firmware's El Torito handling,
+    # which a USB stick never uses.
     local ovmf ovmf_code ovmf_vars
     ovmf=$(find_ovmf) \
         || bad "no OVMF firmware found; the ISO is UEFI-only (install edk2-ovmf or ovmf)"
@@ -4305,7 +4309,9 @@ smoke_iso() {
         -enable-kvm -cpu host -smp 4 -m 8192 \
         -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
         -drive "if=pflash,format=raw,file=$dir/vars.fd" \
-        -cdrom "$iso" -boot d \
+        -device qemu-xhci \
+        -drive "file=$iso,format=raw,if=none,id=stick,readonly=on" \
+        -device usb-storage,drive=stick,bootindex=0 \
         -device "$QEMU_VGA" -display "$QEMU_DISPLAY_ARG" \
         -chardev "socket,id=kumacon,path=$sock,server=on,wait=off" -serial chardev:kumacon \
         >"$dir/qemu.log" 2>&1 &
