@@ -277,7 +277,7 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
-## 45.10.0
+## 45.10.0: December 3, 2026
 
 - If you use COSMIC, move to niri before you update. COSMIC is no longer supported, and [the release notes]({GH}/blob/main/CHANGELOG.md) have the steps.
 - The installer works with no internet. The desktop you try is the system you install, and it now includes the manuals and fonts it used to leave out.
