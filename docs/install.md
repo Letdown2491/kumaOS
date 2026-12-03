@@ -13,8 +13,7 @@ This guide takes you from a USB stick to your new desktop. If your computer alre
 - A disk of at least 16 GB. Use a bigger one if you can: your apps and
   files need room too.
 - A USB stick of at least 4 GB. Everything on it will be erased.
-- An internet connection. The installer downloads kumaOS, and your apps
-  download the first time you start it.
+- An internet connection, if you have one. With it, the installer downloads kumaOS, so your computer matches the release exactly. Without it, kumaOS installs from the USB stick, and its first update downloads the whole system. Your apps download the first time the new system is online.
 
 The installer uses the whole disk. It doesn't support RAID or LVM, and it
 can't add extra partitions. You can follow the plans for other disk
@@ -77,8 +76,7 @@ Windows logo:
 
 ## 3. Install it
 
-1. Connect to the internet. For Wi-Fi, click the network icon in the top
-   bar.
+1. Connect to the internet if you can. For Wi-Fi, click the network icon in the top bar.
 2. Press `Super + T` to open a terminal.
 3. Type this and press Enter:
 
@@ -115,9 +113,7 @@ disks first.** kuma can't check a disk that isn't connected. If it can't
 read a connected disk, it also stops. Follow the message it shows. Don't
 unplug a disk that's part of a Btrfs filesystem to get past it.
 
-The installer then downloads kumaOS and installs it. How long this takes
-depends on your internet connection. When it's done, restart and take out
-the USB stick.
+The installer then installs kumaOS. With internet, it downloads it, so a slow connection takes longer. Without, it installs from the USB stick. When it's done, restart and take out the USB stick.
 
 If your keyboard layout isn't in the list, pick one that is and use it to
 type your passphrase. After you install, run

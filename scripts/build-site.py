@@ -277,7 +277,15 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
-## 45.9.0
+## 45.10.0
+
+- If you use COSMIC, move to niri before you update. COSMIC is no longer supported, and [the release notes]({GH}/blob/main/CHANGELOG.md) have the steps.
+- The installer works with no internet. The desktop you try is the system you install, and it now includes the manuals and fonts it used to leave out.
+- The Kuma Updates panel can install new kumaOS releases, and shows them apart from Fedora updates. Checking for a release no longer asks for your password.
+- kumaUI is now version 0.13.0. Keep awake, in quick settings, stops the screen from locking, and a display change that leaves you without a picture is undone after 15 seconds.
+- Signing in to `kuma vm` with your SSH key works again.
+
+## 45.9.0: December 1, 2026
 
 - Security fixes for `kuma run`, Homebrew, the file manager, the Nostr signer and more. Read [the release notes]({GH}/blob/main/CHANGELOG.md) before you update, because some systems need extra steps.
 - You can install kumaOS on real disks again. The installer asks all its questions first, and nothing is erased until you type `erase`.

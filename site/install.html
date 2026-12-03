@@ -80,8 +80,7 @@ mode. Most computers from the last ten years can.</li>
 <li>A disk of at least 16 GB. Use a bigger one if you can: your apps and
 files need room too.</li>
 <li>A USB stick of at least 4 GB. Everything on it will be erased.</li>
-<li>An internet connection. The installer downloads kumaOS, and your apps
-download the first time you start it.</li>
+<li>An internet connection, if you have one. With it, the installer downloads kumaOS, so your computer matches the release exactly. Without it, kumaOS installs from the USB stick, and its first update downloads the whole system. Your apps download the first time the new system is online.</li>
 </ul>
 <p>The installer uses the whole disk. It doesn’t support RAID or LVM, and it
 can’t add extra partitions. You can follow the plans for other disk
@@ -123,8 +122,7 @@ Windows logo:</p>
 </tbody></table></div>
 <h2 id="3-install-it">3. Install it</h2>
 <ol>
-<li>Connect to the internet. For Wi-Fi, click the network icon in the top
-bar.</li>
+<li>Connect to the internet if you can. For Wi-Fi, click the network icon in the top bar.</li>
 <li>Press <code>Super + T</code> to open a terminal.</li>
 <li><p>Type this and press Enter:</p>
 <pre tabindex="0">kuma install</pre></li>
@@ -156,9 +154,7 @@ of your Btrfs filesystems use more than one disk, connect all of those
 disks first.</strong> kuma can’t check a disk that isn’t connected. If it can’t
 read a connected disk, it also stops. Follow the message it shows. Don’t
 unplug a disk that’s part of a Btrfs filesystem to get past it.</p>
-<p>The installer then downloads kumaOS and installs it. How long this takes
-depends on your internet connection. When it’s done, restart and take out
-the USB stick.</p>
+<p>The installer then installs kumaOS. With internet, it downloads it, so a slow connection takes longer. Without, it installs from the USB stick. When it’s done, restart and take out the USB stick.</p>
 <p>If your keyboard layout isn’t in the list, pick one that is and use it to
 type your passphrase. After you install, run
 <code>sudo kuma keymap apply &lt;layout&gt;</code> to use yours everywhere else. The

@@ -8,6 +8,7 @@ The installer works with no internet, the desktop's Kuma Updates panel can insta
 
 **Before you update:**
 
+- **Update in a terminal this time.** The desktop's Update button in 45.9.0 can't install a new release. Run `kuma upgrade --yes` and restart. From 45.10.0 on, the Kuma Updates panel can install releases itself.
 - **COSMIC is gone.** A `kuma.toml` with `desktop = "cosmic"` now stops with a message instead of building. Move to niri first, using [the tested steps](docs/desktops.md#move-from-cosmic-to-niri): change the desktop line, then `kuma build` and `kuma switch --yes` with the kuma you have. Your files, Flatpaks and Homebrew packages stay, and `kuma rollback --yes` takes you back. kuma never changes your desktop for you.
 - **`kuma iso` makes only the live installer.** The Anaconda installer it used to make is gone, without the usual release of notice: the live installer now does everything it did. Scripts that run `kuma iso --live` keep working.
 

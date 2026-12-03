@@ -45,8 +45,8 @@
 <div class="stack">
 <h1>Download kumaOS</h1>
 <p class="lead quiet">Put it on a USB stick, and you can try it before you install it.</p>
-<a class="button" href="https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64.iso">Download the installer</a>
-<p class="small quiet">About 1.8 GB. <a href="#usb">See what to do next</a></p>
+<a class="button" href="https://github.com/Letdown2491/kumaOS/releases/download/v45.10.0/kuma-x86_64.iso">Download the installer</a>
+<p class="small quiet">About 1.9 GB. <a href="#usb">See what to do next</a></p>
 </div>
 <div class="card gold light">
 <h2 class="medium">Back up your files first</h2>
@@ -63,8 +63,8 @@
 <a class="strong-link target" href="whats-new.html">See what’s new</a>
 </div>
 <dl class="facts">
-<div><dt>Version</dt><dd class="strong">45.9.0, based on Fedora 45</dd></div>
-<div><dt>Size</dt><dd class="strong">About 1.8 GB</dd></div>
+<div><dt>Version</dt><dd class="strong">45.10.0, based on Fedora 45</dd></div>
+<div><dt>Size</dt><dd class="strong">About 1.9 GB</dd></div>
 <div><dt>File</dt><dd class="strong">kuma-x86_64.iso</dd></div>
 </dl>
 </div>
@@ -77,7 +77,7 @@
 <div class="stack tight"><dt>Computer</dt><dd>A 64-bit Intel or AMD processor, and UEFI mode. Most computers from the last ten years have both.</dd></div>
 <div class="stack tight"><dt>Disk</dt><dd>At least 16 GB. Use a bigger one if you can, so there’s room for your apps and files.</dd></div>
 <div class="stack tight"><dt>USB stick</dt><dd>At least 4 GB.</dd></div>
-<div class="stack tight"><dt>Internet</dt><dd>The installer uses it to download kumaOS. Your apps download the first time you start the new system.</dd></div>
+<div class="stack tight"><dt>Internet</dt><dd>Recommended. With it, the installer downloads kumaOS, so your computer matches the release. Without it, kumaOS installs from the stick. Your apps download the first time the new system is online.</dd></div>
 </dl>
 <p class="measure"><strong>NVIDIA graphics cards:</strong> kumaOS uses the open source nouveau driver. We’ve only tested one card, a GTX 970. NVIDIA’s own driver isn’t included.</p>
 </div>
@@ -102,7 +102,7 @@
 <li class="two step">
 <h3>Install it</h3>
 <div class="stack measure">
-<p>Connect to the internet, then press Super + T to open a terminal. Super is usually the Windows key. Type this and press Enter:</p>
+<p>Connect to the internet if you can, then press Super + T to open a terminal. Super is usually the Windows key. Type this and press Enter:</p>
 <pre>kuma install</pre>
 <p>The installer shows you everything you chose before it starts. <strong>Nothing is erased until you type <code>erase</code>.</strong> Type anything else to cancel. When it’s done, restart and take out the stick.</p>
 </div>
@@ -114,7 +114,7 @@
 <section class="band light sky" id="check">
 <div class="wrap column">
 <h2>How to check the download</h2>
-<p class="measure">Install <a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>. Download the installer and its signature, <a href="https://github.com/Letdown2491/kumaOS/releases/download/v45.9.0/kuma-x86_64.iso.bundle">kuma-x86_64.iso.bundle</a>, into the same folder. On Linux or macOS, open a terminal in that folder and run:</p>
+<p class="measure">Install <a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a>. Download the installer and its signature, <a href="https://github.com/Letdown2491/kumaOS/releases/download/v45.10.0/kuma-x86_64.iso.bundle">kuma-x86_64.iso.bundle</a>, into the same folder. On Linux or macOS, open a terminal in that folder and run:</p>
 <pre>cosign verify-blob \
   --bundle kuma-x86_64.iso.bundle \
   --certificate-identity-regexp '^https://github.com/Letdown2491/kumaOS/\.github/workflows/release\.yml@refs/tags/' \
