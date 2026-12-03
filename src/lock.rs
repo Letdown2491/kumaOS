@@ -888,14 +888,14 @@ mod tests {
         assert_eq!(path_for(Path::new("kuma.toml")), Path::new("kuma.lock"));
         // The baked declaration's folder is read-only, so its lock goes
         // to the user's state folder instead.
-        let state = Path::new("/home/u/.local/state");
+        let state = Path::new("/home/me/.local/state");
         assert_eq!(
             path_in(Path::new(crate::state::BAKED_CONFIG), Some(state)),
-            Path::new("/home/u/.local/state/kuma/kuma.lock")
+            Path::new("/home/me/.local/state/kuma/kuma.lock")
         );
         assert_eq!(
-            path_in(Path::new("/home/u/.config/kuma/kuma.toml"), Some(state)),
-            Path::new("/home/u/.config/kuma/kuma.lock")
+            path_in(Path::new("/home/me/.config/kuma/kuma.toml"), Some(state)),
+            Path::new("/home/me/.config/kuma/kuma.lock")
         );
         assert_eq!(
             path_for(Path::new("examples/laptop.kuma.toml")),
