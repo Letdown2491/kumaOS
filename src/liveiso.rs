@@ -158,6 +158,23 @@ pub fn restore_lists(diff: &serde_json::Value) -> anyhow::Result<(Vec<u8>, Vec<u
     Ok((join(added), join(originals)))
 }
 
+/// The image's OCI config, from `podman image inspect`'s answer. It
+/// carries the same `config` section, architecture, OS and creation time
+/// that `skopeo inspect --config` reads, and the history and rootfs it
+/// lacks are what `restore_config` replaces anyway. skopeo can't read
+/// containers-storage on a host whose AppArmor blocks unprivileged user
+/// namespaces (Ubuntu, so every CI runner), and podman can.
+pub fn oci_config(inspect: &serde_json::Value) -> Option<serde_json::Value> {
+    let image = inspect.get(0).unwrap_or(inspect);
+    let field = |name: &str| image.get(name).filter(|v| !v.is_null()).cloned();
+    Some(serde_json::json!({
+        "created": field("Created")?,
+        "architecture": field("Architecture")?,
+        "os": field("Os")?,
+        "config": field("Config")?,
+    }))
+}
+
 /// The image's OCI config as the rebuilt image's: one layer, whose
 /// digest the installer writes over `__DIFFID__`, one history entry for
 /// it (bootc refuses an image with fewer entries than layers: "Truncated
@@ -728,6 +745,33 @@ mod tests {
 
     /// bootc reads ostree's labels as facts about the image's layers, and
     /// the rebuilt image has one layer, so they go. Everything else stays.
+    /// podman's answer becomes the OCI config skopeo would have read:
+    /// the config section as it is, and the image's platform and time.
+    #[test]
+    fn podman_inspect_becomes_the_oci_config() {
+        let inspect = serde_json::json!([{
+            "Id": "0123",
+            "Created": "2026-12-03T18:02:57Z",
+            "Architecture": "amd64",
+            "Os": "linux",
+            "Config": {"Env": ["PATH=/usr/bin"], "Cmd": ["/sbin/init"],
+                       "Labels": {"containers.bootc": "1"}},
+            "RootFS": {"Type": "layers", "Layers": ["sha256:aa"]},
+        }]);
+        assert_eq!(
+            super::oci_config(&inspect),
+            Some(serde_json::json!({
+                "created": "2026-12-03T18:02:57Z",
+                "architecture": "amd64",
+                "os": "linux",
+                "config": {"Env": ["PATH=/usr/bin"], "Cmd": ["/sbin/init"],
+                           "Labels": {"containers.bootc": "1"}},
+            }))
+        );
+        // An answer without a config is refused rather than packed.
+        assert_eq!(super::oci_config(&serde_json::json!([{"Os": "linux"}])), None);
+    }
+
     #[test]
     fn the_restore_config_describes_one_layer() {
         let config = super::restore_config(serde_json::json!({

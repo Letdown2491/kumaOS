@@ -5464,11 +5464,12 @@ fn build_restore_pack(tag: &str, pack: &Path, lists: &Path) -> Result<()> {
     let (added, originals) = liveiso::restore_lists(&diff)?;
     std::fs::write(lists.join("added"), added)?;
     std::fs::write(lists.join("originals"), originals)?;
-    let config =
-        host_output(&["skopeo", "inspect", "--config", &format!("containers-storage:{tag}")])
-            .with_context(|| format!("cannot read {tag}'s config"))?;
-    let config: serde_json::Value =
-        serde_json::from_str(&config).context("cannot read skopeo's answer")?;
+    let inspect = host_output(&["podman", "image", "inspect", tag])
+        .with_context(|| format!("cannot read {tag}'s config"))?;
+    let config = liveiso::oci_config(
+        &serde_json::from_str(&inspect).context("cannot read podman image inspect's answer")?,
+    )
+    .with_context(|| format!("podman image inspect gave no config for {tag}"))?;
     std::fs::write(
         lists.join("config.json"),
         serde_json::to_string(&liveiso::restore_config(config))?,
