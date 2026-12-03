@@ -24,6 +24,7 @@
 
 ### Image
 
+- **kumaUI is now 0.13.0.** The Kuma Updates panel can install new kumaOS releases, and lists them apart from Fedora updates. Keep awake, in quick settings, stops the screen from locking. A display change that could leave you without a picture is undone after 15 seconds unless you keep it. The password prompt for admin tasks no longer counts a fingerprint attempt as a wrong password. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.13.0
 - **fastfetch shows the kumaOS logo.** The website's k icon, drawn in color, replaces the bear. The card names kumaUI and its version beside the window manager, and calls kumaUI's terminal Higuma, with its version. The package counts fit on one line, and the color swatches at the bottom are gone. A fastfetch config in your home folder still wins.
 
 ## v45.9.0 (2026-12-01)
