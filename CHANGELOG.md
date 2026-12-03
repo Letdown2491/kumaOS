@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v45.10.0 (2026-12-03)
+
+The installer works with no internet, the desktop's Kuma Updates panel can install new releases, and COSMIC is gone.
+
 **Before you update:**
 
 - **COSMIC is gone.** A `kuma.toml` with `desktop = "cosmic"` now stops with a message instead of building. Move to niri first, using [the tested steps](docs/desktops.md#move-from-cosmic-to-niri): change the desktop line, then `kuma build` and `kuma switch --yes` with the kuma you have. Your files, Flatpaks and Homebrew packages stay, and `kuma rollback --yes` takes you back. kuma never changes your desktop for you.
