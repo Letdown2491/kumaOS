@@ -192,6 +192,8 @@ Only `kuma update` changes which base you use on purpose. `kuma upgrade`
 also records the kumaOS version it used. If you keep `kuma.toml` in Git,
 add `kuma.lock` too. Then `git diff kuma.lock` shows what changed.
 
+Without a `kuma.toml` of your own, kuma builds from the one your system was built from, and keeps `kuma.lock` in `~/.local/state/kuma`.
+
 `kuma update --check` shows what's likely to change. The real update can
 be a little different, because Fedora may need to add or remove other
 packages.

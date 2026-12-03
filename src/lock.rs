@@ -266,8 +266,27 @@ pub(crate) fn is_digest(value: &str) -> bool {
     }
 }
 
+///
+/// Except for the declaration baked into the image, which is read-only
+/// like the rest of /usr: a machine with no kuma.toml of its own builds
+/// from that one, and its lock goes in the user's state folder instead,
+/// which is created when the lock is first written. Without this,
+/// every `kuma update` on such a machine warned that it could not write
+/// /usr/lib/kuma/kuma.lock and had no lock to show what changed.
 pub fn path_for(config_path: &Path) -> PathBuf {
-    config_path.with_extension("lock")
+    let state_home = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    path_in(config_path, state_home.as_deref())
+}
+
+fn path_in(config_path: &Path, state_home: Option<&Path>) -> PathBuf {
+    match state_home {
+        Some(state) if config_path == Path::new(crate::state::BAKED_CONFIG) => {
+            state.join("kuma/kuma.lock")
+        }
+        _ => config_path.with_extension("lock"),
+    }
 }
 
 /// The lock beside a declaration, if there is a usable one. Four callers
@@ -867,6 +886,17 @@ mod tests {
     #[test]
     fn the_lock_sits_beside_its_declaration() {
         assert_eq!(path_for(Path::new("kuma.toml")), Path::new("kuma.lock"));
+        // The baked declaration's folder is read-only, so its lock goes
+        // to the user's state folder instead.
+        let state = Path::new("/home/u/.local/state");
+        assert_eq!(
+            path_in(Path::new(crate::state::BAKED_CONFIG), Some(state)),
+            Path::new("/home/u/.local/state/kuma/kuma.lock")
+        );
+        assert_eq!(
+            path_in(Path::new("/home/u/.config/kuma/kuma.toml"), Some(state)),
+            Path::new("/home/u/.config/kuma/kuma.lock")
+        );
         assert_eq!(
             path_for(Path::new("examples/laptop.kuma.toml")),
             Path::new("examples/laptop.kuma.lock")

@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- **`kuma update` no longer warns that it cannot write `/usr/lib/kuma/kuma.lock`.** Without a `kuma.toml` of your own, the lock now goes in `~/.local/state/kuma`, so the next update can show which packages changed.
 - **`kuma vm` lets you sign in with your SSH key again** ([#148](https://github.com/Letdown2491/kumaOS/issues/148)). The VM used to refuse the key unless your `kuma.toml` listed SSH keys, so only the password worked. Every image now has the sshd setting that reads kuma's key folder.
 
 ### Image
