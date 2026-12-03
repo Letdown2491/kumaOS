@@ -265,6 +265,14 @@ pub fn install_containerfile(source: &str, account: &Account, restore: Option<&s
     )
 }
 
+/// What the install's Containerfile adds when the image comes from the
+/// media rather than a registry: the image's initramfs, rebuilt the way
+/// the image build makes it, because the ISO leaves it out. See
+/// `liveiso::RESTORE_PACK`.
+pub fn media_initramfs() -> String {
+    crate::containerfile::regenerate_initramfs_run("")
+}
+
 /// Stop the install if first boot could not make this account.
 ///
 /// `kuma-user-sync` leaves an account that already exists alone, so a
@@ -861,11 +869,11 @@ pub fn unreachable_update_source(reference: &str) -> Option<String> {
 ///   built media from their declaration and booted it was looking at
 ///   their own system, and installing something else is a surprise no
 ///   message makes acceptable.
-/// - A `localhost/` reference the media carries a copy of: install that
-///   copy, with no network. This is what `kuma iso` makes from a local
-///   build.
-/// - A `localhost/` reference the media does not carry, which is media
-///   built with `--download` or by a kuma older than 45.10.0. It cannot
+/// - A `localhost/` reference on media with a restore pack: install
+///   the image from the media, with no network. This is what `kuma iso`
+///   makes from a local build.
+/// - A `localhost/` reference on media without one, which is media
+///   built by a kuma older than 45.10.0. It cannot
 ///   be pulled from anywhere, so the published image is the only thing
 ///   that can be installed, and the difference has to be said out loud
 ///   rather than discovered afterwards.

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 // spans that emit them; re-exported here so the crate's paths stay as
 // they were. The first group has live consumers outside this module;
 // the second is read only by this file's own tests.
+pub(crate) use blocks::regenerate_initramfs_run;
 #[cfg(test)]
 pub(crate) use blocks::{
     registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS,

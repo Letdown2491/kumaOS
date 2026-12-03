@@ -172,12 +172,11 @@ what it uses. If you copy it, use <code>cp --sparse=always</code> so the copy st
 small.</p>
 <h2 id="make-a-usb-installer">Make a USB installer</h2>
 <pre tabindex="0">kuma iso</pre>
-<p>You’ll find it at <code>iso/KUMA.iso</code>. It starts a desktop you can try, and <code>kuma install</code> there installs your image. The installer carries a copy of your image, so installing doesn’t need the internet.</p>
+<p>You’ll find it at <code>iso/KUMA.iso</code>. It starts a desktop you can try, and <code>kuma install</code> there installs your image, even with no internet. The desktop you try is your image, so installing copies it.</p>
 <p>A computer installed this way updates like one you built yourself: <code>kuma update</code> rebuilds it from its <code>kuma.toml</code>, and <code>kuma upgrade</code> adds your setup to the newest kumaOS release.</p>
-<p>To save space, the live desktop doesn’t have manuals, most documentation, the Nostr Git tools or an extra Chinese, Japanese and Korean font for terminals. Installing doesn’t copy the live desktop, so these aren’t removed from the image you install.</p>
-<p>To make a smaller installer, leave the image off with <code>--download</code>. Installing then downloads the image. That only works for an image in a registry, so build it with <code>--tag</code>, push it, and use the same name here:</p>
-<pre tabindex="0">kuma iso --download --tag ghcr.io/&lt;owner&gt;/kuma:&lt;tag&gt;</pre>
-<p>Made with <code>--download</code> from an image that’s only on your computer, the installer installs our niri image instead of yours, and kuma warns you when you make it and before it installs. You can also choose the image when you install:</p>
+<p>An installer made from an image in a registry installs it from there when it has internet, so the computer matches that image exactly. Without internet it installs it from the stick, and the first upgrade then downloads the whole image. Build the image with <code>--tag</code>, push it, and use the same name here:</p>
+<pre tabindex="0">kuma iso --tag ghcr.io/&lt;owner&gt;/kuma:&lt;tag&gt;</pre>
+<p>You can also install a different image:</p>
 <pre tabindex="0">kuma install --image ghcr.io/&lt;owner&gt;/kuma:&lt;tag&gt;</pre>
 <p>To put the installer on a USB stick, use the steps in
 <a href="install.html#1-make-the-usb-stick">Make the USB stick</a>.</p>

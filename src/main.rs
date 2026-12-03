@@ -247,9 +247,9 @@ enum Cmd {
     /// Build live installer media from the image
     ///
     /// The ISO boots to a session you can try, and `kuma install` there
-    /// installs the system. It carries a copy of the image, so installing
-    /// needs no network, and the machine it makes updates like one built
-    /// from its own declaration.
+    /// installs the system, with no network if need be. A machine
+    /// installed from your own build updates like one built from its own
+    /// declaration.
     Iso {
         /// Image tag to build the installer from
         #[arg(long, default_value = DEFAULT_TAG)]
@@ -257,11 +257,6 @@ enum Cmd {
         /// Directory for the generated ISO
         #[arg(long, default_value = "iso")]
         output: PathBuf,
-        /// Leave the image off the media, which makes it about 1.5 GB
-        /// smaller. Installing then downloads the image, or kuma's
-        /// published one if this image is only on this machine.
-        #[arg(long)]
-        download: bool,
         /// Accepted and ignored: live media is the only kind since
         /// 45.10.0, which removed the Anaconda installer.
         #[arg(long, hide = true)]
@@ -801,7 +796,7 @@ fn run(
             // built from. The note is why the resolution has to be
             // visible; see install::image_for_media.
             let recorded = inspect::live_source();
-            let carried_dir = liveiso::carried_image();
+            let carried_dir = liveiso::restore_pack();
             let (default_image, note_about_it) =
                 install::image_for_media(recorded.as_deref(), carried_dir.is_some());
             let image = match image {
@@ -815,8 +810,9 @@ fn run(
             };
             let media =
                 if Path::new(liveiso::LIVE_MARKER).exists() { "live media" } else { "host" };
-            // Only the image the media was built from is the one it
-            // carries. `--image` naming anything else downloads it.
+            // Only the image the media was built from is the one it can
+            // install from itself. `--image` naming anything else
+            // downloads it.
             let carried =
                 carried_dir.filter(|_| recorded.as_deref().map(str::trim) == Some(image.as_str()));
             let request = install::Request {
@@ -843,7 +839,7 @@ fn run(
             };
             install(disk.as_deref(), request)
         }
-        Cmd::Iso { tag, output, download, live: _ } => iso(config_path, &tag, &output, download),
+        Cmd::Iso { tag, output, live: _ } => iso(config_path, &tag, &output),
         Cmd::Update { tag, check, yes, json: _ } => {
             let path = read_config_path(config_path, explicit, !json);
             if check {
@@ -3913,7 +3909,8 @@ struct Source<'a> {
     /// The origin names local storage, as on a machine `kuma switch`
     /// moved onto its own build, rather than a registry.
     local_origin: bool,
-    /// The OCI layout to load the image from instead of pulling it.
+    /// The restore pack to rebuild the image from the live root with,
+    /// instead of pulling it. See `liveiso::RESTORE_PACK`.
     carried: Option<&'a Path>,
 }
 
@@ -3935,7 +3932,11 @@ fn run_install(
 ) -> Result<()> {
     root.credential("kuma-user", &install::user_file(account, ssh_key))?;
     root.file("kuma-hostname", &format!("{hostname}\n"))?;
-    root.file("Containerfile", &install::install_containerfile(image, account, restore))?;
+    let mut containerfile = install::install_containerfile(image, account, restore);
+    if source.carried.is_some() {
+        containerfile.push_str(&install::media_initramfs());
+    }
+    root.file("Containerfile", &containerfile)?;
     let script =
         root.file("install", &partition::install_script(layout, encrypt, swap_mib, settings))?;
     note("Partitioning, formatting and installing (this destroys the target)...");
@@ -4642,11 +4643,13 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // installed unless told otherwise.
     let updates_owned = update_from.unwrap_or_else(|| image_owned.clone());
     let updates = updates_owned.as_str();
-    // A machine installed from the image an ISO carries updates the way a
-    // machine built from its own declaration does: `kuma update` rebuilds
-    // it, and `kuma upgrade` adds the declaration to the newest release.
-    // Its origin says so, as `kuma switch`'s does, by naming local
-    // storage rather than a registry, so the local name is no stranding.
+    // A machine installed from media built from a local image updates
+    // the way a machine built from its own declaration does: `kuma
+    // update` rebuilds it, and `kuma upgrade` adds the declaration to the
+    // newest release. Its origin says so, as `kuma switch`'s does, by
+    // naming local storage rather than a registry, so the local name is
+    // no stranding.
+    let mut carried = carried;
     let local_origin = carried.is_some()
         && updates == image
         && install::unreachable_update_source(image).is_some();
@@ -4752,14 +4755,19 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // skipped rather than fatal when skopeo is missing, because a check
     // that cannot run is not a reason to refuse an install that would
     // have worked.
-    if installing && !local && carried.is_none() {
+    //
+    // Media that can install its own image asks too, and downloads the
+    // image when it can, so the machine matches the published release
+    // and its first upgrade is a small one. Only offline does it install
+    // from itself.
+    if installing && !local && !local_origin {
         note(&format!("Checking {image} is reachable..."));
         // --command-timeout, because the comment above promises "half a
         // second of skopeo" and an unbounded call delivers an indefinite
         // stall instead. This runs on live media, at the moment a
         // captive portal is most likely to be in the way, which is the
         // exact failure the check was written to prevent, one layer down.
-        if let Err(why) = host_output(&[
+        match host_output(&[
             "skopeo",
             "inspect",
             "--command-timeout",
@@ -4767,7 +4775,12 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             "--raw",
             &format!("docker://{image}"),
         ]) {
-            if host_output_any(&["skopeo", "--version"]).is_ok() {
+            Ok(_) => carried = None,
+            Err(_) if carried.is_some() => note(&format!(
+                "Can't reach {image}, so installing it from this media. The machine's first \
+                 upgrade downloads the whole image."
+            )),
+            Err(why) if host_output_any(&["skopeo", "--version"]).is_ok() => {
                 bail!(
                     "cannot reach {image}\n\n{why}\n\n\
                      Installing pulls that image, so it has to exist and be readable from here. \
@@ -4775,6 +4788,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
                      --image to install a different one."
                 );
             }
+            Err(_) => {}
         }
     }
 
@@ -5299,15 +5313,15 @@ const ISO_BUILD_IMAGE: &str = "registry.fedoraproject.org/fedora:45";
 const LIVE_TAG: &str = "localhost/kuma-live:latest";
 
 /// Build live installer media: the image is its own installer
-/// environment, so the ISO boots one root filesystem, and carries the
-/// image beside it unless `download` says to leave it off. See
+/// environment, so the ISO boots one root filesystem, and installs from
+/// it with the restore pack beside it. See
 /// `liveiso` for why this is assembled here rather than by
 /// bootc-image-builder.
 ///
 /// This needs no root: everything here is podman and skopeo doing what
 /// they do rootless, which is worth preserving. Building media that
 /// needs a password is one more reason not to build it.
-fn iso(config_path: &Path, tag: &str, output: &Path, download: bool) -> Result<()> {
+fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let config = Config::load(config_path)?;
     if host_output(&["podman", "image", "exists", tag]).is_err() {
         bail!("no image {tag}. Build it first:\n\n  kuma build{}\n", state::tag_flag(tag));
@@ -5355,33 +5369,29 @@ fn iso(config_path: &Path, tag: &str, output: &Path, download: bool) -> Result<(
     // second `kuma iso` from re-downloading Fedora's repo metadata
     // before installing squashfs-tools and xorriso. The compose's cache
     // volume is the same pattern for the same reason.
-    // The image the media carries, as an OCI layout on the same disk as
-    // the output rather than in a temporary directory, which is /tmp and
-    // so memory on most machines. zstd because the layers are what an
-    // install reads back off the stick, and smaller is faster there.
-    let carried = output.join(".kuma-image");
-    let _ = std::fs::remove_dir_all(&carried);
-    let mut carried_mount = Vec::new();
-    if !download {
-        note(&format!("Copying {tag} onto the media, so installing needs no network..."));
-        run_host(&[
-            "skopeo",
-            "copy",
-            "--quiet",
-            "--dest-compress-format",
-            "zstd",
-            &format!("containers-storage:{tag}"),
-            &format!("oci:{}:{}", path_str(&carried)?, liveiso::CARRIED_NAME),
-        ])
-        .with_context(|| format!("cannot copy {tag} onto the media"))?;
-        carried_mount = vec!["-v".to_string(), format!("{}:/carried:ro", path_str(&carried)?)];
+    // The restore pack, on the same disk as the output rather than in a
+    // temporary directory, which is /tmp and so memory on most machines.
+    // See liveiso::RESTORE_PACK.
+    note("Packing what turns the live root back into the image...");
+    let pack = output.join(".kuma-restore");
+    let lists = output.join(".kuma-restore-lists");
+    for dir in [&pack, &lists] {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
+    }
+    let packed = build_restore_pack(tag, &pack, &lists);
+    let _ = std::fs::remove_dir_all(&lists);
+    if let Err(why) = packed {
+        let _ = std::fs::remove_dir_all(&pack);
+        return Err(why);
     }
 
     let script_mount = format!("{}:/src/build-iso:ro", path_str(&script)?);
     let rootfs_mount = format!("type=image,source={LIVE_TAG},dst=/rootfs");
     let out_mount = format!("{}:/output", path_str(&output)?);
+    let pack_mount = format!("{}:/restore:ro", path_str(&pack)?);
     note("Assembling the ISO (squashing the root filesystem takes a while)...");
-    let mut args = vec![
+    let args = [
         "podman",
         "run",
         "--rm",
@@ -5395,11 +5405,15 @@ fn iso(config_path: &Path, tag: &str, output: &Path, download: bool) -> Result<(
         &rootfs_mount,
         "-v",
         &out_mount,
+        "-v",
+        &pack_mount,
+        ISO_BUILD_IMAGE,
+        "/usr/bin/bash",
+        "/src/build-iso",
+        liveiso::ISO_LABEL,
     ];
-    args.extend(carried_mount.iter().map(String::as_str));
-    args.extend([ISO_BUILD_IMAGE, "/usr/bin/bash", "/src/build-iso", liveiso::ISO_LABEL]);
     let assembled = run_host(&args);
-    let _ = std::fs::remove_dir_all(&carried);
+    let _ = std::fs::remove_dir_all(&pack);
     assembled?;
 
     let iso_path = output.join(format!("{}.iso", liveiso::ISO_LABEL));
@@ -5414,24 +5428,62 @@ fn iso(config_path: &Path, tag: &str, output: &Path, download: bool) -> Result<(
         liveiso::LIVE_USER
     );
     // Said here, where the media can still be built differently.
-    let (installs, substituted) = install::image_for_media(Some(tag), !download);
-    if !download {
-        println!("It carries {tag}, so installing needs no network.");
-    } else if substituted.is_some() {
-        println!(
-            "\nnote: {tag} exists only on this machine, so this media installs\n\
-             {installs} instead, not the system it boots. To install\n\
-             your own build, make the media without --download:\n\n  kuma iso{}",
-            state::tag_flag(tag)
-        );
+    if install::unreachable_update_source(tag).is_some() {
+        println!("It installs {tag} with no network, and the machine updates like a local build.");
     } else {
-        println!("Installing downloads {installs}.");
+        println!(
+            "Installing downloads {tag} when there's a network, so the machine matches it, and \
+             installs it from the media when there isn't."
+        );
     }
     println!(
         "Write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.",
         iso_path.display()
     );
     Ok(())
+}
+
+/// Writes the restore pack for `tag` into `pack`, using `lists` for the
+/// lists the script reads. See liveiso::RESTORE_PACK.
+fn build_restore_pack(tag: &str, pack: &Path, lists: &Path) -> Result<()> {
+    let diff = host_output(&["podman", "diff", "--format", "json", LIVE_TAG, tag])
+        .with_context(|| format!("cannot compare the live root with {tag}"))?;
+    let diff: serde_json::Value =
+        serde_json::from_str(&diff).context("cannot read podman diff's answer")?;
+    let (added, originals) = liveiso::restore_lists(&diff)?;
+    std::fs::write(lists.join("added"), added)?;
+    std::fs::write(lists.join("originals"), originals)?;
+    let config =
+        host_output(&["skopeo", "inspect", "--config", &format!("containers-storage:{tag}")])
+            .with_context(|| format!("cannot read {tag}'s config"))?;
+    let config: serde_json::Value =
+        serde_json::from_str(&config).context("cannot read skopeo's answer")?;
+    std::fs::write(
+        lists.join("config.json"),
+        serde_json::to_string(&liveiso::restore_config(config))?,
+    )?;
+    // The image's own tar and zstd, so the pack needs no tools container.
+    run_host(&[
+        "podman",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--security-opt",
+        "label=disable",
+        "--mount",
+        &format!("type=image,source={tag},dst=/image"),
+        "-v",
+        &format!("{}:/lists:ro", path_str(lists)?),
+        "-v",
+        &format!("{}:/restore", path_str(pack)?),
+        "--entrypoint",
+        "/usr/bin/bash",
+        tag,
+        "-c",
+        liveiso::BUILD_RESTORE_SCRIPT,
+    ])
+    .with_context(|| format!("cannot pack what turns the live root back into {tag}"))
 }
 
 /// bootc runs as root and reads root's containers-storage.

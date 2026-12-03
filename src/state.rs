@@ -657,7 +657,7 @@ fn observe(config_path: &Path) -> Observed {
         machine,
         live: Path::new(crate::liveiso::LIVE_MARKER).exists(),
         live_source: crate::inspect::live_source(),
-        carried: crate::liveiso::carried_image().is_some(),
+        carried: crate::liveiso::restore_pack().is_some(),
         fetches_releases,
         converging,
     }
@@ -987,7 +987,6 @@ fn classify(obs: &Observed) -> Snapshot {
                 actions.push(Action::new("vm", "kuma vm", "boot the image in a QEMU VM"));
                 actions.push(Action::new(
                     "iso",
-                    // Not --download: that cannot install a local build.
                     "kuma iso",
                     "build an ISO that installs this image on real hardware",
                 ));

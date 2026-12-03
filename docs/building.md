@@ -162,19 +162,17 @@ small.
 $ kuma iso
 ```
 
-You'll find it at `iso/KUMA.iso`. It starts a desktop you can try, and `kuma install` there installs your image. The installer carries a copy of your image, so installing doesn't need the internet.
+You'll find it at `iso/KUMA.iso`. It starts a desktop you can try, and `kuma install` there installs your image, even with no internet. The desktop you try is your image, so installing copies it.
 
 A computer installed this way updates like one you built yourself: `kuma update` rebuilds it from its `kuma.toml`, and `kuma upgrade` adds your setup to the newest kumaOS release.
 
-To save space, the live desktop doesn't have manuals, most documentation, the Nostr Git tools or an extra Chinese, Japanese and Korean font for terminals. Installing doesn't copy the live desktop, so these aren't removed from the image you install.
-
-To make a smaller installer, leave the image off with `--download`. Installing then downloads the image. That only works for an image in a registry, so build it with `--tag`, push it, and use the same name here:
+An installer made from an image in a registry installs it from there when it has internet, so the computer matches that image exactly. Without internet it installs it from the stick, and the first upgrade then downloads the whole image. Build the image with `--tag`, push it, and use the same name here:
 
 ```console
-$ kuma iso --download --tag ghcr.io/<owner>/kuma:<tag>
+$ kuma iso --tag ghcr.io/<owner>/kuma:<tag>
 ```
 
-Made with `--download` from an image that's only on your computer, the installer installs our niri image instead of yours, and kuma warns you when you make it and before it installs. You can also choose the image when you install:
+You can also install a different image:
 
 ```console
 $ kuma install --image ghcr.io/<owner>/kuma:<tag>

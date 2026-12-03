@@ -4997,16 +4997,25 @@ pub(super) fn regenerate_initramfs(e: &mut Emitter<'_>) {
     //   --add-confdir keeps the override scoped to this invocation:
     //   nothing lands in /etc on machines, where syslog works and this
     //   line would be wrong.
-    e.raw("RUN set -eux; \\\n");
-    e.raw("    kver=\"$(ls /usr/lib/modules)\"; \\\n");
-    e.raw("    test \"$(echo \"$kver\" | wc -l)\" -eq 1; \\\n");
-    e.raw("    mkdir -p /var/roothome; \\\n");
-    e.raw("    dconf=\"$(mktemp -d)\"; \\\n");
-    e.raw("    printf '%s\\n' 'sysloglvl=0' > \"$dconf/99-kuma-build.conf\"; \\\n");
-    e.raw(
-        "    dracut --add-confdir \"$dconf\" --force --no-hostonly --add plymouth \"/usr/lib/modules/$kver/initramfs.img\" \"$kver\"\n",
-    );
+    e.raw(&regenerate_initramfs_run(" --add plymouth"));
 }
+
+/// The RUN line that rebuilds the image's initramfs, with `add` passed
+/// to dracut. Shared with `kuma install` on live media, which rebuilds it
+/// the same way rather than carry it on the ISO, and passes nothing:
+/// kuma-plymouth.conf adds plymouth wherever the image has it.
+pub(crate) fn regenerate_initramfs_run(add: &str) -> String {
+    REGENERATE_INITRAMFS.replace(" @ADD@", add)
+}
+
+const REGENERATE_INITRAMFS: &str = "RUN set -eux; \\\n    \
+    kver=\"$(ls /usr/lib/modules)\"; \\\n    \
+    test \"$(echo \"$kver\" | wc -l)\" -eq 1; \\\n    \
+    mkdir -p /var/roothome; \\\n    \
+    dconf=\"$(mktemp -d)\"; \\\n    \
+    printf '%s\\n' 'sysloglvl=0' > \"$dconf/99-kuma-build.conf\"; \\\n    \
+    dracut --add-confdir \"$dconf\" --force --no-hostonly @ADD@ \
+    \"/usr/lib/modules/$kver/initramfs.img\" \"$kver\"\n";
 
 /// Identity, wallpaper, kargs, the greeter check, and kuma's own verbs
 /// in whatever launcher the session shipped — everything desktop

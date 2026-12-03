@@ -634,7 +634,7 @@ pub fn install_script(
         .replace("@SWAPFSTAB@", &swap_fstab)
         .replace("@STORE@", STORE_SUBVOL)
         .replace("@TAG@", INSTALL_TAG)
-        .replace("@CARRIED@", crate::liveiso::CARRIED_NAME)
+        .replace("@LIVEROOT@", crate::liveiso::LIVE_ROOT)
         .replace("@SUBVOL@", ROOT_SUBVOL)
 }
 
@@ -737,9 +737,10 @@ target=${1:?disk or disk image to install onto}
 ctx=${2:?build context holding the Containerfile and the answers}
 updates=${3:?where the installed machine fetches updates from}
 # registry, or containers-storage for a machine that updates like a local
-# build: one installed from the image an ISO carries.
+# build: one installed from media built from a local image.
 transport=${4:-registry}
-# The image an ISO carries, as an OCI layout, or empty to pull.
+# The live media's restore pack, to rebuild the image from the live root
+# rather than pull it, or empty to pull.
 carried=${5:-}
 
 @READPASS@# Fixed paths, not mktemp. These have to be reachable by that name from
@@ -767,6 +768,8 @@ conf=""
 cleanup() {
     status=$?
     umount -R "$mnt" 2>/dev/null || true
+    umount "$fsmnt/kuma-restore/root" 2>/dev/null || true
+    rm -rf "$fsmnt/kuma-restore" 2>/dev/null || true
     # Not tidiness: that subvolume holds the image layer carrying the
     # account's password hash, and it must not survive the install.
     btrfs subvolume delete "$fsmnt/@STORE@" >/dev/null 2>&1 || true
@@ -876,14 +879,45 @@ case "$(findmnt -no FSTYPE --target /var/tmp)" in
         bound_tmp=1
         ;;
 esac
-# An image the ISO carries goes into the target's store first, so the
-# build below finds it there and pulls nothing. The copy writes to the
-# target, through the TMPDIR set above, so a live session's RAM holds
-# none of it.
+# On live media, the image can come from the live root instead: its
+# read-only lower layer, with the restore pack undoing the live layer
+# (see liveiso::RESTORE_PACK). It goes into the target's store first, so
+# the build below finds it there and pulls nothing. Everything is staged
+# on the target, through an overlay, so a live session's RAM holds none
+# of it and the live root is never written.
 if [ -n "$carried" ]; then
     source=$(sed -n 's/^FROM //p' "$ctx/Containerfile" | head -n 1)
-    skopeo copy --quiet "oci:$carried:@CARRIED@" \
+    restore="$fsmnt/kuma-restore"
+    rm -rf "$restore"
+    mkdir -p "$restore"/upper "$restore"/work "$restore"/root "$restore"/oci/blobs/sha256
+    mount -t overlay overlay \
+        -o "lowerdir=@LIVEROOT@,upperdir=$restore/upper,workdir=$restore/work" "$restore/root"
+    (cd "$restore/root" && xargs -0 -r rm -rf -- < "$carried/added")
+    zstd -dc "$carried/originals.tar.zst" \
+        | tar -C "$restore/root" --xattrs --xattrs-include='*' --numeric-owner -xpf -
+    kver=$(ls "$restore/root/usr/lib/modules")
+    cp /run/initramfs/live/images/pxeboot/vmlinuz "$restore/root/usr/lib/modules/$kver/vmlinuz"
+    tar -C "$restore/root" --xattrs --xattrs-include='*' --xattrs-exclude='security.selinux' \
+        --numeric-owner -cf "$restore/layer.tar" .
+    umount "$restore/root"
+    blob() {
+        local digest
+        digest=$(sha256sum "$1" | cut -d' ' -f1)
+        mv "$1" "$restore/oci/blobs/sha256/$digest"
+        printf '%s %s' "$digest" "$(stat -c %s "$restore/oci/blobs/sha256/$digest")"
+    }
+    read -r layer layer_size < <(blob "$restore/layer.tar")
+    sed "s/__DIFFID__/$layer/" "$carried/config.json" > "$restore/config.json"
+    read -r config config_size < <(blob "$restore/config.json")
+    printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%s},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"sha256:%s","size":%s}]}' \
+        "$config" "$config_size" "$layer" "$layer_size" > "$restore/manifest.json"
+    read -r manifest manifest_size < <(blob "$restore/manifest.json")
+    printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%s,"annotations":{"org.opencontainers.image.ref.name":"kuma"}}]}' \
+        "$manifest" "$manifest_size" > "$restore/oci/index.json"
+    printf '{"imageLayoutVersion":"1.0.0"}' > "$restore/oci/oci-layout"
+    skopeo copy --quiet "oci:$restore/oci:kuma" \
         "containers-storage:[overlay@$store+/run/kuma-install]$source"
+    rm -rf "$restore"
 fi
 podman --root "$store" --runroot /run/kuma-install --storage-driver overlay \
     --storage-opt additionalimagestore=/var/lib/containers/storage \
@@ -1000,20 +1034,21 @@ mod tests {
         super::install_script(plan, encrypt, swap_mib, &Settings::default())
     }
 
-    /// An ISO's image is loaded into the target's store before the build
-    /// that derives from it, and after TMPDIR moves onto the target: the
-    /// other order stages a gigabyte and a half of layers in a live
-    /// session's RAM. The machine it makes records the transport it was
-    /// told, so one installed from a local build updates like one.
+    /// The image rebuilt from the live root goes into the target's store
+    /// before the build that derives from it, and after TMPDIR moves onto
+    /// the target: the other order stages gigabytes in a live session's
+    /// RAM. The machine it makes records the transport it was told, so
+    /// one installed from a local build updates like one.
     #[test]
-    fn a_carried_image_loads_onto_the_target_before_the_build() {
+    fn the_live_root_becomes_the_image_before_the_build() {
         let layout = plan(64 << 30, false, &Sizes::DEFAULT).unwrap();
         let script = install_script(&layout, false, None);
         let at = |needle: &str| script.find(needle).unwrap_or_else(|| panic!("no {needle}"));
-        let copy = at(r#"skopeo copy --quiet "oci:$carried:kuma""#);
+        let copy = at(r#"skopeo copy --quiet "oci:$restore/oci:kuma""#);
         assert!(at(r#"export TMPDIR="$fsmnt/tmp""#) < copy);
         assert!(at("mount --bind \"$TMPDIR\" /var/tmp") < copy);
         assert!(copy < at("build -q -t "));
+        assert!(script.contains("lowerdir=/run/rootfsbase,"));
         assert!(script.contains(r#"containers-storage:[overlay@$store+/run/kuma-install]$source""#));
         assert!(script.contains(r#"if [ -n "$carried" ]; then"#));
         assert!(script.contains("transport=${4:-registry}"));

@@ -25,14 +25,10 @@
 //! which is the same shell-out-to-podman shape as every other kuma build
 //! step, and one script here is cheaper than a build dependency.
 //!
-//! The live root is not the image, though: it leaves out documentation
-//! and a few tools to save space, so installing never copies it. Media
-//! built from a published image downloads that image when installing,
-//! which keeps the published ISO under GitHub's 2 GB limit for a release
-//! file. Media built from an image that exists only on the machine that
-//! built it carries a copy of the image beside the squashfs, as an OCI
-//! layout at `/kuma-image`, and installs it with no network. See
-//! `CARRIED_IMAGE`.
+//! The live root is the image plus the live layer (a live user, the
+//! live initramfs, a few settings). Installing turns it back into the
+//! image, so one ISO boots live and installs with no network, and stays
+//! under GitHub's 2 GB limit for a release file. See `RESTORE_PACK`.
 
 use crate::config::{Config, Desktop};
 
@@ -74,27 +70,110 @@ pub const LIVE_MARKER: &str = "/usr/lib/kuma/live";
 /// first and not the second, which is a case that has to work anyway.
 pub const LIVE_SOURCE: &str = "/usr/lib/kuma/live-source";
 
-/// Where a live session finds the image its ISO carries: an OCI layout
-/// on the ISO itself, which dracut mounts here to find the squashfs.
+/// Where a live session finds the restore pack: what turns the live
+/// root back into the image it was built from. dracut mounts the ISO
+/// here to find the squashfs.
 ///
-/// Beside the squashfs rather than inside it, because the squashfs is
-/// the live root, which is mounted read-only and decompressed a block
-/// at a time. The layers are already compressed, so squashing them again
-/// would cost build time and save nothing.
-pub const CARRIED_IMAGE: &str = "/run/initramfs/live/kuma-image";
-
-/// The name the image goes under inside that layout.
-pub const CARRIED_NAME: &str = "kuma";
-
-/// The image this ISO carries, when it carries one.
+/// The live root is the image plus the live layer, so the pack holds
+/// the difference, taken with `podman diff` when the ISO is built:
+/// - `added`: what the live layer added, NUL-separated, to delete.
+/// - `originals.tar.zst`: the image's own copy of everything the live
+///   layer changed, plus `/sysroot` and `/ostree`, which the squashfs
+///   leaves out. File capabilities ride in the tar's xattrs.
+/// - `config.json`: the image's OCI config, with `__DIFFID__` where the
+///   rebuilt layer's digest goes.
 ///
-/// Only on live media, and only when the layout is really there: media
-/// built by an older kuma, or with `--download`, has none, and installing
-/// from it downloads.
-pub fn carried_image() -> Option<std::path::PathBuf> {
-    let dir = std::path::Path::new(CARRIED_IMAGE);
-    (std::path::Path::new(LIVE_MARKER).exists() && dir.join("index.json").is_file())
+/// Two things come back from elsewhere: the kernel from images/pxeboot,
+/// and the initramfs, which `kuma install` rebuilds rather than carry
+/// 242 MB of it a second time. So the installed image is the same files
+/// as the one the media was built from, with a different digest.
+pub const RESTORE_PACK: &str = "/run/initramfs/live/kuma";
+
+/// The live root's read-only lower layer: the squashfs, as dracut
+/// mounts it. Installing copies the image from here.
+pub const LIVE_ROOT: &str = "/run/rootfsbase";
+
+/// The restore pack, when this is live media that has one. Media built
+/// before 45.10.0 has none, and installing from it downloads.
+pub fn restore_pack() -> Option<std::path::PathBuf> {
+    let dir = std::path::Path::new(RESTORE_PACK);
+    (std::path::Path::new(LIVE_MARKER).exists() && dir.join("config.json").is_file())
         .then(|| dir.to_path_buf())
+}
+
+/// Builds the restore pack in `/restore`, run in the image itself with
+/// the image mounted read-only at `/image` and the lists in `/lists`.
+/// See `RESTORE_PACK`. SELinux labels stay out: bootc labels the
+/// installed tree from the policy.
+pub const BUILD_RESTORE_SCRIPT: &str = r#"set -euo pipefail
+cp /lists/added /lists/config.json /restore/
+cd /image
+tar --xattrs --xattrs-include='*' --xattrs-exclude='security.selinux' \
+    --numeric-owner --no-recursion --null -T /lists/originals -cf - \
+    | zstd -q -19 -T0 -o /restore/originals.tar.zst
+"#;
+
+/// The restore pack's two lists, from `podman diff --format json` of
+/// the live image against the image: what to delete, and what to copy
+/// from the image. Relative paths, NUL-separated, as tar and xargs read
+/// them.
+///
+/// The live initramfs is the one change the pack does not undo, since
+/// the installer rebuilds the image's. `/sysroot` (without its contents)
+/// and `/ostree` come from the image because the squashfs leaves them
+/// out: the image's ostree repository describes layers the rebuilt image
+/// will not have.
+pub fn restore_lists(diff: &serde_json::Value) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    let paths = |key: &str| -> anyhow::Result<Vec<String>> {
+        match diff.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+            Some(list) => list
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("podman diff's {key} is not a list"))?
+                .iter()
+                .map(|path| {
+                    let path = path
+                        .as_str()
+                        .ok_or_else(|| anyhow::anyhow!("podman diff's {key} holds a non-path"))?;
+                    Ok(path.trim_start_matches('/').to_string())
+                })
+                .collect(),
+        }
+    };
+    let join = |paths: Vec<String>| {
+        paths.iter().flat_map(|path| path.bytes().chain([0])).collect::<Vec<u8>>()
+    };
+    let initramfs = |path: &str| {
+        path.strip_prefix("usr/lib/modules/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, file)| file == "initramfs.img")
+    };
+    let mut originals: Vec<String> = paths("changed")?
+        .into_iter()
+        .chain(paths("deleted")?)
+        .filter(|path| !path.is_empty() && !initramfs(path))
+        .collect();
+    originals.extend(["sysroot".to_string(), "ostree".to_string()]);
+    let added = paths("added")?.into_iter().filter(|path| !path.is_empty()).collect();
+    Ok((join(added), join(originals)))
+}
+
+/// The image's OCI config as the rebuilt image's: one layer, whose
+/// digest the installer writes over `__DIFFID__`, no history to match the
+/// layers it no longer has, and no ostree labels naming them.
+pub fn restore_config(mut config: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = config.as_object_mut() {
+        object.remove("history");
+        object.insert(
+            "rootfs".into(),
+            serde_json::json!({"type": "layers", "diff_ids": ["sha256:__DIFFID__"]}),
+        );
+    }
+    if let Some(labels) = config.pointer_mut("/config/Labels").and_then(|l| l.as_object_mut()) {
+        labels.remove("ostree.commit");
+        labels.remove("ostree.final-diffid");
+    }
+    config
 }
 
 /// What makes container storage work on a live root.
@@ -415,41 +494,14 @@ mkdir -p "$work"/iso-root/{images/pxeboot,LiveOS} "$work"/EFI
 kver="$(ls "$rootfs/usr/lib/modules")"
 [ "$(echo "$kver" | wc -l)" -eq 1 ] || { echo >&2 "expected exactly one kernel, got: $kver"; exit 1; }
 
-# The documentation the live session leaves out, one file per line. Some
-# packages keep their only license here, so a file stays if its name or
-# its text looks like one. Compressed files stay too, because grep can't
-# read them. If in doubt, a file stays. Names are escaped because
-# mksquashfs reads the list as patterns.
-license_name='licen[cs]|copying|copyright|copyleft|notice|legal|patent|author|credit|/(gpl|lgpl|agpl|fdl|mit|bsd|apache|ofl|eula)[^/]*$'
-license_text='permission is hereby granted|permission to use, copy|redistribution and use in source|GNU (lesser |library |affero )?general public license|GNU free documentation|apache license|mozilla public license|creative commons|SIL open font|public domain|copyright|all rights reserved|without (any )?warranty'
-packed='\.(gz|xz|bz2|zst|zip|pdf|odt|docx?)$'
-: > "$work/docs.exclude"
-if [ -d "$rootfs/usr/share/doc" ]; then
-    (cd "$rootfs" && find usr/share/doc -type f -print0) > "$work/docs.all"
-    while IFS= read -r -d '' doc; do
-        case $doc in *$'\n'*) continue ;; esac
-        status=0
-        printf '%s\n' "$doc" | LC_ALL=C grep -iE "$license_name|$packed" >/dev/null || status=$?
-        if [ "$status" -eq 1 ]; then
-            status=0
-            LC_ALL=C grep -aiqE "$license_text" "$rootfs/$doc" || status=$?
-        fi
-        case $status in
-            0) ;;
-            1) printf '%s\n' "$doc" | sed 's/[][\\*?()]/\\&/g' >> "$work/docs.exclude" ;;
-            *) echo >&2 "could not check $doc for a license"; exit 1 ;;
-        esac
-    done < "$work/docs.all"
-fi
-
 # The live root filesystem, in one file.
 #
-# It also leaves out things only an installed system needs: the Nostr Git
-# tools, manuals, most documentation, the Chinese, Japanese and Korean
-# monospace font (the regular one stays), the kernel's symbol list and
-# rpm-ostree's second package database. Installing doesn't copy this
-# filesystem, so installed systems have all of it. Firmware and license
-# files stay.
+# Everything an installed system has is here too, because installing
+# copies this filesystem (see `kuma install` on live media). The four
+# things left out are put back by the installer: sysroot and ostree from
+# the restore pack beside this file, the kernel from images/pxeboot, and
+# the initramfs, which the installer rebuilds rather than carry 242 MB
+# of firmware twice.
 #
 # sysroot and ostree are an installed machine's deployment machinery and
 # mean nothing to a live boot, which mounts this squashfs as / directly.
@@ -488,19 +540,13 @@ fi
 # -wildcards matches excludes by path. Without it mksquashfs matches them
 # by inode, and identical files in an image can be hard links to each
 # other: leaving out one empty README could take every empty file with
-# it. It has to come before -ef and -e.
+# it. It has to come before -e.
 mksquashfs "$rootfs" "$work/iso-root/LiveOS/squashfs.img" \
     -noappend -comp zstd -Xcompression-level 19 -b 1M \
-    -wildcards -ef "$work/docs.exclude" \
+    -wildcards \
     -e sysroot ostree \
        "usr/lib/modules/$kver/initramfs.img" \
-       "usr/lib/modules/$kver/vmlinuz" \
-       "usr/lib/modules/$kver/System.map" \
-       usr/lib/sysimage/rpm-ostree-base-db \
-       usr/bin/ngit usr/bin/git-remote-nostr \
-       usr/bin/htree usr/bin/git-remote-htree \
-       usr/share/fonts/google-noto-sans-mono-cjk-vf-fonts \
-       usr/share/man usr/share/info
+       "usr/lib/modules/$kver/vmlinuz"
 
 # The boot pair GRUB actually loads. Copied from the rootfs, not the
 # squashfs, so the excludes above do not touch this.
@@ -621,17 +667,14 @@ truncate -s "${esp_mb}M" "$work/uefi.img"
 mkfs.fat -F32 "$work/uefi.img" >/dev/null
 mcopy -i "$work/uefi.img" -s "$work"/EFI ::
 
-# The image the media carries, when there is one: grafted in at
-# /kuma-image rather than copied into the staging tree, which would write
-# a gigabyte and a half only to read it back.
-carried=()
-if [ -d /carried ]; then
-    carried=("kuma-image=/carried")
+# What turns the live root back into the image: the restore pack. See
+# `liveiso::restore_pack_paths`.
+if [ -d /restore ]; then
+    cp -a /restore "$work/iso-root/kuma"
 fi
 
 xorriso -as mkisofs \
     -R -J \
-    -graft-points \
     -V "$label" \
     -partition_offset 16 \
     -appended_part_as_gpt \
@@ -641,7 +684,7 @@ xorriso -as mkisofs \
     -no-emul-boot \
     -iso-level 3 \
     -o "$out/$label.iso" \
-    "$work/iso-root" "${carried[@]}"
+    "$work/iso-root"
 "##;
 
 #[cfg(test)]
@@ -658,16 +701,53 @@ mod tests {
         assert!(removed < script.find("mcopy -i").unwrap());
     }
 
-    /// The ISO puts the image where the live session looks for it. dracut
-    /// mounts the ISO at /run/initramfs/live, so the graft's name and the
-    /// constant's last part are one name spelled twice.
+    /// The ISO puts the restore pack where the live session looks for it.
+    /// dracut mounts the ISO at /run/initramfs/live.
+    /// The pack undoes the live layer, all but its initramfs, and brings
+    /// back what the squashfs leaves out.
     #[test]
-    fn the_iso_grafts_the_image_where_install_looks() {
-        let (mount, name) = super::CARRIED_IMAGE.rsplit_once('/').unwrap();
+    fn the_restore_lists_undo_the_live_layer() {
+        let diff = serde_json::json!({
+            "added": ["/var/home/liveuser", "/usr/lib/kuma/live"],
+            "changed": ["/usr", "/etc/passwd", "/usr/lib/modules/7.3.6/initramfs.img"],
+            "deleted": ["/etc/motd"],
+        });
+        let (added, originals) = super::restore_lists(&diff).unwrap();
+        assert_eq!(added, b"var/home/liveuser\0usr/lib/kuma/live\0");
+        assert_eq!(originals, b"usr\0etc/passwd\0etc/motd\0sysroot\0ostree\0");
+        let (added, _) = super::restore_lists(&serde_json::json!({"changed": ["/etc"]})).unwrap();
+        assert!(added.is_empty());
+    }
+
+    /// bootc reads ostree's labels as facts about the image's layers, and
+    /// the rebuilt image has one layer, so they go. Everything else stays.
+    #[test]
+    fn the_restore_config_describes_one_layer() {
+        let config = super::restore_config(serde_json::json!({
+            "config": {"Cmd": ["/sbin/init"], "Labels": {
+                "containers.bootc": "1",
+                "ostree.bootable": "true",
+                "ostree.commit": "abc",
+                "ostree.final-diffid": "sha256:def",
+            }},
+            "rootfs": {"type": "layers", "diff_ids": ["sha256:1", "sha256:2"]},
+            "history": [{}, {}],
+        }));
+        assert_eq!(config["rootfs"]["diff_ids"], serde_json::json!(["sha256:__DIFFID__"]));
+        assert!(config.get("history").is_none());
+        let labels = config["config"]["Labels"].as_object().unwrap();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels["containers.bootc"], "1");
+        assert_eq!(config["config"]["Cmd"][0], "/sbin/init");
+    }
+
+    #[test]
+    fn the_iso_puts_the_restore_pack_where_install_looks() {
+        let (mount, name) = super::RESTORE_PACK.rsplit_once('/').unwrap();
         assert_eq!(mount, "/run/initramfs/live");
-        assert!(super::BUILD_ISO_SCRIPT.contains(&format!("carried=(\"{name}=/carried\")")));
-        assert!(super::BUILD_ISO_SCRIPT.contains("-graft-points"));
-        assert!(super::BUILD_ISO_SCRIPT.contains(r#""$work/iso-root" "${carried[@]}""#));
+        assert!(
+            super::BUILD_ISO_SCRIPT.contains(&format!(r#"cp -a /restore "$work/iso-root/{name}""#))
+        );
     }
 
     fn config(toml: &str) -> Config {
@@ -996,75 +1076,25 @@ mod tests {
         assert!(kver < exclude, "kver must exist before the exclude list names it");
     }
 
-    /// The live session leaves out what only an installed system needs.
-    /// Matching by path is what makes that safe: by inode, leaving out
-    /// one file can drop its hard links elsewhere.
+    /// The live root is the whole image, bar the four things the
+    /// installer puts back: see `RESTORE_PACK`. Excludes match by path,
+    /// because by inode, leaving out one file can drop its hard links.
     #[test]
-    fn the_squashfs_leaves_out_what_only_an_installed_system_needs() {
+    fn the_squashfs_leaves_out_only_what_install_puts_back() {
         let script = super::BUILD_ISO_SCRIPT;
         let command = &script[script.find("\nmksquashfs \"$rootfs\"").unwrap()..];
         let command = &command[..command.find("\n\n").unwrap()];
         let (options, excludes) = command.split_once(" -e ").unwrap();
-        let wildcards = options.find("-wildcards").expect("excludes match by path");
-        assert!(wildcards < options.find("-ef \"$work/docs.exclude\"").unwrap());
-        for path in [
-            "usr/bin/ngit",
-            "usr/bin/git-remote-nostr",
-            "usr/bin/htree",
-            "usr/bin/git-remote-htree",
-            "usr/lib/sysimage/rpm-ostree-base-db",
-            "\"usr/lib/modules/$kver/System.map\"",
-            "usr/share/fonts/google-noto-sans-mono-cjk-vf-fonts",
-            "usr/share/man",
-            "usr/share/info",
-        ] {
-            assert!(excludes.split_whitespace().any(|e| e == path), "{path} is still included");
-        }
-        for word in excludes.split_whitespace().filter(|word| *word != "\\") {
-            assert!(!word.starts_with('-'), "{word} would be read as an exclude");
-            for keep in ["firmware", "licenses", "usr/share/doc", "usr/share/rpm"] {
-                assert!(!word.contains(keep), "{word} must stay");
-            }
-        }
-    }
-
-    /// Runs the part of the script that picks the documentation to leave
-    /// out. A license must stay whether its name or only its text shows
-    /// that it is one.
-    #[test]
-    fn the_live_session_keeps_every_license() {
-        let script = super::BUILD_ISO_SCRIPT;
-        let start = script.find("license_name=").unwrap();
-        let end = script.find("# The live root filesystem, in one file.").unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let docs = dir.path().join("root/usr/share/doc/pkg");
-        std::fs::create_dir_all(&docs).unwrap();
-        for (name, text) in [
-            ("COPYING", "terms"),
-            ("README", "Copyright 2020 Example"),
-            ("manual.pdf", "packed"),
-            ("guide.md", "how to use it"),
-            ("odd [1] (a)*.txt", "how to use it"),
-            ("empty", ""),
-        ] {
-            std::fs::write(docs.join(name), text).unwrap();
-        }
-        let out = std::process::Command::new("bash")
-            .args(["-c", &format!("set -euo pipefail\n{}", &script[start..end])])
-            .env("rootfs", dir.path().join("root"))
-            .env("work", dir.path())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let list = std::fs::read_to_string(dir.path().join("docs.exclude")).unwrap();
-        let mut list: Vec<&str> = list.lines().collect();
-        list.sort_unstable();
+        assert!(options.contains("-wildcards"), "excludes match by path");
+        let excludes: Vec<&str> =
+            excludes.split_whitespace().filter(|word| *word != "\\").collect();
         assert_eq!(
-            list,
+            excludes,
             [
-                "usr/share/doc/pkg/empty",
-                "usr/share/doc/pkg/guide.md",
-                r"usr/share/doc/pkg/odd \[1\] \(a\)\*.txt",
+                "sysroot",
+                "ostree",
+                "\"usr/lib/modules/$kver/initramfs.img\"",
+                "\"usr/lib/modules/$kver/vmlinuz\""
             ]
         );
     }
