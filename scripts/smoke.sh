@@ -1940,8 +1940,13 @@ smoke_published() {
                 if [ "$unlocker" != 0 ]; then
                     kill "$unlocker" 2>/dev/null || true
                     wait "$unlocker" 2>/dev/null || true
+                    # grep reads to the end rather than -q: under pipefail,
+                    # -q exits at the match, tail's next write dies of
+                    # SIGPIPE, and the pipeline reads red with the line
+                    # found (the 45.10.0 publish's encrypted-boot lap).
+                    # The console checks below read the same way.
                     tail -c "+$unlock_mark" "$dir/unlock.log" 2>/dev/null \
-                        | grep -q 'typed the passphrase' \
+                        | grep 'typed the passphrase' >/dev/null \
                         || bad "no passphrase was typed for the rebooted machine; console at $log"
                     ok "the encrypted root unlocked again from a passphrase typed at the console"
                 fi
@@ -2527,7 +2532,7 @@ EOF
             # is the bug this job exists to catch, and the other resumed
             # and then fell over, which is the hypervisor's.
             if tail -c "+$console_mark" "$log" 2>/dev/null \
-                | grep -q "Waking up from system sleep state S4"; then
+                | grep "Waking up from system sleep state S4" >/dev/null; then
                 reset_seen=$((reset_seen + 1))
                 echo "   .. attempt $attempt resumed and then the guest reset itself; going again" >&2
                 continue
@@ -2855,7 +2860,7 @@ EOF
                     fi
                     local s2h_seen=""
                     if tail -c "+$s2h_console_mark" "$log" 2>/dev/null \
-                        | grep -q 'PM: suspend exit'; then
+                        | grep 'PM: suspend exit' >/dev/null; then
                         s2h_seen=1
                     elif [ "$s2h_waited" -ge 15 ]; then
                         # The journal road, held until the suspend is
@@ -3000,7 +3005,7 @@ EOF
                 # resumed-then-reset guest is QEMU's artifact, a never-
                 # resumed one is the product's bug.
                 if tail -c "+$s2h_console_mark" "$log" 2>/dev/null \
-                    | grep -q "Waking up from system sleep state S4"; then
+                    | grep "Waking up from system sleep state S4" >/dev/null; then
                     warn "the s2h resume loaded the image and then the guest reset (same QEMU artifact as the plain cycle)"
                 else
                     bad "the machine did not resume from suspend-then-hibernate: boot_id moved ${s2h_boot_id:0:8} -> ${s2h_after_id:0:8} with no S4 wake on the console. Console at $log"
@@ -3259,13 +3264,14 @@ assert d["current"] is False, d
 assert d["release"]["digest"], d' "$dir/upgrade-fetch-check.json" \
             || bad "the check did not report the fetch lane and a newer release"
         ok "kuma upgrade --check reports the fetch lane and a newer release"
-        user_check "$dir/upgrade-fetch-check-user.json"
-        python3 -c 'import json,sys
+        if user_check "$dir/upgrade-fetch-check-user.json"; then
+            python3 -c 'import json,sys
 user, root = (json.load(open(p)) for p in sys.argv[1:])
 for key in ("lane", "running", "release", "status"):
     assert user[key] == root[key], (key, user, root)' "$dir/upgrade-fetch-check-user.json" "$dir/upgrade-fetch-check.json" \
-            || bad "the check with no terminal answered differently from root's"
-        ok "the check as the user, with no terminal, answers like root's and counts no failed login"
+                || bad "the check with no terminal answered differently from root's"
+            ok "the check as the user, with no terminal, answers like root's and counts no failed login"
+        fi
 
         echo "   .. upgrading to $UPGRADE_TO (pulling inside the guest)"
         # Captured, not discarded: a three-second failure says nothing on
@@ -3544,7 +3550,15 @@ stop_delta_registry() {
 # after the output file are extra environment for the check.
 user_check() {
     local out=$1; shift
-    local who failed
+    local who failed version
+    # A machine still on an older release runs that release's kuma, which
+    # has the bug this probe exists for, so it is not asked. The publish
+    # gate's laps start from the published release, and that is the case.
+    version=$(guest "kuma --version" | awk '{print $2}')
+    if [ "$(printf '%s\n%s\n' "$version" 45.10.0 | sort -V | head -1)" != 45.10.0 ]; then
+        echo "   ok   kuma $version predates the no-terminal check (#150), so it is not asked"
+        return 1
+    fi
     who=$(guest "id -un") || bad "could not ask the guest which account it signs in as"
     gsudo "faillock --user $who --reset" || bad "could not clear $who's faillock record"
     guest "setsid env $* kuma upgrade --check --json </dev/null 2>/tmp/kuma-user-check.err" >"$out" \
@@ -3580,13 +3594,14 @@ assert d["release"]["digest"], d' "$dir/upgrade-check.json" ||
     want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"]["digest"])' \
         "$dir/upgrade-check.json")
     ok "the check reports a newer release ($want)"
-    user_check "$dir/upgrade-check-user.json" "KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma"
-    python3 -c 'import json,sys
+    if user_check "$dir/upgrade-check-user.json" "KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma"; then
+        python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 assert d["lane"] == "delta", d
 assert d["release"]["digest"] == sys.argv[2], d' "$dir/upgrade-check-user.json" "$want" \
-        || bad "the delta lane's check with no terminal did not see the release"
-    ok "the delta lane's check as the user, with no terminal, sees the release and counts no failed login"
+            || bad "the delta lane's check with no terminal did not see the release"
+        ok "the delta lane's check as the user, with no terminal, sees the release and counts no failed login"
+    fi
 
     gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
         >"$dir/upgrade-yes.json" \
