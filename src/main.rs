@@ -2059,7 +2059,7 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
         let lock = lock::for_config(config_path);
         let manifest_changed = lock.as_ref().is_some_and(|lock| &lock.base.reference != base);
         let source = update_source();
-        note(&format!("Checking Fedora's repos for newer packages ({})...", source.name()));
+        note("Checking Fedora's repos for newer packages...");
         let moved = updates::moved(&source);
         let update = Action::new(
             "update",
@@ -3083,11 +3083,11 @@ fn update_source() -> updates::Source {
 fn print_moves(moved: &[updates::Move], source: &updates::Source) {
     let since = source.since();
     if moved.is_empty() {
-        println!("No packages have newer versions in Fedora's repos since {since}.");
+        println!("Fedora's repos have nothing newer than {since}.");
         return;
     }
     println!(
-        "{} newer versions in Fedora's repos since {since}:",
+        "{} newer versions in Fedora's repos than {since}:",
         say::counted(moved.len(), "package has", "packages have")
     );
     // Twice the lock diff's limit. That one summarizes a base bump, where

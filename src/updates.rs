@@ -38,11 +38,11 @@ pub enum Source {
 }
 
 impl Source {
-    /// How the answer reads in a sentence: what it is measured *since*.
+    /// How the answer reads in a sentence: what the repos are compared with.
     pub fn since(&self) -> String {
         match self {
-            Source::Machine => "this machine booted its image".to_string(),
-            Source::Image(tag) => format!("{tag} was built"),
+            Source::Machine => "what this computer runs".to_string(),
+            Source::Image(tag) => format!("what {tag} has"),
         }
     }
 
