@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **With `--json`, kuma's progress messages on stderr are JSON lines.** Each one reads `{"progress": "..."}`, so a program can tell kuma's steps from podman's and bootc's output without matching sentences, which changed in this release ([#158](https://github.com/Letdown2491/kumaOS/issues/158)). Without `--json`, nothing changes.
+- **`kuma upgrade --check --json` on a computer without a desktop answers instead of failing.** There's no release for these computers, so it returns `"ok": true` and `"lane": "none"`, and suggests `kuma update`. Without `--json`, it says so as before. [Scripts and AI agents](docs/agents.md#updates) lists `lane` and the `progress` lines as stable.
 - **`kuma doctor` is easier to read.** It opens with how your computer is doing ("Everything looks good." or "1 thing needs attention."), shows each problem with the command that fixes it, then gives one line for each group of checks that's fine: System, Apps, Desktop, Security, Storage and Nostr. `kuma doctor --all` lists every check under its group. On a terminal, grades and fix commands are coloured; set `NO_COLOR` to turn that off.
 - **Bare `kuma` speaks plainly too.** It opens with a sentence such as "This computer matches kuma.toml. Nothing is waiting.", labels its facts kuma.toml, System and Computer, and lists what to run next with what each command does. `kuma --json` keeps its `state`, keys and actions; only the sentences in it changed.
 - **Every doctor message is rewritten in plain words.** "kuma-backup.timer active (daily)" now reads "Backups run daily". Scripts and agents that read `kuma doctor --json` should match on each check's `name` and `grade`, which haven't changed, not on its `detail` text, which has.

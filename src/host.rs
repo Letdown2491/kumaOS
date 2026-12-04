@@ -12,13 +12,23 @@ pub fn set_json_output() {
     JSON_OUTPUT.store(true, Ordering::Relaxed);
 }
 
-/// A progress note: stdout for humans, stderr when stdout carries JSON.
+/// A progress note: stdout for humans; with `--json`, one
+/// `{"progress": "..."}` line on stderr. A program reading stderr can
+/// tell kuma's steps from podman's and bootc's output by that shape,
+/// which is stable, rather than by the sentence, which isn't (#158).
 pub fn note(msg: &str) {
     if JSON_OUTPUT.load(Ordering::Relaxed) {
-        eprintln!("{msg}");
+        eprintln!("{}", progress_line(msg));
     } else {
         println!("{msg}");
     }
+}
+
+/// The JSON form of a progress note. The blank lines some notes carry
+/// for a terminal are trimmed; a note's own line breaks are kept,
+/// escaped, so the note is still one line.
+fn progress_line(msg: &str) -> String {
+    serde_json::json!({ "progress": msg.trim() }).to_string()
 }
 
 /// One line per subprocess, behind `KUMA_TRACE`.
@@ -396,6 +406,25 @@ fn host_command<S: AsRef<str>>(args: &[S]) -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #158: with `--json`, a progress note is one JSON line with one
+    /// key, `progress`, which docs/agents.md promises. The desktop's
+    /// updates panel picks kuma's steps out of stderr by this shape.
+    #[test]
+    fn a_progress_note_is_one_json_line() {
+        for (note, text) in [
+            ("Downloading the release (45.11.0)...", "Downloading the release (45.11.0)..."),
+            ("\nA warning with room around it.\n", "A warning with room around it."),
+            ("Two lines,\nstill one note.", "Two lines,\nstill one note."),
+        ] {
+            let line = progress_line(note);
+            assert!(!line.contains('\n'), "a progress note spans lines: {line}");
+            let doc: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["progress"]);
+            assert_eq!(doc["progress"], text);
+        }
+    }
 
     /// The staging half, testable without root because only the run
     /// half needs it: a plain file round-trips, and a credential is

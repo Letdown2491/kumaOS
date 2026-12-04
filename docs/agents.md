@@ -110,12 +110,15 @@ see what to do. Some states need more care:
 `unknown`. `current` is false for both `behind` and `unknown`. Read
 `status` before you tell someone there's an update.
 
-It also says how the upgrade would be installed:
+Its `lane` says how the upgrade would be installed:
 
 - **`fetch`** downloads an image. It's used when the computer gets its
   image from a registry.
 - **`delta`** builds on top of the new release. It's used when the image
   was built on that computer.
+- **`none`** means there's no release for this computer, because it has no desktop. `ok` is true and there's no `status`. It gets updates from `kuma update` instead.
+
+`lane` and these three values won't change.
 
 `kuma update` and `kuma update --check` have a `fedora_release` field,
 with `current`, `changed`, `from` and `to`. **If `changed` is true, ask a
@@ -159,7 +162,7 @@ With `--json`, each one gives you one JSON response:
   [Check the computer](#check-the-computer) also do this if they can't
   run.
 
-Progress messages go to stderr.
+With `--json`, kuma writes each progress message to stderr as one JSON line with one key, `progress`, such as `{"progress": "Downloading the release (45.11.0)..."}`. The other lines on stderr come from programs kuma runs, such as podman and bootc. The `progress` key and the one-line shape won't change, but the sentence in it can change in any release, so show it to people rather than matching on it.
 
 If a command needs `--yes` and you leave it out, it usually only shows
 what would happen. The response has `"dry_run": true`.

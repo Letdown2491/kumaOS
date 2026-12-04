@@ -2237,6 +2237,16 @@ fn upgrade_preview_response(origin: &str, actions: &[Action], lane: &str) -> res
     response::Response::new().dry_run().field("lane", lane).field("origin", origin).actions(actions)
 }
 
+/// `upgrade --check --json` on a computer without a desktop: there is no
+/// release for it, so `lane` is `none` and the next step is `update`.
+fn upgrade_none_response() -> response::Response {
+    response::Response::new().field("check", true).field("lane", "none").action(Action::new(
+        "update",
+        "kuma update",
+        "builds your system again with the latest Fedora packages",
+    ))
+}
+
 fn upgrade_check_response(
     origin: &str,
     fetch: bool,
@@ -2516,6 +2526,14 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
         &serde_json::from_str(&status).context("cannot parse rpm-ostree status")?,
     );
     match upgrade_lane(config.system.desktop, &deps.booted) {
+        // With --check --json this is an answer, not a failure: there is
+        // nothing to upgrade to, and a program asking (the desktop's
+        // updates panel) needs a field to read rather than a sentence to
+        // match (#158). Prose, and --yes, still refuse.
+        UpgradeLane::Headless if check && json => {
+            upgrade_none_response().print(json, "");
+            Ok(())
+        }
         UpgradeLane::Headless => bail!(
             "there's no published release for computers without a desktop, so there's nothing \
              to upgrade to. kuma update builds your system again from kuma.toml."
@@ -6701,6 +6719,17 @@ mod tests {
         );
         assert_eq!(doc.get("status"), Some(&"unknown".into()));
         assert_eq!(doc.get("current"), Some(&serde_json::Value::Bool(false)));
+    }
+
+    /// #158: a computer without a desktop has no release, and
+    /// `upgrade --check --json` says so with `lane: none` and `ok: true`
+    /// instead of an error a program would have to recognise by wording.
+    #[test]
+    fn the_upgrade_check_without_a_release_says_lane_none() {
+        let doc = upgrade_none_response().document();
+        shape(&doc, &["ok", "check", "lane", "actions"]);
+        assert_eq!(doc.get("ok"), Some(&serde_json::Value::Bool(true)));
+        assert_eq!(doc.get("lane"), Some(&"none".into()));
     }
 
     /// #67: the delta lane's verdict comes from the record the lane
