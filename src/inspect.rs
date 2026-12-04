@@ -383,16 +383,39 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     }
     if stale_image {
         println!("\nThe system was built from an older version of {}.", config_path.display());
-    } else if !actions.is_empty() {
-        println!();
+    } else if !drift && observed_all {
+        let kept = adhoc_flatpaks.len() + adhoc_brews.len();
+        if kept > 0 {
+            println!();
+        }
+        println!("{}", diff_summary(config_path, kept));
     }
     if !actions.is_empty() {
+        println!();
         print_actions(&actions);
     }
-    if !drift && !stale_image && observed_all {
-        println!("No drift: this machine matches {}.", config_path.display());
-    }
     Ok(())
+}
+
+/// The last word when kuma has nothing to change. Apps installed outside
+/// kuma.toml are left alone, so they are not drift, but "this machine
+/// matches" printed under a list of them read as a contradiction.
+fn diff_summary(config_path: &Path, kept: usize) -> String {
+    let path = config_path.display();
+    if kept == 0 {
+        format!("No drift: this machine matches {path}.")
+    } else {
+        format!(
+            "Everything in {path} is in place, and kuma won't change anything. {} in it, \
+             so another computer built from it won't have {}.",
+            if kept == 1 {
+                "The one above isn't".to_string()
+            } else {
+                format!("The {kept} above aren't")
+            },
+            if kept == 1 { "it" } else { "them" },
+        )
+    }
 }
 
 fn diff_json(
@@ -6022,6 +6045,19 @@ fn check_drive_health(report: &mut impl FnMut(Grade, &str, String, Option<Action
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn diff_does_not_say_matches_over_a_list_of_kept_apps() {
+        let path = Path::new("/home/user/.config/kuma/kuma.toml");
+        assert_eq!(
+            diff_summary(path, 0),
+            "No drift: this machine matches /home/user/.config/kuma/kuma.toml."
+        );
+        let kept = diff_summary(path, 26);
+        assert!(!kept.contains("matches"), "{kept}");
+        assert!(kept.contains("The 26 above aren't in it"), "{kept}");
+        assert!(diff_summary(path, 1).contains("The one above isn't in it"));
+    }
 
     fn finding(grade: Grade, name: &str, detail: &str, fix: Option<Action>) -> Finding {
         Finding { grade, name: name.into(), detail: detail.into(), fix }

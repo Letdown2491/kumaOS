@@ -510,13 +510,7 @@ pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
              only the TTYs"
         );
     }
-    match &layers.boot {
-        Some(boot) => println!("disk passphrase prompt: {boot} (set when this was installed)"),
-        None => println!(
-            "the disk password prompt still uses the old layout. To change it there, set \
-             [system].keymap in kuma.toml and build again"
-        ),
-    }
+    println!("{}", prompt_line(&layers));
     for drift in &drifts {
         println!("drift: {}", drift.detail);
     }
@@ -524,9 +518,46 @@ pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Which layout the disk passphrase prompt uses. The boot command line
+/// wins when `kuma install` set one; otherwise the prompt uses the
+/// layout the image was built with, or the default. A prompt that
+/// differs from the desktop is a drift, and the drift lines say so;
+/// this line only reports.
+fn prompt_line(layers: &Layers) -> String {
+    match (&layers.boot, &layers.baked) {
+        (Some(boot), _) => format!("disk passphrase prompt: {boot} (set when this was installed)"),
+        (None, Some(baked)) => format!("disk passphrase prompt: {baked} (from the image)"),
+        (None, None) => "disk passphrase prompt: (default)".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prompt_line_reports_what_the_prompt_uses() {
+        let layers = |boot: Option<&str>, baked: Option<&str>| Layers {
+            chosen: Some("us".into()),
+            vconsole: Some("us".into()),
+            baked: baked.map(Into::into),
+            boot: boot.map(Into::into),
+            wired: true,
+        };
+        // The common case: no boot override, so the image's layout. It
+        // once said "still uses the old layout" here, on machines where
+        // every layer agreed.
+        assert_eq!(
+            prompt_line(&layers(None, Some("us"))),
+            "disk passphrase prompt: us (from the image)"
+        );
+        assert_eq!(prompt_line(&layers(None, None)), "disk passphrase prompt: (default)");
+        assert_eq!(
+            prompt_line(&layers(Some("de"), Some("us"))),
+            "disk passphrase prompt: de (set when this was installed)"
+        );
+        assert!(layers(None, Some("us")).drifts().is_empty());
+    }
 
     #[test]
     fn keymap_names_are_console_vocabulary() {
