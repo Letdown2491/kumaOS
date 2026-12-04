@@ -32,6 +32,7 @@ kuma speaks in plain words, `kuma doctor` checks your drives and firmware, and t
 
 ### Image
 
+- **kumaUI is now 0.14.0.** Every panel works from the keyboard, Kamuy shows your battery on laptops, and the Kuma Updates panel reads kuma 45.11.0's new output, so it shows every step of installing a release. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.14.0
 - **htree moves to 0.5.5.** `git clone`, `fetch` and `push` over `htree://` are faster, and fetching from Blossom servers is more reliable. Image builds download 24 MB for it instead of 54 MB.
 - **Thunderbolt docks and devices work without a terminal.** The image now has `bolt`, which approves new Thunderbolt devices as you plug them in on computers with DMA protection. Older computers need `boltctl enroll` once, as [Fixing problems](docs/troubleshooting.md#a-thunderbolt-dock-or-device-doesnt-work) shows.
 - **Steam Input works with more controllers.** The image now has Valve's device rules (`steam-devices`), so Steam can use the gyro, touchpads and remapping on PlayStation, Switch, Xbox Elite, 8BitDo and other controllers, and VR headsets. These rules also let programs you run create a virtual keyboard or mouse, which [Security](SECURITY.md#with-a-desktop) explains.
