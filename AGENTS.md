@@ -20,6 +20,8 @@ Host `cargo check` is a trap, not a shortcut: it works until the
 container rebuilds `target/`, then poisons the shared artifacts in both
 directions. Build and test in the container only.
 
+`rust-toolchain.toml` pins the Rust version, and the container's rustup installs it on first use, so local checks run on the same compiler as CI and the release builds. Moving to a new Rust changes that file and the `toolchain:` line on every `dtolnay/rust-toolchain` step in `.github`; a test fails if they differ. `rust-version` in Cargo.toml is a different thing: the oldest Rust kuma still builds with, checked by CI's `oldest-rust` job.
+
 ## Commit before build
 
 Commit everything first, then build. The build script stamps the working

@@ -1675,6 +1675,66 @@ pub(crate) mod tests {
         );
     }
 
+    /// rust-toolchain.toml names the Rust that builds kuma, and every
+    /// rust-toolchain step in CI names it again, because that action
+    /// installs its own `toolchain` input. If the two drift, CI's
+    /// checks and release builds run on a Rust nobody tested locally.
+    #[test]
+    fn every_ci_toolchain_is_the_pinned_one() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let file = std::fs::read_to_string(format!("{root}/rust-toolchain.toml")).unwrap();
+        let pinned: toml::Value = toml::from_str(&file).unwrap();
+        let channel = pinned["toolchain"]["channel"].as_str().unwrap();
+        assert!(
+            channel.split('.').count() == 3 && channel.split('.').all(|n| n.parse::<u32>().is_ok()),
+            "rust-toolchain.toml pins a moving channel: {channel}"
+        );
+        let mut files = Vec::new();
+        for dir in [".github/workflows", ".github/actions"] {
+            for entry in walk(&format!("{root}/{dir}")) {
+                if entry.ends_with(".yml") {
+                    files.push(entry);
+                }
+            }
+        }
+        let mut sites = 0;
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                if !line.contains("uses: dtolnay/rust-toolchain@") {
+                    continue;
+                }
+                sites += 1;
+                let named = lines[at + 1..]
+                    .iter()
+                    .take_while(|l| !l.trim_start().starts_with("- "))
+                    .find_map(|l| l.trim().strip_prefix("toolchain:"))
+                    .map(str::trim);
+                assert_eq!(
+                    named,
+                    Some(channel),
+                    "{path}:{} installs a toolchain other than rust-toolchain.toml's",
+                    at + 1
+                );
+            }
+        }
+        assert!(sites > 0, "no rust-toolchain steps found; the test reads the wrong place");
+    }
+
+    fn walk(dir: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(walk(path.to_str().unwrap()));
+            } else {
+                found.push(path.to_string_lossy().into_owned());
+            }
+        }
+        found
+    }
+
     /// One job of a workflow, as text.
     fn workflow_job<'a>(workflow: &'a str, name: &str) -> &'a str {
         let jobs = workflow.split_once("\njobs:\n").expect("a workflow has jobs").1;

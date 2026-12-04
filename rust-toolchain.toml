@@ -1,0 +1,9 @@
+# The Rust that builds kuma, here and in CI. Every rust-toolchain step in
+# .github names this same version, and a test holds them together. The
+# oldest Rust kuma still builds with is Cargo.toml's rust-version, which
+# CI's oldest-rust job checks.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-linux-musl"]

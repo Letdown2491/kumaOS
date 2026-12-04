@@ -77,6 +77,11 @@ jobs:
 
       - name: work out what this build is
         id: what
+        # Only `cargo metadata` runs here, which any Rust answers, so the
+        # runner's own stable does instead of downloading the pinned
+        # toolchain rust-toolchain.toml names.
+        env:
+          RUSTUP_TOOLCHAIN: stable
         run: |
           set -euo pipefail
           version=$(cargo metadata --no-deps --format-version 1 \
@@ -133,6 +138,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: 1.100.1
           targets: x86_64-unknown-linux-musl
       # No rust-cache: what gets released is built from nothing, so files
       # saved by another run cannot end up in it.
