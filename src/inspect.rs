@@ -1048,6 +1048,7 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
         check_signature_policy(&mut report);
     }
     check_gpu(&mut report);
+    check_drive_health(&mut report);
     check_build_leftovers(leftovers, &mut report);
 
     match host_output(&["df", "-h", "--output=pcent,avail", "/sysroot"])
@@ -5356,8 +5357,375 @@ fn check_gpu(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     }
 }
 
+const UDISKS: &str = "org.freedesktop.UDisks2";
+const UDISKS_DRIVE: &str = "org.freedesktop.UDisks2.Drive";
+const UDISKS_ATA: &str = "org.freedesktop.UDisks2.Drive.Ata";
+const UDISKS_NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
+
+/// One drive's health, as udisks2 reports it.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct DriveHealth {
+    path: String,
+    name: String,
+    nvme: bool,
+    /// ATA: the drive's own "about to fail" verdict.
+    failing: bool,
+    /// ATA: pending and reallocated sectors, -1 when unknown.
+    bad_sectors: i64,
+    /// ATA: attributes past their threshold right now, -1 when unknown.
+    attrs_failing: i64,
+    /// The last self-test's status, in udisks2's words.
+    selftest: String,
+    /// NVMe: the controller's critical warnings; empty is healthy.
+    critical: Vec<String>,
+    /// NVMe: percentage of the rated endurance used. Can pass 100.
+    wear: Option<u64>,
+    /// NVMe: media and data integrity errors.
+    media_errors: Option<u64>,
+}
+
+/// A variant's value in busctl's JSON: `{"type": "s", "data": ...}`.
+fn busctl_prop<'a>(
+    ifaces: &'a serde_json::Value,
+    iface: &str,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    ifaces.get(iface)?.get(name)?.get("data")
+}
+
+/// The drives in udisks2's `GetManagedObjects` answer that report their
+/// health, and how many don't. A drive without SMART (a VM's disk, most
+/// USB enclosures) or one udisks2 hasn't read yet is counted, not graded:
+/// it can't say anything, which is not the same as saying it's fine.
+fn read_drive_health(managed: &serde_json::Value) -> (Vec<DriveHealth>, usize) {
+    let objects = managed.get("data").and_then(|d| d.get(0)).and_then(|o| o.as_object());
+    let (mut drives, mut silent) = (Vec::new(), 0);
+    for (path, ifaces) in objects.into_iter().flatten() {
+        if ifaces.get(UDISKS_DRIVE).is_none() {
+            continue;
+        }
+        let text = |iface, name| {
+            busctl_prop(ifaces, iface, name).and_then(|v| v.as_str()).unwrap_or("").trim()
+        };
+        let number = |iface, name| busctl_prop(ifaces, iface, name).and_then(|v| v.as_i64());
+        let model = text(UDISKS_DRIVE, "Model");
+        let name = if model.is_empty() { text(UDISKS_DRIVE, "Id") } else { model };
+        let mut drive = DriveHealth {
+            path: path.clone(),
+            name: if name.is_empty() { "a drive".into() } else { name.to_string() },
+            bad_sectors: -1,
+            attrs_failing: -1,
+            ..Default::default()
+        };
+        if ifaces.get(UDISKS_NVME).is_some() && number(UDISKS_NVME, "SmartUpdated") > Some(0) {
+            drive.nvme = true;
+            drive.selftest = text(UDISKS_NVME, "SmartSelftestStatus").to_string();
+            drive.critical = busctl_prop(ifaces, UDISKS_NVME, "SmartCriticalWarning")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+        } else if busctl_prop(ifaces, UDISKS_ATA, "SmartEnabled").and_then(|v| v.as_bool())
+            == Some(true)
+            && number(UDISKS_ATA, "SmartUpdated") > Some(0)
+        {
+            drive.failing = busctl_prop(ifaces, UDISKS_ATA, "SmartFailing")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            drive.bad_sectors = number(UDISKS_ATA, "SmartNumBadSectors").unwrap_or(-1);
+            drive.attrs_failing = number(UDISKS_ATA, "SmartNumAttributesFailing").unwrap_or(-1);
+            drive.selftest = text(UDISKS_ATA, "SmartSelftestStatus").to_string();
+        } else {
+            silent += 1;
+            continue;
+        }
+        drives.push(drive);
+    }
+    (drives, silent)
+}
+
+/// Wear and data errors from `SmartGetAttributes` on an NVMe controller.
+fn nvme_wear(attrs: &serde_json::Value) -> (Option<u64>, Option<u64>) {
+    let attrs = attrs.get("data").and_then(|d| d.get(0));
+    let value = |name| attrs?.get(name)?.get("data")?.as_u64();
+    (value("percent_used"), value("media_errors"))
+}
+
+/// What's wrong with one drive, worst first, each with its grade.
+fn drive_problems(d: &DriveHealth) -> Vec<(Grade, String)> {
+    let mut out = Vec::new();
+    for warning in &d.critical {
+        let (grade, words) = match warning.as_str() {
+            "spare" => (Grade::Fail, "is running out of spare blocks".to_string()),
+            "degraded" => (Grade::Fail, "reports its reliability is degraded".to_string()),
+            "readonly" => (Grade::Fail, "has switched itself to read-only".to_string()),
+            "volatile_mem" => (Grade::Fail, "reports its backup memory failed".to_string()),
+            "pmr_readonly" => (Grade::Fail, "reports its persistent memory failed".to_string()),
+            // Over or under its temperature limit: real, and often
+            // passing, so it warns rather than fails.
+            "temperature" => (Grade::Warn, "is outside its safe temperature".to_string()),
+            other => (Grade::Fail, format!("reports a critical warning ({other})")),
+        };
+        out.push((grade, words));
+    }
+    if d.failing {
+        out.push((Grade::Fail, "says it's about to fail".into()));
+    }
+    match d.selftest.as_str() {
+        // ATA's failures are error_*; NVMe's are the segment failures.
+        s if s.starts_with("error_") || s == "known_seg_fail" || s == "unknown_seg_fail" => {
+            out.push((Grade::Fail, "failed its last self-test".into()))
+        }
+        "fatal" | "fatal_error" => {
+            out.push((Grade::Warn, "couldn't finish its last self-test".into()))
+        }
+        _ => {}
+    }
+    if d.bad_sectors > 0 {
+        out.push((Grade::Warn, format!("has {} bad sectors", d.bad_sectors)));
+    }
+    if d.attrs_failing > 0 {
+        out.push((
+            Grade::Warn,
+            format!("has {} health readings past their limit", d.attrs_failing),
+        ));
+    }
+    if let Some(errors) = d.media_errors.filter(|&e| e > 0) {
+        out.push((Grade::Warn, format!("has recorded {errors} data errors")));
+    }
+    if let Some(wear) = d.wear.filter(|&w| w >= 90) {
+        out.push((Grade::Warn, format!("is {wear}% worn")));
+    }
+    out
+}
+
+/// The drive health check's verdict, from what udisks2 reported.
+fn grade_drive_health(drives: &[DriveHealth], silent: usize) -> (Grade, String, Option<Action>) {
+    let mut worst = Grade::Ok;
+    let mut troubled = Vec::new();
+    for d in drives {
+        let problems = drive_problems(d);
+        if problems.is_empty() {
+            continue;
+        }
+        if problems.iter().any(|(g, _)| matches!(g, Grade::Fail)) {
+            worst = Grade::Fail;
+        } else if matches!(worst, Grade::Ok) {
+            worst = Grade::Warn;
+        }
+        let words: Vec<&str> = problems.iter().map(|(_, w)| w.as_str()).collect();
+        troubled.push(format!("{} {}", d.name, words.join(", ")));
+    }
+    let quiet = match silent {
+        0 => String::new(),
+        1 => "1 drive can't report its health".into(),
+        n => format!("{n} drives can't report their health"),
+    };
+    if troubled.is_empty() {
+        let healthy: Vec<String> = drives
+            .iter()
+            .map(|d| match d.wear {
+                Some(w) => format!("{} ({w}% worn)", d.name),
+                None => d.name.clone(),
+            })
+            .collect();
+        let detail = match (healthy.is_empty(), quiet.is_empty()) {
+            (true, true) => "no drives found".to_string(),
+            (true, false) => format!("{quiet} (normal in a VM or a USB enclosure)"),
+            (false, true) => format!("healthy: {}", healthy.join(", ")),
+            (false, false) => format!("healthy: {}; {quiet}", healthy.join(", ")),
+        };
+        return (Grade::Ok, detail, None);
+    }
+    let mut detail = troubled.join("; ");
+    truncate_to(&mut detail, 300);
+    let fix = matches!(worst, Grade::Fail).then(|| {
+        Action::new(
+            "backup",
+            "kuma backup",
+            "copy your files to your backup now, then replace the drive",
+        )
+    });
+    (worst, detail, fix)
+}
+
+/// Drive health, as udisks2 already reads it (#157). Read-only: doctor
+/// never starts a self-test or refreshes SMART data, so the answer is
+/// as fresh as udisks2's own polling.
+fn check_drive_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
+    // Not every image carries udisks2. Without it there's no question to
+    // ask, and warning would grade the image's shape, not the drives.
+    if !Path::new("/usr/libexec/udisks2/udisksd").exists() {
+        return;
+    }
+    let busctl = |args: &[&str]| {
+        let mut all = vec!["busctl", "--system", "--json=short"];
+        all.push("--allow-interactive-authorization=no");
+        all.extend_from_slice(args);
+        host_output(&all).ok().and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
+    };
+    let Some(managed) = busctl(&[
+        "call",
+        UDISKS,
+        "/org/freedesktop/UDisks2",
+        "org.freedesktop.DBus.ObjectManager",
+        "GetManagedObjects",
+    ]) else {
+        // A failed read isn't a healthy drive.
+        report(
+            Grade::Warn,
+            "drive health",
+            "couldn't ask udisks2 about the drives, so their health wasn't checked".into(),
+            None,
+        );
+        return;
+    };
+    let (mut drives, silent) = read_drive_health(&managed);
+    for drive in drives.iter_mut().filter(|d| d.nvme) {
+        let attrs =
+            busctl(&["call", UDISKS, &drive.path, UDISKS_NVME, "SmartGetAttributes", "a{sv}", "0"]);
+        if let Some(attrs) = attrs {
+            (drive.wear, drive.media_errors) = nvme_wear(&attrs);
+        }
+    }
+    let (grade, detail, fix) = grade_drive_health(&drives, silent);
+    report(grade, "drive health", detail, fix);
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// udisks2's GetManagedObjects answer as busctl prints it, for one
+    /// drive with these interfaces.
+    fn udisks_answer(drives: &[(&str, serde_json::Value)]) -> serde_json::Value {
+        let mut objects = serde_json::Map::new();
+        for (path, ifaces) in drives {
+            objects.insert(path.to_string(), ifaces.clone());
+        }
+        serde_json::json!({ "type": "a{oa{sa{sv}}}", "data": [objects] })
+    }
+
+    fn nvme(critical: &[&str], selftest: &str) -> serde_json::Value {
+        serde_json::json!({
+            "org.freedesktop.UDisks2.Drive": {
+                "Model": { "type": "s", "data": "Example NVMe 512GB" },
+                "Id": { "type": "s", "data": "Example-NVMe-512GB-1" },
+            },
+            "org.freedesktop.UDisks2.NVMe.Controller": {
+                "SmartUpdated": { "type": "t", "data": 1796351984u64 },
+                "SmartCriticalWarning": { "type": "as", "data": critical },
+                "SmartSelftestStatus": { "type": "s", "data": selftest },
+            },
+        })
+    }
+
+    fn ata(failing: bool, bad: i64, attrs: i64, selftest: &str) -> serde_json::Value {
+        serde_json::json!({
+            "org.freedesktop.UDisks2.Drive": {
+                "Model": { "type": "s", "data": "Example SATA SSD" },
+            },
+            "org.freedesktop.UDisks2.Drive.Ata": {
+                "SmartSupported": { "type": "b", "data": true },
+                "SmartEnabled": { "type": "b", "data": true },
+                "SmartUpdated": { "type": "t", "data": 1796351984u64 },
+                "SmartFailing": { "type": "b", "data": failing },
+                "SmartNumBadSectors": { "type": "x", "data": bad },
+                "SmartNumAttributesFailing": { "type": "i", "data": attrs },
+                "SmartSelftestStatus": { "type": "s", "data": selftest },
+            },
+        })
+    }
+
+    fn silent_disk() -> serde_json::Value {
+        serde_json::json!({
+            "org.freedesktop.UDisks2.Drive": { "Model": { "type": "s", "data": "QEMU HARDDISK" } },
+        })
+    }
+
+    fn graded(drives: &[(&str, serde_json::Value)]) -> (Grade, String, Option<Action>) {
+        let (drives, silent) = read_drive_health(&udisks_answer(drives));
+        grade_drive_health(&drives, silent)
+    }
+
+    #[test]
+    fn a_healthy_nvme_drive_grades_ok_and_names_its_wear() {
+        let (drives, silent) = read_drive_health(&udisks_answer(&[("/d/1", nvme(&[], "success"))]));
+        assert_eq!(silent, 0);
+        let mut drives = drives;
+        // The shape SmartGetAttributes answers in, measured on a real drive.
+        let attrs = serde_json::json!({ "type": "a{sv}", "data": [{
+            "percent_used": { "type": "y", "data": 8 },
+            "media_errors": { "type": "t", "data": 0 },
+            "avail_spare": { "type": "y", "data": 100 },
+        }]});
+        (drives[0].wear, drives[0].media_errors) = nvme_wear(&attrs);
+        let (grade, detail, fix) = grade_drive_health(&drives, silent);
+        assert!(matches!(grade, Grade::Ok), "{detail}");
+        assert_eq!(detail, "healthy: Example NVMe 512GB (8% worn)");
+        assert!(fix.is_none());
+    }
+
+    #[test]
+    fn a_failing_drive_fails_and_says_to_back_up() {
+        for drive in [
+            nvme(&["spare"], "success"),
+            nvme(&["readonly"], "success"),
+            nvme(&[], "known_seg_fail"),
+            ata(true, 0, 0, "success"),
+            ata(false, 0, 0, "error_read"),
+        ] {
+            let (grade, detail, fix) = graded(&[("/d/1", drive)]);
+            assert!(matches!(grade, Grade::Fail), "{detail}");
+            assert_eq!(fix.expect("a failing drive names a fix").cmd, "kuma backup");
+        }
+    }
+
+    #[test]
+    fn early_signs_warn_without_a_fix() {
+        for (drive, says) in [
+            (nvme(&["temperature"], "success"), "outside its safe temperature"),
+            (nvme(&[], "fatal_error"), "couldn't finish its last self-test"),
+            (ata(false, 12, 0, "success"), "has 12 bad sectors"),
+            (ata(false, 0, 2, "success"), "2 health readings past their limit"),
+            (ata(false, 0, 0, "fatal"), "couldn't finish its last self-test"),
+        ] {
+            let (grade, detail, fix) = graded(&[("/d/1", drive)]);
+            assert!(matches!(grade, Grade::Warn), "{detail}");
+            assert!(detail.contains(says), "{detail}");
+            assert!(fix.is_none(), "{detail}");
+        }
+        let worn =
+            DriveHealth { name: "Worn".into(), nvme: true, wear: Some(93), ..Default::default() };
+        let (grade, detail, _) = grade_drive_health(&[worn], 0);
+        assert!(matches!(grade, Grade::Warn));
+        assert_eq!(detail, "Worn is 93% worn");
+    }
+
+    #[test]
+    fn drives_that_cant_report_are_counted_not_graded() {
+        // A VM's disk has no SMART: the smoke VMs must stay green.
+        let (grade, detail, _) = graded(&[("/d/1", silent_disk())]);
+        assert!(matches!(grade, Grade::Ok), "{detail}");
+        assert!(detail.contains("can't report its health"), "{detail}");
+        // SMART that is off, or never read, says nothing either.
+        let mut off = ata(true, 5, 5, "error_read");
+        off["org.freedesktop.UDisks2.Drive.Ata"]["SmartEnabled"]["data"] = false.into();
+        let mut unread = nvme(&["spare"], "success");
+        unread["org.freedesktop.UDisks2.NVMe.Controller"]["SmartUpdated"]["data"] = 0.into();
+        let (grade, detail, _) = graded(&[("/d/1", off), ("/d/2", unread)]);
+        assert!(matches!(grade, Grade::Ok), "{detail}");
+        assert!(detail.starts_with("2 drives can't report"), "{detail}");
+        let (grade, detail, _) = graded(&[]);
+        assert!(matches!(grade, Grade::Ok));
+        assert_eq!(detail, "no drives found");
+    }
+
+    #[test]
+    fn only_the_troubled_drive_is_named() {
+        let (grade, detail, _) =
+            graded(&[("/d/1", nvme(&[], "success")), ("/d/2", ata(true, 3, 0, "success"))]);
+        assert!(matches!(grade, Grade::Fail));
+        assert_eq!(detail, "Example SATA SSD says it's about to fail, has 3 bad sectors");
+    }
 
     /// The oo7 posture table's rows, held the way the routing table's
     /// rows are: absent grades nothing, the maintained stay lane reads

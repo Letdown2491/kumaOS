@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **`kuma doctor` checks your drives' health** ([#157](https://github.com/Letdown2491/kumaOS/issues/157)). It reads what udisks2 already knows about NVMe and SATA drives. It fails when a drive says it's about to fail, fails a self-test or runs out of spare blocks, and suggests backing up now. It warns about bad sectors, heavy wear or a drive that's too hot. Drives that can't report their health, such as a VM's disk or most USB enclosures, are noted, not graded.
+
 ### Image
 
 - **Thunderbolt docks and devices work without a terminal.** The image now has `bolt`, which approves new Thunderbolt devices as you plug them in on computers with DMA protection. Older computers need `boltctl enroll` once, as [Fixing problems](docs/troubleshooting.md#a-thunderbolt-dock-or-device-doesnt-work) shows.
