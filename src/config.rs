@@ -2109,6 +2109,7 @@ pub(crate) mod tests {
         ("kuma add --flatpak org.gnome.Calculator", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma remove org.gnome.Calculator", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma sync", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("kuma diff", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma capture", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma capture --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma capture io.github.kolunmi.Bazaar --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
