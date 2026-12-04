@@ -52,7 +52,7 @@ use crate::inventory::{observe, to_set, List, Machine};
 use crate::response;
 use crate::say::{and_list, counted, human_size, sentence, upper_first, Style};
 use crate::snapshot;
-use crate::state::{action_json, print_actions, Action, BAKED_BREWS, BAKED_CONFIG, BAKED_FLATPAKS};
+use crate::state::{action_json, Action, BAKED_BREWS, BAKED_CONFIG, BAKED_FLATPAKS};
 use anyhow::{bail, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -186,7 +186,7 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
             .map(|pkg| DiffEntry {
                 change: "add",
                 item: pkg.to_string(),
-                note: "declared, missing from the running image".into(),
+                note: "in kuma.toml, but not in the running system".into(),
             })
             .collect();
     }
@@ -201,18 +201,18 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
                 entries.push(DiffEntry {
                     change: "add",
                     item: app.to_string(),
-                    note: "declared, not installed (convergence installs it)".into(),
+                    note: "in kuma.toml, not installed yet; syncing installs it".into(),
                 });
             }
             for c in found.iter().filter(|c| c.list == "flatpak" && c.doomed) {
                 entries.push(DiffEntry {
                     change: "remove",
                     item: c.item.clone(),
-                    note: "installed, not declared (convergence removes it)".into(),
+                    note: "installed by kuma, no longer in kuma.toml; syncing removes it".into(),
                 });
             }
         }
-        None => skipped = Some("flatpak unavailable, skipped".to_string()),
+        None => skipped = Some("Flatpak isn't available, so this wasn't checked".to_string()),
     }
     stale_image |= image_list_stale(BAKED_FLATPAKS, &declared);
     sections.push(DiffSection { name: "packages.flatpak", entries, skipped });
@@ -227,18 +227,22 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
                     entries.push(DiffEntry {
                         change: "add",
                         item: f.to_string(),
-                        note: "declared, not installed (convergence installs it)".into(),
+                        note: "in kuma.toml, not installed yet; syncing installs it".into(),
                     });
                 }
                 for c in found.iter().filter(|c| c.list == "brew" && c.doomed) {
                     entries.push(DiffEntry {
                         change: "remove",
                         item: c.item.clone(),
-                        note: "no longer declared (convergence removes it)".into(),
+                        note: "installed by kuma, no longer in kuma.toml; syncing removes it"
+                            .into(),
                     });
                 }
             }
-            None => skipped = Some("brew not bootstrapped yet; first boot installs it".to_string()),
+            None => {
+                skipped =
+                    Some("Homebrew isn't set up yet; the first startup installs it".to_string())
+            }
         }
     }
     stale_image |= image_list_stale(BAKED_BREWS, &declared);
@@ -271,14 +275,14 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
         let state = state_of(svc);
         if state != "enabled" && state != "alias" {
             let cure = if state == "disabled" {
-                format!("; `sudo systemctl enable {svc}` reconciles")
+                format!("; `sudo systemctl enable {svc}` turns it on")
             } else {
                 String::new()
             };
             entries.push(DiffEntry {
                 change: "mismatch",
                 item: svc.clone(),
-                note: format!("declared enable, currently {state}{cure}"),
+                note: format!("kuma.toml turns it on, but it's {state}{cure}"),
             });
         }
     }
@@ -287,7 +291,9 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
             entries.push(DiffEntry {
                 change: "mismatch",
                 item: svc.clone(),
-                note: format!("declared disable, currently enabled; `sudo systemctl disable {svc}` reconciles"),
+                note: format!(
+                    "kuma.toml turns it off, but it's on; `sudo systemctl disable {svc}` turns it off"
+                ),
             });
         }
     }
@@ -304,8 +310,8 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
             change: d.change,
             item: d.item(),
             note: match d.change {
-                "add" => "declared, not applied (convergence sets it)".into(),
-                _ => "kuma set it, no longer declared (convergence removes it)".into(),
+                "add" => "in kuma.toml, not applied yet; syncing applies it".into(),
+                _ => "set by kuma, no longer in kuma.toml; syncing removes it".into(),
             },
         })
         .collect();
@@ -320,9 +326,8 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     // writing it down as easily as it can be erased by converging. When
     // convergence is about to destroy something, the keeping edge goes
     // first, because that is the one with a deadline.
-    let mut capture = (!found.iter().all(|c| c.promotes)).then(|| {
-        Action::new("capture", "kuma capture", "keep them: declare what this machine already runs")
-    });
+    let mut capture = (!found.iter().all(|c| c.promotes))
+        .then(|| Action::new("capture", "kuma capture", "adds them to kuma.toml, so they're kept"));
     let mut actions: Vec<Action> = Vec::new();
     if found.iter().any(|c| c.doomed) {
         actions.extend(capture.take());
@@ -331,13 +336,13 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
         actions.push(Action::new(
             "build",
             "kuma build",
-            "bake the edit; `kuma switch` and reboot carry it to the machine",
+            "builds a new system with your changes; then kuma switch and a restart bring it to this computer",
         ));
     } else if converge_hint {
         actions.push(Action::new(
             "sync",
             "kuma sync",
-            "converge now; otherwise the boot/daily run picks this up",
+            "applies the changes now; otherwise the next startup or daily sync does",
         ));
     }
     actions.extend(capture);
@@ -359,52 +364,79 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     }
 
     let observed_all = sections.iter().all(|s| s.skipped.is_none());
+    let style = Style::for_stdout();
+    let mut out = String::new();
     for section in &sections {
         if section.entries.is_empty() && section.skipped.is_none() {
             continue;
         }
-        println!("{}", section.name);
+        out.push_str(&format!("{}\n", style.paint("1", diff_title(section.name))));
+        let width = section.entries.iter().map(|e| e.item.chars().count()).max().unwrap_or(0);
         for e in &section.entries {
             let mark = match e.change {
                 "add" => '+',
                 "remove" => '-',
                 _ => '!',
             };
-            println!("  {mark} {}  {}", e.item, e.note);
+            let pad = " ".repeat(width - e.item.chars().count());
+            out.push_str(&format!("  {mark} {}{pad}   {}\n", e.item, e.note));
         }
         if let Some(reason) = &section.skipped {
-            println!("  ({reason})");
+            out.push_str(&format!("  {}\n", sentence(reason)));
         }
+        out.push('\n');
     }
-    if !adhoc_flatpaks.is_empty() {
-        println!("Ad-hoc flatpaks, kept as yours: {}", adhoc_flatpaks.join(", "));
-    }
-    if !adhoc_brews.is_empty() {
-        println!("Ad-hoc brews, kept as yours: {}", adhoc_brews.join(", "));
+    if !adhoc_flatpaks.is_empty() || !adhoc_brews.is_empty() {
+        out.push_str(&format!(
+            "{}\n",
+            style.paint("1", "Installed outside kuma.toml, and left alone")
+        ));
+        if !adhoc_flatpaks.is_empty() {
+            out.push_str(&format!("  Flatpak apps     {}\n", adhoc_flatpaks.join(", ")));
+        }
+        if !adhoc_brews.is_empty() {
+            out.push_str(&format!("  Homebrew tools   {}\n", adhoc_brews.join(", ")));
+        }
+        out.push('\n');
     }
     if stale_image {
-        println!("\nThe system was built from an older version of {}.", config_path.display());
+        out.push_str(&format!(
+            "Your system was built from an older version of {}.\n",
+            crate::say::tilde(config_path)
+        ));
     } else if !drift && observed_all {
-        let kept = adhoc_flatpaks.len() + adhoc_brews.len();
-        if kept > 0 {
-            println!();
-        }
-        println!("{}", diff_summary(config_path, kept));
+        out.push_str(&format!(
+            "{}\n",
+            diff_summary(config_path, adhoc_flatpaks.len() + adhoc_brews.len())
+        ));
     }
     if !actions.is_empty() {
-        println!();
-        print_actions(&actions);
+        out.push('\n');
+        out.push_str(&crate::say::next("Next", &actions, style));
     }
+    print!("{out}");
     Ok(())
+}
+
+/// A diff section's name, which --json carries, as a title for people.
+fn diff_title(name: &str) -> &str {
+    match name {
+        "packages.rpm" => "System packages",
+        "packages.flatpak" => "Flatpak apps",
+        "packages.brew" => "Homebrew tools",
+        "services" => "Services",
+        "overrides" => "Flatpak permissions",
+        other => other,
+    }
 }
 
 /// The last word when kuma has nothing to change. Apps installed outside
 /// kuma.toml are left alone, so they are not drift, but "this machine
 /// matches" printed under a list of them read as a contradiction.
 fn diff_summary(config_path: &Path, kept: usize) -> String {
-    let path = config_path.display();
+    let path = crate::say::tilde(config_path);
     if kept == 0 {
-        format!("No drift: this machine matches {path}.")
+        format!("This computer matches {path}. kuma has nothing to change.")
     } else {
         format!(
             "Everything in {path} is in place, and kuma won't change anything. {} in it, \
@@ -5968,10 +6000,7 @@ mod tests {
     #[test]
     fn diff_does_not_say_matches_over_a_list_of_kept_apps() {
         let path = Path::new("/home/user/.config/kuma/kuma.toml");
-        assert_eq!(
-            diff_summary(path, 0),
-            "No drift: this machine matches /home/user/.config/kuma/kuma.toml."
-        );
+        assert!(diff_summary(path, 0).contains("kuma has nothing to change"));
         let kept = diff_summary(path, 26);
         assert!(!kept.contains("matches"), "{kept}");
         assert!(kept.contains("The 26 above aren't in it"), "{kept}");
