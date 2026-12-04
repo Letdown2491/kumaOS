@@ -239,6 +239,16 @@ fn reason(stderr: &[u8]) -> String {
 /// Capture stdout even when the command exits non-zero — for tools like
 /// `systemctl is-enabled` that report state through stdout AND exit status.
 /// Err only when the command cannot run at all.
+/// A probe whose exit code means something: the code (None when a
+/// signal ended it) and stdout, whatever the command answered.
+pub fn host_output_code<S: AsRef<str>>(args: &[S]) -> Result<(Option<i32>, String)> {
+    let out = host_command(args)?
+        .stderr(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("failed to run {}", args[0].as_ref()))?;
+    Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_string()))
+}
+
 pub fn host_output_any<S: AsRef<str>>(args: &[S]) -> Result<String> {
     let out = host_command(args)?
         .stderr(std::process::Stdio::null())

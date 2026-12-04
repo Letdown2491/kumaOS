@@ -1110,7 +1110,11 @@ fn facts_of(obs: &Observed) -> [(&'static str, String); 3] {
                 Some(other) => format!(" with kuma {other}"),
                 None => " with an older kuma".into(),
             };
-            format!("{}, built {} ago{by}{edited}", crate::DEFAULT_TAG, human_age(image.age_secs))
+            format!(
+                "{}, built {} ago{by}{edited}",
+                crate::DEFAULT_TAG,
+                crate::say::human_age(image.age_secs)
+            )
         }
     };
     let machine = match &obs.machine {
@@ -1130,16 +1134,6 @@ fn facts_of(obs: &Observed) -> [(&'static str, String); 3] {
         }
     };
     [("config", config), ("image", image), ("machine", machine)]
-}
-
-fn human_age(secs: u64) -> String {
-    use crate::say::counted;
-    match secs {
-        s if s < 60 => counted(s as usize, "second", "seconds"),
-        s if s < 3600 => counted((s / 60) as usize, "minute", "minutes"),
-        s if s < 86400 => counted((s / 3600) as usize, "hour", "hours"),
-        s => counted((s / 86400) as usize, "day", "days"),
-    }
 }
 
 /// "5 system packages, 1 Flatpak app, 6 Homebrew tools".
@@ -1191,7 +1185,7 @@ mod tests {
              Next\n  kuma doctor   Checks this computer's health in detail.\n\n\
              Run kuma --help to see every command.\n"
         );
-        assert_eq!(human_age(4 * 3600 + 5), "4 hours");
+        assert_eq!(crate::say::human_age(4 * 3600 + 5), "4 hours");
         assert_eq!(package_counts(1, 1, 2), "1 system package, 1 Flatpak app, 2 Homebrew tools");
     }
 

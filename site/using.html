@@ -212,6 +212,15 @@ version of kumaOS. Use <code>kuma update</code> in between to get Fedora’s sec
 fixes sooner. <code>kuma doctor</code> reminds you if your system is more than a
 month old.</p>
 <p>If you don’t use a desktop, there isn’t a published image to upgrade to. Use <code>kuma update</code> for Fedora’s updates. To get a new version of kumaOS, build with a newer copy of kuma.</p>
+<h3 id="firmware-updates">Firmware updates</h3>
+<p>Firmware is the software inside your hardware: the computer’s own startup settings (UEFI), and often its drive, dock, touchpad or webcam. Updates come from the hardware makers through the <a href="https://fwupd.org">Linux Vendor Firmware Service</a>, and kumaOS’s <code>fwupd</code> downloads the list of them once a day. It never installs them on its own.</p>
+<p><code>kuma doctor</code> tells you when one is waiting. To see them yourself:</p>
+<pre tabindex="0">fwupdmgr get-updates</pre>
+<p>To install them:</p>
+<pre tabindex="0">fwupdmgr update</pre>
+<p>It asks for your password if it needs it. Plug a laptop in first, and don’t turn the computer off while an update installs.</p>
+<p><strong>Some updates finish when you restart.</strong> fwupdmgr says so, and offers to restart for you.</p>
+<p><strong>Firmware can’t be rolled back the way your system can.</strong> <code>kuma rollback</code> doesn’t undo it, so install firmware updates when you have time to deal with a problem, not just before you need the computer.</p>
 <h2 id="go-back-to-the-previous-system">Go back to the previous system</h2>
 <p>If something is wrong after an update, go back, then restart:</p>
 <pre tabindex="0">kuma rollback --yes</pre>

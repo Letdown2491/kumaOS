@@ -120,6 +120,16 @@ pub(crate) fn next(heading: &str, actions: &[Action], style: Style) -> String {
     out
 }
 
+/// A length of time in the largest whole unit: "4 hours", "1 day".
+pub fn human_age(secs: u64) -> String {
+    match secs {
+        s if s < 60 => counted(s as usize, "second", "seconds"),
+        s if s < 3600 => counted((s / 60) as usize, "minute", "minutes"),
+        s if s < 86400 => counted((s / 3600) as usize, "hour", "hours"),
+        s => counted((s / 86400) as usize, "day", "days"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

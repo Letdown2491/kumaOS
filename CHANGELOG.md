@@ -12,6 +12,7 @@
 ### Added
 
 - **`kuma doctor` checks your drives' health** ([#157](https://github.com/Letdown2491/kumaOS/issues/157)). It reads what udisks2 already knows about NVMe and SATA drives. It fails when a drive says it's about to fail, fails a self-test or runs out of spare blocks, and suggests backing up now. It warns about bad sectors, heavy wear or a drive that's too hot. Drives that can't report their health, such as a VM's disk or most USB enclosures, are noted, not graded.
+- **`kuma doctor` tells you about firmware updates** ([#151](https://github.com/Letdown2491/kumaOS/issues/151)). fwupd already downloads the list of updates for your computer's UEFI, drives, docks and other hardware every day, but nothing said when one was waiting. Doctor now warns, names each device and its new version, and suggests `fwupdmgr update`. It says when it couldn't check, or when fwupd's list is over a month old, instead of calling the computer up to date. [Use kumaOS](docs/using.md#firmware-updates) explains installing them, and that firmware can't be rolled back.
 
 ### Fixed
 

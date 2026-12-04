@@ -47,10 +47,10 @@
 use crate::config::Config;
 use crate::containerfile::{HTREE_PIN_VERSION, NGIT_PIN_VERSION};
 use crate::hibernate;
-use crate::host::{host_output, host_output_any};
+use crate::host::{host_output, host_output_any, host_output_code};
 use crate::inventory::{observe, to_set, List, Machine};
 use crate::response;
-use crate::say::{and_list, counted, human_size, sentence, upper_first, Style};
+use crate::say::{and_list, counted, human_age, human_size, sentence, upper_first, Style};
 use crate::snapshot;
 use crate::state::{action_json, Action, BAKED_BREWS, BAKED_CONFIG, BAKED_FLATPAKS};
 use anyhow::{bail, Result};
@@ -1115,6 +1115,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
     }
     check_gpu(&mut report);
     check_drive_health(&mut report);
+    check_firmware(&mut report);
     check_build_leftovers(leftovers, &mut report);
 
     match host_output(&["df", "-h", "--output=pcent,avail", "/sysroot"])
@@ -1392,6 +1393,7 @@ fn check_meta(name: &str) -> Option<(Group, &'static str, &'static str)> {
     Some(match name {
         "deployment" => (System, "Your system", "rollback"),
         "release" => (System, "kumaOS release", "updates"),
+        "firmware" => (System, "Firmware updates", "firmware"),
         "units" => (System, "System services", "services"),
         "user units" => (System, "Your services", "services"),
         "enablement" => (System, "Enabled services", "services"),
@@ -5994,8 +5996,295 @@ fn check_drive_health(report: &mut impl FnMut(Grade, &str, String, Option<Action
     report(grade, "drive health", detail, fix);
 }
 
+/// One firmware update fwupd offers: a device, the version it runs,
+/// and the newest release for it.
+#[derive(Debug, PartialEq)]
+struct FirmwareUpdate {
+    device: String,
+    from: String,
+    to: String,
+    reboot: bool,
+    urgent: bool,
+}
+
+/// What `fwupdmgr get-updates --json` answered.
+#[derive(Debug, PartialEq)]
+enum FirmwareAnswer {
+    Updates(Vec<FirmwareUpdate>),
+    /// fwupdmgr's "nothing to do" (exit 2): no device has an update.
+    Nothing,
+    Failed,
+}
+
+/// When fwupd last downloaded its list of updates.
+#[derive(Debug, PartialEq)]
+enum FirmwareList {
+    /// No download source is turned on, so no list ever arrives.
+    Off,
+    Never,
+    At(u64),
+}
+
+/// The answer, from fwupdmgr's exit code and stdout. JSON wins when it
+/// parses, because that's the document; exit 2 without one is "nothing
+/// to do", and anything else is a failure, never a clean bill.
+fn read_firmware_updates(code: Option<i32>, stdout: &str) -> FirmwareAnswer {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(stdout) else {
+        return if code == Some(2) { FirmwareAnswer::Nothing } else { FirmwareAnswer::Failed };
+    };
+    let Some(devices) = doc["Devices"].as_array() else { return FirmwareAnswer::Failed };
+    let updates = devices
+        .iter()
+        .filter_map(|dev| {
+            // fwupd lists the newest release first.
+            let release = dev["Releases"].as_array()?.first()?;
+            let flags = dev["Flags"].as_array();
+            Some(FirmwareUpdate {
+                device: dev["Name"].as_str().unwrap_or("A device").to_string(),
+                from: dev["Version"].as_str().unwrap_or("?").to_string(),
+                to: release["Version"].as_str().unwrap_or("?").to_string(),
+                reboot: flags.is_some_and(|f| f.iter().any(|x| x == "needs-reboot")),
+                urgent: matches!(release["Urgency"].as_str(), Some("high" | "critical")),
+            })
+        })
+        .collect();
+    FirmwareAnswer::Updates(updates)
+}
+
+/// The newest refresh among fwupd's turned-on download sources, from
+/// `fwupdmgr get-remotes --json`. A remote that never refreshed has an
+/// Mtime of -1.
+fn firmware_list_age(remotes: &serde_json::Value) -> FirmwareList {
+    let downloads: Vec<&serde_json::Value> = remotes["Remotes"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter(|r| r["Kind"] == "download" && r["Enabled"].as_bool() == Some(true))
+                .collect()
+        })
+        .unwrap_or_default();
+    if downloads.is_empty() {
+        return FirmwareList::Off;
+    }
+    match downloads.iter().filter_map(|r| r["Mtime"].as_i64()).filter(|m| *m > 0).max() {
+        Some(mtime) => FirmwareList::At(mtime as u64),
+        None => FirmwareList::Never,
+    }
+}
+
+/// Older than this, the list may be missing updates: fwupd refreshes it
+/// daily, so a month means the refresh has stopped working.
+const FIRMWARE_LIST_STALE_SECS: u64 = 30 * 86400;
+
+fn grade_firmware(
+    answer: &FirmwareAnswer,
+    list: &FirmwareList,
+    now: u64,
+) -> (Grade, String, Option<Action>) {
+    let refresh = || {
+        Some(Action::new(
+            "refresh",
+            "fwupdmgr refresh",
+            "downloads the newest list of firmware updates",
+        ))
+    };
+    let age = match list {
+        FirmwareList::At(at) => Some(now.saturating_sub(*at)),
+        _ => None,
+    };
+    let stale = age.filter(|a| *a > FIRMWARE_LIST_STALE_SECS);
+    match (answer, list) {
+        (FirmwareAnswer::Failed, _) => (
+            Grade::Warn,
+            "Couldn't ask fwupd for firmware updates, so they weren't checked".into(),
+            None,
+        ),
+        (_, FirmwareList::Off) => (
+            Grade::Ok,
+            "fwupd's download source is turned off, so firmware updates aren't checked".into(),
+            None,
+        ),
+        (FirmwareAnswer::Updates(updates), _) if !updates.is_empty() => {
+            let named: Vec<String> = updates
+                .iter()
+                .map(|u| {
+                    let notes: Vec<&str> = [(u.urgent, "urgent"), (u.reboot, "needs a restart")]
+                        .into_iter()
+                        .filter_map(|(on, word)| on.then_some(word))
+                        .collect();
+                    let notes =
+                        if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+                    format!("{} {} → {}{notes}", u.device, u.from, u.to)
+                })
+                .collect();
+            let mut detail = format!(
+                "{} waiting: {}",
+                counted(updates.len(), "firmware update", "firmware updates"),
+                named.join("; ")
+            );
+            if let Some(stale) = stale {
+                detail.push_str(&format!(
+                    ". fwupd's list is {} old, so there may be more",
+                    human_age(stale)
+                ));
+            }
+            truncate_to(&mut detail, 300);
+            let fix = Action::new(
+                "firmware",
+                "fwupdmgr update",
+                "installs them; some need a restart, and firmware can't be rolled back like the system can",
+            );
+            (Grade::Warn, detail, Some(fix))
+        }
+        (_, FirmwareList::Never) => (
+            Grade::Warn,
+            "fwupd hasn't downloaded its list of firmware updates yet, so kuma can't tell whether any are waiting".into(),
+            refresh(),
+        ),
+        _ => match stale {
+            Some(stale) => (
+                Grade::Warn,
+                format!(
+                    "fwupd's list of firmware updates is {} old, so newer updates may be missing",
+                    human_age(stale)
+                ),
+                refresh(),
+            ),
+            None => (
+                Grade::Ok,
+                format!(
+                    "No firmware updates are waiting (fwupd's list is {} old)",
+                    human_age(age.unwrap_or(0))
+                ),
+                None,
+            ),
+        },
+    }
+}
+
+/// Firmware updates, as fwupd already knows them (#151). Read-only:
+/// doctor never refreshes the list or installs anything, so this costs
+/// two quick calls to fwupdmgr.
+fn check_firmware(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
+    // An image without fwupd has nothing to ask.
+    if !Path::new("/usr/libexec/fwupd/fwupd").exists() {
+        return;
+    }
+    let (code, stdout) = host_output_code(&[
+        "fwupdmgr",
+        "get-updates",
+        "--json",
+        "--no-metadata-check",
+        "--no-unreported-check",
+    ])
+    .unwrap_or((None, String::new()));
+    let answer = read_firmware_updates(code, &stdout);
+    let list = host_output(&["fwupdmgr", "get-remotes", "--json"])
+        .ok()
+        .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
+        .map(|remotes| firmware_list_age(&remotes))
+        .unwrap_or(FirmwareList::Never);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (grade, detail, fix) = grade_firmware(&answer, &list, now);
+    report(grade, "firmware", detail, fix);
+}
+
 #[cfg(test)]
 mod tests {
+    fn fw_update(device: &str, from: &str, to: &str) -> FirmwareUpdate {
+        FirmwareUpdate {
+            device: device.into(),
+            from: from.into(),
+            to: to.into(),
+            reboot: false,
+            urgent: false,
+        }
+    }
+
+    #[test]
+    fn fwupds_answer_reads_as_updates_nothing_or_a_failure() {
+        // Trimmed from a real 45.10.0 machine with a pending dbx update.
+        let doc = r#"{"Devices":[{"Name":"UEFI dbx","Version":"20250902",
+            "Flags":["internal","updatable","needs-reboot"],
+            "Releases":[{"Version":"20260707","Urgency":"high"},{"Version":"20250902"}]},
+            {"Name":"Touchpad","Version":"1.0","Flags":[]}]}"#;
+        assert_eq!(
+            read_firmware_updates(Some(0), doc),
+            FirmwareAnswer::Updates(vec![FirmwareUpdate {
+                reboot: true,
+                urgent: true,
+                ..fw_update("UEFI dbx", "20250902", "20260707")
+            }]),
+            "a device with no releases has nothing to offer"
+        );
+        assert_eq!(read_firmware_updates(Some(2), ""), FirmwareAnswer::Nothing);
+        assert_eq!(read_firmware_updates(Some(1), "error"), FirmwareAnswer::Failed);
+        assert_eq!(read_firmware_updates(None, ""), FirmwareAnswer::Failed);
+    }
+
+    #[test]
+    fn the_list_age_comes_from_turned_on_download_sources() {
+        let remotes = |entries: &str| -> serde_json::Value {
+            serde_json::from_str(&format!(r#"{{"Remotes":[{entries}]}}"#)).unwrap()
+        };
+        let dir = r#"{"Kind":"directory","Enabled":true,"Mtime":0}"#;
+        let off = r#"{"Kind":"download","Enabled":false,"Mtime":-1}"#;
+        let lvfs = |mtime: i64| format!(r#"{{"Kind":"download","Enabled":true,"Mtime":{mtime}}}"#);
+        assert_eq!(firmware_list_age(&remotes(&format!("{dir},{off}"))), FirmwareList::Off);
+        assert_eq!(
+            firmware_list_age(&remotes(&format!("{dir},{}", lvfs(-1)))),
+            FirmwareList::Never
+        );
+        assert_eq!(
+            firmware_list_age(&remotes(&format!("{off},{}", lvfs(1_796_293_038)))),
+            FirmwareList::At(1_796_293_038)
+        );
+    }
+
+    #[test]
+    fn firmware_grades_say_what_is_waiting_and_never_guess() {
+        let now = 1_796_360_215;
+        let fresh = FirmwareList::At(now - 3600);
+        let dbx = FirmwareUpdate {
+            reboot: true,
+            urgent: true,
+            ..fw_update("UEFI dbx", "20250902", "20260707")
+        };
+        let (grade, detail, fix) = grade_firmware(&FirmwareAnswer::Updates(vec![dbx]), &fresh, now);
+        assert!(matches!(grade, Grade::Warn));
+        assert_eq!(
+            detail,
+            "1 firmware update waiting: UEFI dbx 20250902 → 20260707 (urgent, needs a restart)"
+        );
+        assert_eq!(fix.unwrap().cmd, "fwupdmgr update");
+
+        let (grade, detail, fix) = grade_firmware(&FirmwareAnswer::Nothing, &fresh, now);
+        assert!(matches!(grade, Grade::Ok));
+        assert_eq!(detail, "No firmware updates are waiting (fwupd's list is 1 hour old)");
+        assert!(fix.is_none());
+        let empty = FirmwareAnswer::Updates(Vec::new());
+        assert!(matches!(grade_firmware(&empty, &fresh, now).0, Grade::Ok));
+
+        // "Couldn't check" is never "up to date".
+        let (grade, _, fix) = grade_firmware(&FirmwareAnswer::Nothing, &FirmwareList::Never, now);
+        assert!(matches!(grade, Grade::Warn));
+        assert_eq!(fix.unwrap().cmd, "fwupdmgr refresh");
+        let old = FirmwareList::At(now - 40 * 86400);
+        let (grade, detail, _) = grade_firmware(&FirmwareAnswer::Nothing, &old, now);
+        assert!(matches!(grade, Grade::Warn));
+        assert!(detail.contains("40 days old"), "{detail}");
+        let (grade, detail, _) =
+            grade_firmware(&FirmwareAnswer::Updates(vec![fw_update("SSD", "1", "2")]), &old, now);
+        assert!(matches!(grade, Grade::Warn));
+        assert!(detail.ends_with("40 days old, so there may be more"), "{detail}");
+        assert!(matches!(grade_firmware(&FirmwareAnswer::Failed, &fresh, now).0, Grade::Warn));
+
+        // Turned off on purpose isn't a problem to fix.
+        assert!(matches!(
+            grade_firmware(&FirmwareAnswer::Nothing, &FirmwareList::Off, now).0,
+            Grade::Ok
+        ));
+    }
 
     #[test]
     fn diff_does_not_say_matches_over_a_list_of_kept_apps() {

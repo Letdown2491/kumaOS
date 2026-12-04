@@ -251,6 +251,28 @@ month old.
 
 If you don't use a desktop, there isn't a published image to upgrade to. Use `kuma update` for Fedora's updates. To get a new version of kumaOS, build with a newer copy of kuma.
 
+### Firmware updates
+
+Firmware is the software inside your hardware: the computer's own startup settings (UEFI), and often its drive, dock, touchpad or webcam. Updates come from the hardware makers through the [Linux Vendor Firmware Service](https://fwupd.org), and kumaOS's `fwupd` downloads the list of them once a day. It never installs them on its own.
+
+`kuma doctor` tells you when one is waiting. To see them yourself:
+
+```console
+$ fwupdmgr get-updates
+```
+
+To install them:
+
+```console
+$ fwupdmgr update
+```
+
+It asks for your password if it needs it. Plug a laptop in first, and don't turn the computer off while an update installs.
+
+**Some updates finish when you restart.** fwupdmgr says so, and offers to restart for you.
+
+**Firmware can't be rolled back the way your system can.** `kuma rollback` doesn't undo it, so install firmware updates when you have time to deal with a problem, not just before you need the computer.
+
 ## Go back to the previous system
 
 If something is wrong after an update, go back, then restart:
