@@ -32,7 +32,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use config::Config;
 use host::{host_output, host_output_any, note, run_host};
 use serde_json::Value;
-use state::{action_json, print_actions, reboot_action, shell_quote, Action};
+use state::{action_json, reboot_action, shell_quote, Action};
 use std::path::{Path, PathBuf};
 
 pub(crate) const DEFAULT_TAG: &str = "localhost/kuma:latest";
@@ -5122,14 +5122,20 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     }
     if !installing {
         println!(
-            "\nNothing has been changed. Run this in a terminal and kuma asks for anything \
-             missing, then\nfor one last confirmation before it erases {}. With --yes and no \
-             terminal there is no\nconfirmation: it needs --user, reads {}from standard input, \
-             and cannot be undone.\n",
+            "\nNothing has been changed. In a terminal, kuma asks for anything missing, then \
+             asks once more before it erases {}. With --yes and no terminal, it doesn't ask: \
+             it needs --user, reads {}from standard input, and can't be undone.\n",
             disk.display(),
             if encrypt { "the disk passphrase and then the password " } else { "the password " }
         );
-        print_actions(&[Action::new("install", confirm, "install it")]);
+        print!(
+            "{}",
+            say::next(
+                "Next",
+                &[Action::new("install", confirm, "installs it")],
+                say::Style::for_stdout()
+            )
+        );
         return Ok(());
     }
 
@@ -5324,9 +5330,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     }
     if to_file {
         println!(
-            "\nBoot it with UEFI firmware, which a disk image needs and a plain qemu invocation \
-             does not supply, and with a 3D-capable device, without which the desktop logs in \
-             to a black screen:\n\n{}",
+            "\nStart it with UEFI firmware, which a disk image needs and plain qemu doesn't \
+             provide, and with 3D graphics, without which the desktop shows a black screen \
+             after login:\n\n{}",
             disk_image_boot_hint(disk)
         );
         // Named rather than removed. Deleting a firmware entry on
@@ -5338,9 +5344,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         };
         if !added.is_empty() {
             println!(
-                "\nInstalling added {} to this machine's firmware, naming the ESP inside the \
-                 image. It points at a partition no firmware can find, and it sorts ahead of \
-                 the entries that can boot. Remove it with:\n",
+                "\nInstalling added {} to this computer's firmware, pointing at the image's \
+                 boot partition. Firmware can't find that partition, and the entry comes \
+                 before the ones that work. Remove it with:\n",
                 if added.len() == 1 { "a boot entry" } else { "boot entries" }
             );
             for number in &added {
@@ -5349,7 +5355,8 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         return Ok(());
     }
-    print_actions(&[reboot]);
+    println!();
+    print!("{}", say::next("Next", &[reboot], say::Style::for_stdout()));
     Ok(())
 }
 

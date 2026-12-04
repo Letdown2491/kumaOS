@@ -429,18 +429,10 @@ pub fn reboot_action() -> Action {
     )
 }
 
-/// The JSON twin of print_actions: one shape for affordances everywhere
+/// The JSON twin of say::next: one shape for affordances everywhere
 /// --json is spoken (bare kuma, doctor, diff).
 pub fn action_json(action: &Action) -> serde_json::Value {
     serde_json::json!({ "rel": action.rel, "cmd": action.cmd, "why": action.why })
-}
-
-/// The one rendering every affordance uses: aligned `→ cmd   why` lines.
-pub fn print_actions(actions: &[Action]) {
-    let width = actions.iter().map(|a| a.cmd.chars().count()).max().unwrap_or(0);
-    for action in actions {
-        println!("  → {:<width$}   {}", action.cmd, action.why);
-    }
 }
 
 enum ConfigFact {
