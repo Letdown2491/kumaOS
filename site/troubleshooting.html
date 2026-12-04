@@ -50,6 +50,7 @@
 <div class="wrap">
 <div class="side">
 <nav aria-label="On this page"><strong>On this page</strong>
+<a href="#the-usb-stick-doesnt-show-up-in-the-boot-menu">The USB stick doesn’t show up in the boot menu</a>
 <a href="#the-computer-wont-start-after-an-update">The computer won’t start after an update</a>
 <a href="#my-apps-are-missing-after-i-install">My apps are missing after I install</a>
 <a href="#i-changed-kumatoml-but-nothing-happened">I changed kuma.toml, but nothing happened</a>
@@ -79,10 +80,16 @@
 </div>
 <div class="text">
 <pre tabindex="0">kuma doctor</pre>
-<p>Each line starts with <code>ok</code>, <code>warn</code> or <code>FAIL</code>. If there’s something you
-can do, it’s on the line below, after an arrow. Some checks need
-administrator access. If one couldn’t be checked, run
-<code>sudo kuma doctor</code>.</p>
+<p>It lists any problems first, each with a <code>Fix:</code> line showing the command to run, then one <code>ok</code> line for each group of checks that’s fine. Some checks need administrator access. If one couldn’t be checked, run <code>sudo kuma doctor</code>.</p>
+<h2 id="the-usb-stick-doesnt-show-up-in-the-boot-menu">The USB stick doesn’t show up in the boot menu</h2>
+<p>kumaOS only starts in UEFI mode. If your computer is set to start older systems, called Legacy, CSM or BIOS mode, it skips the kumaOS USB stick, so the stick is missing from the boot menu or the computer starts your old system instead.</p>
+<ol>
+<li>Restart and open the firmware settings. The key is usually F2, F10, F12, Del or Esc, and the computer often shows it on screen as it starts.</li>
+<li>Find the boot settings and turn off CSM, Legacy or BIOS mode, or set the boot mode to UEFI.</li>
+<li>Save, restart, and pick the USB stick from the boot menu.</li>
+</ol>
+<p>Switching modes can stop your old system from starting, so do it when you’re ready to install, after you’ve <a href="moving.html#before-you-start">backed up your files</a>. Installing kumaOS erases the disk anyway.</p>
+<p>If there’s no UEFI setting at all, the computer is probably from before about 2012, and kumaOS can’t run on it.</p>
 <h2 id="the-computer-wont-start-after-an-update">The computer won’t start after an update</h2>
 <p>After an update, kumaOS checks that the new system starts properly. If
 that fails three times, it goes back to the previous system by itself.

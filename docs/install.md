@@ -8,8 +8,7 @@ This guide takes you from a USB stick to your new desktop. If your computer alre
 
 ## What you need
 
-- A computer with a 64-bit Intel or AMD processor that starts in UEFI
-  mode. Most computers from the last ten years can.
+- A computer with a 64-bit Intel or AMD processor that starts in UEFI mode. Most computers from the last ten years can. If the USB stick doesn't show up, [switch the firmware to UEFI](troubleshooting.md#the-usb-stick-doesnt-show-up-in-the-boot-menu).
 - A disk of at least 16 GB. Use a bigger one if you can: your apps and
   files need room too.
 - A USB stick of at least 4 GB. Everything on it will be erased.

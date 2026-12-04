@@ -6,10 +6,19 @@ Start with a checkup:
 $ kuma doctor
 ```
 
-Each line starts with `ok`, `warn` or `FAIL`. If there's something you
-can do, it's on the line below, after an arrow. Some checks need
-administrator access. If one couldn't be checked, run
-`sudo kuma doctor`.
+It lists any problems first, each with a `Fix:` line showing the command to run, then one `ok` line for each group of checks that's fine. Some checks need administrator access. If one couldn't be checked, run `sudo kuma doctor`.
+
+## The USB stick doesn't show up in the boot menu
+
+kumaOS only starts in UEFI mode. If your computer is set to start older systems, called Legacy, CSM or BIOS mode, it skips the kumaOS USB stick, so the stick is missing from the boot menu or the computer starts your old system instead.
+
+1. Restart and open the firmware settings. The key is usually F2, F10, F12, Del or Esc, and the computer often shows it on screen as it starts.
+2. Find the boot settings and turn off CSM, Legacy or BIOS mode, or set the boot mode to UEFI.
+3. Save, restart, and pick the USB stick from the boot menu.
+
+Switching modes can stop your old system from starting, so do it when you're ready to install, after you've [backed up your files](moving.md#before-you-start). Installing kumaOS erases the disk anyway.
+
+If there's no UEFI setting at all, the computer is probably from before about 2012, and kumaOS can't run on it.
 
 ## The computer won't start after an update
 
