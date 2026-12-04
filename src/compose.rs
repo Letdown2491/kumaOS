@@ -337,7 +337,7 @@ pub fn compose(config: &Config, tag: &str) -> Result<()> {
     // without this the compose does all its work and dies at the export.
     std::fs::create_dir(work.join("out")).context("cannot create compose output dir")?;
 
-    note("Composing kuma's base from Fedora's repos (this is the slow, cached step)...");
+    note("Making the system's base from Fedora's repos (slow the first time, then reused)...");
     let work_str = path_str(work)?;
     // The runner's ground moves under a green CI, and this is the third
     // time the house has measured it: GitHub's ubuntu-26.04 snapshot
@@ -403,7 +403,7 @@ pub fn compose(config: &Config, tag: &str) -> Result<()> {
         .find(|line| !line.is_empty())
         .context("podman pull printed no image id")?;
     run_host(&["podman", "tag", id, tag])?;
-    note(&format!("Composed base ready: {tag}."));
+    note(&format!("The base is ready: {tag}."));
     Ok(())
 }
 

@@ -213,19 +213,23 @@ pub fn plan(disk_bytes: u64, encrypt: bool, sizes: &Sizes) -> Result<Vec<Partiti
             label: "EFI-SYSTEM",
             size_mib: Some(sizes.esp_mib),
             type_code: "uefi",
-            purpose: "bootloader, read by the firmware",
+            purpose: "starts the computer; the firmware reads it",
         },
         Partition {
             label: "boot",
             size_mib: Some(sizes.boot_mib),
             type_code: "linux",
-            purpose: "kernels and initramfs, outside any encryption",
+            purpose: "the kernels, kept outside any encryption",
         },
         Partition {
             label: "root",
             size_mib: None,
             type_code: "linux",
-            purpose: if encrypt { "LUKS, holding a btrfs root" } else { "btrfs root" },
+            purpose: if encrypt {
+                "the system and your files, encrypted, on btrfs"
+            } else {
+                "the system and your files, on btrfs"
+            },
         },
     ])
 }

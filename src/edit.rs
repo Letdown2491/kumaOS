@@ -40,13 +40,13 @@ pub fn open(path: &Path, print: bool) -> Result<()> {
         // asked to make one.
         if Path::new(crate::state::BAKED_CONFIG).exists() {
             bail!(
-                "no declaration at {}; this machine was built from {}, and \
-                 `kuma init` writes you a copy to edit",
+                "there's no kuma.toml at {}. This computer was built from {}, and \
+                 kuma init makes you a copy to edit",
                 path.display(),
                 crate::state::BAKED_CONFIG
             );
         }
-        bail!("no declaration at {}; `kuma init` writes one", path.display());
+        bail!("there's no kuma.toml at {}; kuma init makes one", path.display());
     }
     let editor = editor();
     let error = exec_editor(&editor, path);

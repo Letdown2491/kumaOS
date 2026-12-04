@@ -679,10 +679,12 @@ smoke_image() {
         # reason the message could not express (a base that had genuinely
         # moved, before the pull above existed), and a failure that names
         # only its own assertion sends somebody looking in the wrong place.
+        # Read from the JSON, whose keys are the contract; the sentence
+        # is prose and is free to change.
         local checked
-        checked=$("$KUMA" --config "$file" update --check 2>&1 || true)
-        case "$checked" in
-            *"is current"*) ;;
+        checked=$("$KUMA" --config "$file" --json update --check 2>/dev/null || true)
+        case "$(python3 -c 'import sys,json; print(json.load(sys.stdin).get("moved"))' <<<"$checked" 2>/dev/null)" in
+            False) ;;
             *) bad "update --check disagrees with the lock this build just wrote: $checked" ;;
         esac
         ok "check agrees with the fresh lock"
@@ -697,16 +699,14 @@ smoke_image() {
             || bad "lock doesn't reference the composed base tag"
         ok "lock records the composed base"
 
-        # Captured rather than piped: the check's answer names "composed"
-        # in its first line and then lists every package the repos have
-        # moved, hundreds of lines when Fedora's backlog is deep. `grep
-        # -q` stops at the match and closes the pipe, kuma's next write
-        # dies with EPIPE, and under pipefail the panic's exit status
-        # fails this pipeline though the word it greps for was there.
-        # A capture reads to EOF; nothing downstream can close early.
-        checked=$("$KUMA" --config "$file" update --check 2>&1 || true)
-        grep -q 'composed' <<<"$checked" \
-            || bad "update --check doesn't explain composed-base updates: $checked"
+        # Captured rather than piped: the answer can list hundreds of
+        # moved packages, and a reader that closes the pipe early makes
+        # kuma's next write die with EPIPE, which pipefail reports as a
+        # failure. A capture reads to EOF. Read from the JSON, whose keys
+        # are the contract; the sentence is prose and is free to change.
+        checked=$("$KUMA" --config "$file" --json update --check 2>/dev/null || true)
+        [ "$(python3 -c 'import sys,json; print(json.load(sys.stdin).get("composed"))' <<<"$checked" 2>/dev/null)" = True ] \
+            || bad "update --check doesn't report a composed base: $checked"
         ok "check explains recompose semantics"
     fi
 }

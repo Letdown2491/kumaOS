@@ -505,10 +505,12 @@ pub fn ask_hostname(given: Option<String>) -> Result<String> {
 pub fn check_hostname(name: &str) -> Result<()> {
     crate::config::validate_name(name, "hostname", &['.', '-'])?;
     if name.len() > 64 {
-        bail!("hostname {name:?} is longer than 64 characters");
+        bail!("the computer name {name:?} is longer than 64 characters");
     }
     if name.split('.').any(|part| part.is_empty() || part.starts_with('-') || part.ends_with('-')) {
-        bail!("hostname {name:?} has a part that is empty, or that starts or ends with '-'");
+        bail!(
+            "the computer name {name:?} has an empty part, or a part that starts or ends with '-'"
+        );
     }
     Ok(())
 }
@@ -573,7 +575,7 @@ pub fn disk_objections(
     // could not fire, with a test that passed only because it fed the
     // input by hand.
     if !to_file && !disk.starts_with("/dev/") {
-        out.push(format!("{disk} is not a device path"));
+        out.push(format!("{disk} isn't a device path, such as /dev/sda"));
     }
 
     // lsblk first, because it is the only one that sees through LUKS and
@@ -644,9 +646,9 @@ pub fn membership_objections(fstypes: &str) -> Vec<String> {
 pub fn whole_disk_objection(disk: &str, lsblk_type: &str) -> Option<String> {
     match lsblk_type.trim() {
         "disk" | "loop" => None,
-        "" => Some(format!("lsblk does not say what {disk} is")),
+        "" => Some(format!("lsblk doesn't say what {disk} is")),
         "part" => Some(format!("{disk} is a partition, and installing needs the whole disk")),
-        other => Some(format!("{disk} is not a disk: lsblk calls it {other}")),
+        other => Some(format!("{disk} isn't a whole disk: lsblk calls it {other}")),
     }
 }
 
@@ -714,7 +716,7 @@ fn shared_btrfs(here: &[(String, String)], elsewhere: &[(String, String)]) -> Ve
 pub fn mounted_btrfs_objections(knames: &str, in_use: &str) -> Result<Vec<String>> {
     let ours: Vec<&str> = knames.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if ours.is_empty() {
-        bail!("lsblk does not say what is on the disk");
+        bail!("lsblk doesn't say what's on the disk");
     }
     Ok(in_use
         .lines()
@@ -750,7 +752,7 @@ pub fn devices_to_read(disk: &str, lsblk_json: &str) -> Result<(Vec<String>, Vec
         walk(dev, if ours { &mut here } else { &mut elsewhere })?;
     }
     if here.is_empty() {
-        bail!("lsblk does not list {disk}");
+        bail!("lsblk doesn't list {disk}");
     }
     elsewhere.sort_unstable();
     elsewhere.dedup();
@@ -982,7 +984,7 @@ impl Disk {
 pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
-        bail!("no --disk given, and nothing to ask: pass --disk when not on a terminal");
+        bail!("no disk was given and there's no terminal to ask in, so pass --disk");
     }
     if disks.is_empty() {
         bail!("no disks found to install onto");
@@ -1003,7 +1005,7 @@ pub fn choose_disk(mut disks: Vec<Disk>) -> Result<Disk> {
     }
     let free = disks.iter().filter(|d| d.mounts.is_empty()).count();
     if free == 0 {
-        bail!("every disk here is in use; nothing can be installed onto safely");
+        bail!("every disk here is in use, so there's nowhere safe to install");
     }
     loop {
         eprint!("\nType a number, or q to quit: ");
@@ -1092,8 +1094,8 @@ pub fn ask_encrypt(flagged: bool) -> Result<bool> {
         // stdout would land inside the JSON document that `--json --yes`
         // promises is the only thing there.
         eprint!(
-            "\nEncrypt this disk? It keeps your files private if the computer is lost or\n\
-             stolen. You'll type a passphrase every time it starts, and if you forget it,\n\
+            "\nEncrypt this disk? It keeps your files private if the computer is lost or \
+             stolen. You'll type a passphrase every time it starts, and if you forget it, \
              nobody can get your files back. [y/N] "
         );
         std::io::stderr().flush()?;
@@ -1158,11 +1160,11 @@ pub fn ask_swap(
         // stderr, like every other prompt here: stdout is where
         // `--json --yes` promises exactly one document.
         eprint!(
-            "\nSet up hibernation? It saves what's open to disk and turns the computer off,\n\
+            "\nSet up hibernation? It saves what's open to disk and turns the computer off, \
              so it uses no battery."
         );
         if let Some(mib) = default_mib {
-            eprint!(" It takes {} of disk space.", hibernate::size_text(mib));
+            eprint!(" It takes {} of disk space.", hibernate::size_words(mib));
         }
         eprint!(" [y/N] ");
         std::io::stderr().flush()?;
@@ -1181,12 +1183,14 @@ pub fn ask_swap(
     }
     loop {
         let memory = match ram_mib {
-            Some(mib) => format!(", this machine has {} of memory", hibernate::size_text(mib)),
+            Some(mib) => {
+                format!(", and this computer has {} of memory", hibernate::size_words(mib))
+            }
             None => String::new(),
         };
         eprint!(
-            "How much disk space for it? There is {} to spare{memory}. Type a size, or none: ",
-            hibernate::size_text(spare_mib)
+            "How much disk space for it? There's {} to spare{memory}. Type a size such as 16G, or none: ",
+            hibernate::size_words(spare_mib)
         );
         std::io::stderr().flush()?;
         let mut line = String::new();
@@ -1255,8 +1259,8 @@ pub fn check_keymap(layout: &str) -> Result<()> {
     if crate::keymap::offered_name(layout).is_none() {
         let codes: Vec<&str> = crate::keymap::OFFERED.iter().map(|(code, _)| *code).collect();
         bail!(
-            "the installer does not offer the keyboard layout {layout:?}.\n\nChoose one of: \
-             {}\n\nFor any other, install with one of these and run `sudo kuma keymap apply` \
+            "the installer doesn't offer the keyboard layout {layout:?}.\n\nChoose one of: \
+             {}\n\nFor any other, install with one of these, then run sudo kuma keymap apply \
              afterwards.",
             codes.join(", ")
         );
@@ -1292,7 +1296,7 @@ pub fn ask_timezone(current: Option<&str>) -> Result<Option<String>> {
     };
     loop {
         let typed = ask_line(&format!(
-            "\nFor the clock, type a big city near you or your country.\n\
+            "\nFor the clock, type a big city near you or your country. \
              Or press Enter {enter}: "
         ))?;
         if typed.is_empty() {
@@ -1347,7 +1351,7 @@ pub fn wifi_in_use(nmcli: &str) -> Option<(String, String)> {
 pub fn ask_keep_wifi(name: &str) -> Result<bool> {
     loop {
         let typed = ask_line(&format!(
-            "\nKeep using the Wi-Fi network {name} after installing? The new system\n\
+            "\nKeep using the Wi-Fi network {name} after installing? The new system \
              needs the internet to finish setting up. This saves its password there. [Y/n] "
         ))?;
         match typed.to_lowercase().as_str() {
@@ -1394,7 +1398,7 @@ pub fn ask_passphrase() -> Result<String> {
         line.trim_end_matches(['\r', '\n']).to_string()
     };
     if passphrase.is_empty() {
-        bail!("empty passphrase: the disk would be encrypted with nothing");
+        bail!("the passphrase is empty, so the disk would be encrypted with nothing");
     }
     Ok(passphrase)
 }
@@ -1418,10 +1422,10 @@ pub fn check_account(
     if let Some(name) = name {
         crate::config::validate_name(name, "user.name", &['.', '-', '_'])?;
         if name.chars().all(|c| c.is_ascii_digit()) {
-            bail!("account name {name:?} is only digits, and useradd refuses that");
+            bail!("the account name {name:?} is only digits, which Linux doesn't allow");
         }
         if name == "root" || taken.iter().any(|used| used == name) {
-            bail!("account name {name:?} is already used by the system; pick another");
+            bail!("the account name {name:?} is already used by the system; pick another");
         }
     }
     for group in groups {
@@ -1485,7 +1489,7 @@ pub fn ask_account(
                 Err(why) => eprintln!("{why:#}"),
             }
         },
-        None => bail!("no account name: pass --user, or run this on a terminal"),
+        None => bail!("there's no account name: pass --user, or run this in a terminal"),
     };
 
     let password = if interactive {
@@ -1496,7 +1500,7 @@ pub fn ask_account(
         line.trim_end_matches(['\r', '\n']).to_string()
     };
     if password.is_empty() {
-        bail!("empty password: the installed machine would have no way in");
+        bail!("the password is empty, so nobody could log in to the installed computer");
     }
     Ok(Account { name, password_hash: crate::hash_password(&password)?, groups, shell })
 }

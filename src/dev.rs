@@ -308,7 +308,7 @@ pub(crate) fn unit_execstart_args() -> Result<String> {
         .output()
         .with_context(|| format!("cannot ask systemd about {DAEMON_UNIT}"))?;
     if !out.status.success() {
-        bail!("{DAEMON_UNIT} does not exist on this machine");
+        bail!("{DAEMON_UNIT} doesn't exist on this computer");
     }
     let text = String::from_utf8_lossy(&out.stdout);
     execstart_args_from_cat(&text, &daemon_override()).ok_or_else(|| {
@@ -384,7 +384,7 @@ fn adopt_daemon(receipt: &Receipt) -> Result<Option<String>> {
 /// machine, atomically, and write the receipt naming all of them.
 pub fn install(checkouts: &[PathBuf], json: bool) -> Result<()> {
     if checkouts.is_empty() {
-        bail!("name at least one checkout: kuma dev install ~/Documents/kuma");
+        bail!("name at least one checkout, such as kuma dev install ~/src/kuma");
     }
     let mut receipt =
         Receipt { installed_at: utc_now(), checkouts: Vec::new(), binaries: Vec::new() };
@@ -442,14 +442,17 @@ pub fn install(checkouts: &[PathBuf], json: bool) -> Result<()> {
         );
         return Ok(());
     }
-    println!("Staged {} binary/binaries beside the machine:", names.len());
+    println!(
+        "Installed {} in ~/.local/bin:",
+        crate::say::counted(names.len(), "program", "programs")
+    );
     for b in &receipt.binaries {
         println!("  {} ({}, {})", b.name, b.version, b.commit);
     }
     if let Some(path) = &daemon {
         println!(
-            "\nThe nostr daemon is pointed at the staged binary (override at {path}; \
-             a stopped unit stays stopped)."
+            "\nThe Nostr signer now runs this build (set in {path}). If it was stopped, it \
+             stays stopped."
         );
     }
     println!(
@@ -468,7 +471,7 @@ fn stage_checkout(dir: &Path, receipt: &mut Receipt) -> Result<()> {
     let git = |args: &[&str]| -> Result<String> {
         let out = Command::new("git").arg("-C").arg(dir).args(args).output()?;
         if !out.status.success() {
-            bail!("`git {}` failed: not a checkout, or a checkout git cannot read", args.join(" "));
+            bail!("git {} failed: this isn't a checkout, or git can't read it", args.join(" "));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };

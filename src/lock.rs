@@ -124,7 +124,7 @@ impl Lock {
         match toml::from_str::<Lock>(&text) {
             Ok(lock) if lock.schema_version != CURRENT_SCHEMA => {
                 eprintln!(
-                    "{} has schema_version {} (this kuma writes {}); ignoring it",
+                    "{} is format version {}, but this kuma writes version {}, so it's ignored",
                     path.display(),
                     lock.schema_version,
                     CURRENT_SCHEMA
@@ -138,7 +138,7 @@ impl Lock {
             // request, which is exactly why lockfiles get poisoned.
             Ok(lock) if !is_digest(&lock.base.digest) => {
                 eprintln!(
-                    "{} has a malformed base digest ({:?}); ignoring it",
+                    "{} has a malformed base digest ({:?}), so it's ignored",
                     path.display(),
                     lock.base.digest
                 );
@@ -146,7 +146,10 @@ impl Lock {
             }
             Ok(lock) => Some(lock),
             Err(err) => {
-                eprintln!("{} is unreadable ({err}); rebuilding it", path.display());
+                eprintln!(
+                    "{} can't be read ({err}), so this build writes a new one",
+                    path.display()
+                );
                 None
             }
         }
@@ -488,7 +491,7 @@ pub fn record(config_path: &Path, declared_base: &str, digest: String, tag: &str
     let rpm = match resolved_rpms(tag) {
         Ok(rpm) => rpm,
         Err(err) => {
-            eprintln!("cannot read the image's package list ({err}); no lock written");
+            eprintln!("couldn't read the built system's package list ({err}), so kuma.lock wasn't updated");
             return None;
         }
     };
@@ -506,7 +509,7 @@ pub fn record(config_path: &Path, declared_base: &str, digest: String, tag: &str
     };
     let path = path_for(config_path);
     if let Err(err) = lock.save(&path) {
-        eprintln!("{err:#}; continuing without a lock");
+        eprintln!("{err:#}; carrying on without updating kuma.lock");
         return None;
     }
     Some(lock)
@@ -525,7 +528,10 @@ pub fn record(config_path: &Path, declared_base: &str, digest: String, tag: &str
 /// surface like any other.
 pub fn record_release(config_path: &Path, release: Release, tag: &str) -> Option<Lock> {
     if !is_digest(&release.digest) {
-        eprintln!("release digest {:?} is malformed; no lock written", release.digest);
+        eprintln!(
+            "the release digest {:?} is malformed, so kuma.lock wasn't updated",
+            release.digest
+        );
         return None;
     }
     let path = path_for(config_path);
@@ -550,7 +556,7 @@ pub fn record_release(config_path: &Path, release: Release, tag: &str) -> Option
     lock.image = host_output(&["podman", "image", "inspect", "--format", "{{.Id}}", tag]).ok();
     lock.image_tag = Some(tag.to_string());
     if let Err(err) = lock.save(&path) {
-        eprintln!("{err:#}; continuing without a lock");
+        eprintln!("{err:#}; carrying on without updating kuma.lock");
         return None;
     }
     Some(lock)

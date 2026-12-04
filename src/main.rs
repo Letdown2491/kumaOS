@@ -1205,7 +1205,7 @@ fn passwd(account: Option<&str>) -> Result<()> {
         line.trim_end_matches(['\r', '\n']).to_string()
     };
     if password.is_empty() {
-        bail!("empty password");
+        bail!("the password is empty");
     }
     println!("\npassword_hash = '{}'", hash_password(&password)?);
     let target = account.map(|n| format!("[other_users.{n}]")).unwrap_or_else(|| "[user]".into());
@@ -1621,25 +1621,25 @@ fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<
                 pinned_digest = None;
             }
             (Pin::Follow, Some(digest), true) if matches_pin(digest) => {
-                note(&format!("Building from the locked composed base ({declared_base})."));
+                note(&format!("Building on the base kuma.lock records ({declared_base})."));
             }
             (Pin::Follow, Some(_), true) => {
                 bail!(
-                    "The base image on this computer doesn't match kuma.lock, so kuma can't \
-                     safely build on it. Run `kuma update` to make a new one. Or delete \
-                     it with `podman rmi {declared_base}`, then build again to make a fresh one."
+                    "the base on this computer doesn't match kuma.lock, so kuma can't safely \
+                     build on it. kuma update makes a new one; or delete it with \
+                     podman rmi {declared_base} and build again to make a fresh one."
                 );
             }
             (Pin::Follow, Some(_), false) => {
                 note(
-                    "The locked composed base is gone from image storage; \
-                     composing fresh (the lock will record the move).",
+                    "The base kuma.lock records is no longer on this computer, so kuma is \
+                     making a new one (kuma.lock will record it).",
                 );
                 compose::compose(&config, &declared_base)?;
                 pinned_digest = None;
             }
             (Pin::Follow, None, true) => {
-                note(&format!("Reusing the composed base in storage ({declared_base})."));
+                note(&format!("Reusing the base already on this computer ({declared_base})."));
             }
             (Pin::Follow, None, false) => {
                 compose::compose(&config, &declared_base)?;
@@ -1647,7 +1647,7 @@ fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<
         }
     } else if let Some(digest) = &pinned_digest {
         let pinned = lock::pinned_ref(&declared_base, digest);
-        note(&format!("Building from the locked base ({pinned})."));
+        note(&format!("Building on the base kuma.lock records ({pinned})."));
         config.system.base = Some(pinned);
     }
 
@@ -1681,7 +1681,7 @@ fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<
         None => match lock::base_digest(&declared_base) {
             Ok(digest) => digest,
             Err(err) => {
-                eprintln!("cannot resolve the base digest ({err}); no lock written");
+                eprintln!("couldn't read the base digest ({err}), so kuma.lock wasn't updated");
                 return Ok(None);
             }
         },
@@ -1794,11 +1794,11 @@ fn refuse_unsafe_disk(shown: &Path, disk: &str, to_file: bool) -> Result<()> {
 
 fn refuse_problems(shown: &Path, problems: Result<Vec<String>>) -> Result<()> {
     let found = problems.with_context(|| {
-        format!("cannot check that {} is safe to erase, so nothing was erased", shown.display())
+        format!("couldn't check that {} is safe to erase, so nothing was erased", shown.display())
     })?;
     if !found.is_empty() {
         bail!(
-            "refusing to install to {}:\n  {}\n\nUnmount it, or pick another disk.",
+            "kuma won't install to {}:\n  {}\n\nPick another disk, or unmount what's in use.",
             shown.display(),
             found.join("\n  ")
         );
@@ -3786,22 +3786,22 @@ fn vm(tag: &str, output: &Path, no_run: bool, rebuild: bool, apply: bool) -> Res
     if !disk.exists() || rebuild {
         disk = build_disk(tag, &output)?;
     } else {
-        println!("Reusing existing disk {} (use --rebuild to regenerate).", disk.display());
+        println!("Using the existing disk {} (--rebuild makes a new one).", disk.display());
         // A silently stale disk once cost an hour of "where's my theme":
         // the image had the changes, the reused disk predated them.
         let stamped = std::fs::read_to_string(output.join("image-id")).unwrap_or_default();
         let current = image_id(tag).unwrap_or_default();
         if !current.is_empty() && stamped.trim() != current {
             println!(
-                "WARNING: {tag} is newer than this disk; it will NOT have your latest changes. Re-run with --rebuild to pick them up."
+                "Warning: {tag} is newer than this disk, so it doesn't have your latest changes. Run kuma vm --rebuild to include them."
             );
         }
     }
 
     if no_run {
-        println!("Disk ready: {}", disk.display());
+        println!("The disk is ready: {}", disk.display());
         println!(
-            "Boot it later with `kuma vm{} --output {}`, or import it into GNOME Boxes / virt-manager.",
+            "Start it later with kuma vm{} --output {}, or open it in GNOME Boxes or virt-manager.",
             state::tag_flag(tag),
             state::shell_quote(path_str(&output)?)
         );
@@ -3886,8 +3886,8 @@ fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
     let missing = partition::missing_tools(partition::REQUIRED_TOOLS, partition::TOOL_DIRS);
     if !missing.is_empty() {
         bail!(
-            "cannot build a disk: {} missing\n  {}\n\n\
-             Building partitions and formats the image, and these are what does it.",
+            "can't make a disk: {} missing\n  {}\n\n\
+             kuma uses them to partition and format the disk.",
             if missing.len() == 1 { "a tool is" } else { "tools are" },
             missing.join("\n  ")
         );
@@ -4043,39 +4043,37 @@ struct PlanView<'a> {
 /// `install` so that "print this only for a human" is one condition
 /// rather than a `!json` on every line.
 fn print_install_plan(view: &PlanView) {
-    println!("Install plan");
+    println!("kuma install would do this:\n");
     // "file", not "image": the line under it is the container image,
     // and two rows labelled the same thing in a plan somebody reads
     // before destroying something is a poor place to save a word.
     println!(
-        "  {}     {}  (everything {} it is destroyed)",
-        if view.to_file { "file" } else { "disk" },
+        "  {}  {}  (everything {} it is erased)",
+        if view.to_file { "File        " } else { "Disk        " },
         view.disk.display(),
         if view.to_file { "in" } else { "on" }
     );
     println!(
-        "  image    {}  ({})",
+        "  System        {}  ({})",
         view.image,
         if view.from_media {
-            "from this media"
+            "from this installer"
         } else if view.local {
-            "in local storage"
+            "already on this computer"
         } else {
-            "pulled when you confirm"
+            "downloaded when you confirm"
         }
     );
-    println!("  updates  fetched from {} afterwards", view.updates);
+    println!("  Updates from  {}", view.updates);
     // Shown in full because none of it can be changed afterwards, and
     // because btrfs is load-bearing rather than taste: `[snapshots]` is
     // btrfs-only, so a machine installed on anything else could never
     // use a feature kuma ships.
-    println!(
-        "  layout   GPT, btrfs root{} (snapshots need btrfs):",
-        if view.encrypt { " inside LUKS" } else { "" }
-    );
+    println!("  Encryption    {}", if view.encrypt { "on" } else { "off" });
+    println!("  Partitions    (btrfs, which snapshots need)");
     for part in view.layout {
         println!(
-            "             {:<10} {:>5}  {}",
+            "                {:<10} {:>5}  {}",
             part.label,
             part.size_text(view.disk_mib, view.sizes),
             part.purpose
@@ -4086,9 +4084,9 @@ fn print_install_plan(view: &PlanView) {
     // showing it as a fourth row would say the disk has a shape it does
     // not have.
     if let Some((mib, warnings)) = &view.swap {
-        println!("  swap     {} swapfile on the root, for hibernate", hibernate::size_text(*mib));
+        println!("  Hibernation   on, using a {} swap file", hibernate::size_words(*mib));
         for warning in warnings {
-            println!("           {warning}");
+            println!("                {warning}");
         }
     }
 }
@@ -4127,7 +4125,7 @@ fn print_install_summary(view: &Summary) {
     row("Encryption", if view.encrypt { "on" } else { "off" });
     match view.swap {
         Some((mib, warnings)) => {
-            row("Hibernation", &format!("on, using {}", hibernate::size_text(*mib)));
+            row("Hibernation", &format!("on, using {}", hibernate::size_words(*mib)));
             for warning in warnings {
                 row("", warning);
             }
@@ -4136,7 +4134,7 @@ fn print_install_summary(view: &Summary) {
     }
     row("Username", &view.account.name);
     row("Computer name", view.hostname);
-    row("Time zone", view.timezone.unwrap_or("not set (UTC unless the image sets one)"));
+    row("Time zone", view.timezone.unwrap_or("not set (UTC, unless the system sets one)"));
     if let Some(name) = view.wifi {
         row("Keep Wi-Fi", name);
     }
@@ -4725,7 +4723,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         && install::unreachable_update_source(image).is_some();
     if !local_origin {
         if let Some(why) = install::unreachable_update_source(updates) {
-            bail!("refusing to install: {why}");
+            bail!("kuma won't install: {why}");
         }
     }
     // Everything already on the command line is checked before the first
@@ -4747,9 +4745,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     let restore_text = match &restore {
         Some(path) => {
             let text = std::fs::read_to_string(path)
-                .with_context(|| format!("cannot read the restore file {}", path.display()))?;
+                .with_context(|| format!("couldn't read the restore file {}", path.display()))?;
             if let Err(why) = install::restore_file_is_usable(&text) {
-                bail!("refusing to install: {why}");
+                bail!("kuma won't install: {why}");
             }
             Some(text)
         }
@@ -5371,9 +5369,8 @@ fn print_media_identity(config: &Config) {
         .collect();
     if !names.is_empty() {
         println!(
-            "note: this media carries the accounts your declaration names ({}), with any \
-             password hash it\nsets. For media you'll share, build from a declaration with no \
-             accounts.\n",
+            "Note: this ISO includes the accounts your kuma.toml names ({}), with any password \
+             hash it sets. For an ISO you'll share, build from a kuma.toml with no accounts.\n",
             names.join(", ")
         );
     }
@@ -5402,7 +5399,10 @@ const LIVE_TAG: &str = "localhost/kuma-live:latest";
 fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let config = Config::load(config_path)?;
     if host_output(&["podman", "image", "exists", tag]).is_err() {
-        bail!("no image {tag}. Build it first:\n\n  kuma build{}\n", state::tag_flag(tag));
+        bail!(
+            "there's no built system called {tag}. Build it first:\n\n  kuma build{}\n",
+            state::tag_flag(tag)
+        );
     }
     print_media_identity(&config);
     std::fs::create_dir_all(output)
@@ -5426,7 +5426,7 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     std::fs::copy(&self_exe, dir.path().join("kuma"))
         .with_context(|| format!("staging {} into the build context", self_exe.display()))?;
 
-    note("Building the live root filesystem (kuma plus a live boot's dracut modules)...");
+    note("Building the live system...");
     run_host(&[
         "podman",
         "build",
@@ -5450,7 +5450,7 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     // The restore pack, on the same disk as the output rather than in a
     // temporary directory, which is /tmp and so memory on most machines.
     // See liveiso::RESTORE_PACK.
-    note("Packing what turns the live root back into the image...");
+    note("Packing what the installer needs to install the system...");
     let pack = output.join(".kuma-restore");
     let lists = output.join(".kuma-restore-lists");
     for dir in [&pack, &lists] {
@@ -5468,7 +5468,7 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     let rootfs_mount = format!("type=image,source={LIVE_TAG},dst=/rootfs");
     let out_mount = format!("{}:/output", path_str(&output)?);
     let pack_mount = format!("{}:/restore:ro", path_str(&pack)?);
-    note("Assembling the ISO (squashing the root filesystem takes a while)...");
+    note("Making the ISO (compressing the system takes a while)...");
     let args = [
         "podman",
         "run",
@@ -5496,9 +5496,9 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
 
     let iso_path = output.join(format!("{}.iso", liveiso::ISO_LABEL));
     let size = std::fs::metadata(&iso_path).map(|m| m.len()).unwrap_or(0);
-    println!("\nISO ready: {} ({:.2} GB)", iso_path.display(), size as f64 / 1e9);
+    println!("\nThe ISO is ready: {} ({:.2} GB)", iso_path.display(), size as f64 / 1e9);
     println!(
-        "It boots to a live {} session as '{}', and `kuma install` there installs the system.",
+        "It starts a {} session you can try, logged in as '{}', and kuma install there installs the system.",
         match config.system.desktop {
             config::Desktop::Niri => "niri",
             config::Desktop::None => "console",
@@ -5507,15 +5507,16 @@ fn iso(config_path: &Path, tag: &str, output: &Path) -> Result<()> {
     );
     // Said here, where the media can still be built differently.
     if install::unreachable_update_source(tag).is_some() {
-        println!("It installs {tag} with no network, and the machine updates like a local build.");
+        println!("It installs {tag} without a network, and the installed computer updates from its own kuma.toml.");
     } else {
         println!(
-            "Installing downloads {tag} when there's a network, so the machine matches it, and \
-             installs it from the media when there isn't."
+            "With a network, installing downloads the newest {tag}; without one, it installs \
+             the copy on the ISO."
         );
     }
     println!(
-        "Write it to a USB stick with e.g. `sudo dd if={} of=/dev/sdX bs=4M status=progress`.",
+        "Write it to a USB stick with an app such as Fedora Media Writer, or with \
+         sudo dd if={} of=/dev/sdX bs=4M status=progress (replace sdX with the stick).",
         iso_path.display()
     );
     Ok(())
@@ -5775,7 +5776,7 @@ fn vm_apply(tag: &str) -> Result<()> {
     // Stream straight into the guest's root podman storage: no archive
     // file on the guest and no untar temp copy — the 10G disk ran out of
     // space holding three copies of the image at once with oci-archive.
-    println!("Streaming image into the VM...");
+    println!("Copying the system into the virtual machine...");
     let ssh_opts = VM_SSH_OPTS.join(" ");
     // The password must arrive out-of-band (askpass): `echo kuma | sudo -S`
     // would make the password pipe podman's stdin and starve it of the
@@ -5790,7 +5791,7 @@ fn vm_apply(tag: &str) -> Result<()> {
         ),
     ])?;
 
-    println!("Switching the VM to the new image (staged; applies on reboot)...");
+    println!("Setting the virtual machine to start the new system...");
     let mut switch = vec!["ssh", "-p", "2222"];
     switch.extend(VM_SSH_OPTS);
     // switch is a no-op when the origin spec is unchanged (every apply
@@ -5800,19 +5801,19 @@ fn vm_apply(tag: &str) -> Result<()> {
     // success. rmi after: the ostree import is self-contained and the
     // podman copy is dead weight.
     let switch_cmd = format!(
-        "echo kuma | sudo -S sh -c 'bootc switch --transport containers-storage \"$1\" && bootc upgrade; podman rmi -f \"$1\" >/dev/null; bootc status | grep -qiE \"^  Staged|staged image\" || {{ echo \"kuma: nothing staged; the VM already runs this image\" >&2; exit 3; }}' switch {}",
+        "echo kuma | sudo -S sh -c 'bootc switch --transport containers-storage \"$1\" && bootc upgrade; podman rmi -f \"$1\" >/dev/null; bootc status | grep -qiE \"^  Staged|staged image\" || {{ echo \"kuma: nothing to do; the virtual machine already runs this system\" >&2; exit 3; }}' switch {}",
         shell_quote(tag)
     );
     switch.extend(["kuma@localhost", &switch_cmd]);
     run_host(&switch)?;
 
-    println!("Rebooting the VM into it...");
+    println!("Restarting the virtual machine...");
     let mut reboot = vec!["ssh", "-p", "2222"];
     reboot.extend(VM_SSH_OPTS);
     reboot.extend(["kuma@localhost", "echo kuma | sudo -S systemctl reboot"]);
     // the connection may drop as the VM goes down; that's success
     let _ = run_host(&reboot);
-    println!("Done. /var (flatpaks, brew, homes) is untouched; `bootc rollback` inside the VM undoes this.");
+    println!("Done. Apps, Homebrew tools and home folders are kept; sudo bootc rollback inside the virtual machine undoes this.");
     Ok(())
 }
 
@@ -6065,7 +6066,7 @@ mod tests {
     /// there, but lsblk can't say anything about it, so that's an error.
     #[test]
     fn an_install_stops_when_a_disk_check_fails() {
-        assert!(disk_problems("sda", false).unwrap()[0].contains("not a device path"));
+        assert!(disk_problems("sda", false).unwrap()[0].contains("a device path"));
         assert!(disk_problems("/dev/kuma-not-there", false).is_err());
         assert!(disk_problems("/dev/null", false).is_err());
         assert!(disk_identity("/dev/null").is_err());
