@@ -127,7 +127,7 @@ a:focus-visible, button:focus-visible, .scroll:focus-visible { outline: 3px soli
 .compare th, .compare td { padding: var(--space-md) var(--space-lg) var(--space-md) 0; border-top: 1px solid var(--color-sand-line); vertical-align: top; }
 .compare thead th { border-top: 0; font-weight: 600; }
 .compare tbody th { width: 22%; font-weight: 600; }
-.compare td { width: 39%; }
+.compare td { width: 26%; }
 .compare .ours { font-weight: 500; }
 
 .rows > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs) var(--space-xl); align-items: start; padding: var(--space-lg) 0; border-top: 1px solid var(--color-paper-line); }

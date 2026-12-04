@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml/badge.svg)](https://github.com/Letdown2491/kumaos/actions/workflows/ci.yml)
 
-kumaOS is a Linux desktop based on Fedora. Put your apps and system settings in a simple config file, and `kuma` builds your system from it. You don't have to write one, though. You can use kumaOS as it comes.
+kumaOS is a Linux desktop based on Fedora that remembers how you set it up. Install apps the way you always have, and kumaOS keeps a record of them in one file. Copy that file to your next computer, and `kuma` builds the same setup there.
 
 ![The kumaOS desktop, with a bar at the top, a dock at the bottom, and a green mountain and lake wallpaper](docs/screenshots/desktop.webp)
 
@@ -10,14 +10,10 @@ kumaOS is a Linux desktop based on Fedora. Put your apps and system settings in 
 |---|---|---|
 | [![The file manager showing a folder and its details](docs/screenshots/files.webp)](docs/screenshots/files.webp) | [![A see-through terminal window](docs/screenshots/terminal.webp)](docs/screenshots/terminal.webp) | [![The system monitor showing processor, memory, disk and network use above a list of apps](docs/screenshots/monitor.webp)](docs/screenshots/monitor.webp) |
 
-- **One file describes your computer.** Keep a copy, and you can set up
-  another computer the same way.
-- **System updates wait for a restart.** They don't change the system
-  while you're using it.
-- **You can go back.** kumaOS keeps the previous system. If an update
-  can't start properly after three tries, it goes back by itself.
-- **You can still install apps normally.** kumaOS leaves them alone, and
-  `kuma capture` can add them to your file.
+- **Use it like any Linux.** Install apps from Flathub, Homebrew or an app store, the usual way.
+- **kuma keeps the record.** `kuma diff` shows what's on your computer that your file doesn't mention, and `kuma capture` adds the apps you want to keep. Most systems built from a file treat hand-installed apps as mistakes. kumaOS treats them as suggestions.
+- **One file describes your computer.** Keep a copy, and you can set up another computer the same way.
+- **Updates don't touch the system you're using.** They wait for a restart, the previous system stays, and if an update can't start properly after three tries, kumaOS goes back by itself.
 
 kumaOS is still young, and not many people have tested it. Back up
 anything you can't lose before you install it.
@@ -31,6 +27,16 @@ $ curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x
 ```
 
 Then follow the **[install guide](docs/install.md)**. You can try the desktop from a USB stick before you install anything. If you already use Linux, read **[Move to kumaOS](docs/moving.md)** first.
+
+## Try anything, keep what you like
+
+```console
+$ flatpak install flathub org.gnome.Calculator
+$ kuma diff                  # lists apps your file doesn't mention
+$ kuma capture --yes         # writes them into your file
+```
+
+Capture only writes to your file. It never changes what's installed. Apps you don't keep stay until you remove them, but they won't come with you to your next computer.
 
 ## What the file looks like
 

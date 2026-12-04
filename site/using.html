@@ -55,9 +55,9 @@ installed kumaOS yet, start with the <a href="install.html">install guide</a>.</
 <a href="#see-how-your-computer-is-doing">See how your computer is doing</a>
 <a href="#install-an-app">Install an app</a>
 <a href="#make-your-own-kumatoml">Make your own kuma.toml</a>
+<a href="#keep-what-youve-installed">Keep what you’ve installed</a>
 <a href="#build-your-system">Build your system</a>
 <a href="#add-or-remove-apps-in-your-file">Add or remove apps in your file</a>
-<a href="#save-what-youve-installed">Save what you’ve installed</a>
 <a href="#keep-it-up-to-date">Keep it up to date</a>
 <a href="#go-back-to-the-previous-system">Go back to the previous system</a>
 <a href="#other-settings">Other settings</a>
@@ -97,8 +97,7 @@ terminal, open it with <code>sudo -i</code> or <code>su -</code>. Plain <code>su
 Homebrew’s tools. If you use a different account, only use Homebrew if
 you trust the first one.</p>
 <p>kumaOS keeps apps you install this way, and updates them with the others.</p>
-<p>If you want to get the same apps on your next computer, add them to your
-<code>kuma.toml</code> file. The rest of this guide shows you how.</p>
+<p>To get the same apps on your next computer, keep them in your <code>kuma.toml</code> file. Make the file once, and <code>kuma capture</code> adds what you install from then on. The next two sections show you how.</p>
 <h2 id="make-your-own-kumatoml">Make your own kuma.toml</h2>
 <p>Your system was built from a file called <code>kuma.toml</code>. Make your own copy,
 in the place kuma looks for it:</p>
@@ -134,6 +133,17 @@ with your name in <code>[user]</code>.</strong> Do that once, using the steps be
 that, changes to <code>flatpak</code> and <code>brew</code> don’t need another build.</p>
 <p>The <a href="settings.html">settings reference</a> lists everything you can put
 in the file.</p>
+<h2 id="keep-what-youve-installed">Keep what you’ve installed</h2>
+<p>This is the everyday loop. Install things by hand whenever you like, then every so often see what your file doesn’t mention yet:</p>
+<pre tabindex="0">kuma diff</pre>
+<p>See what kuma would add to your file:</p>
+<pre tabindex="0">kuma capture</pre>
+<p>Then add it:</p>
+<pre tabindex="0">kuma capture --yes</pre>
+<p>Capture only writes to your file. It doesn’t install or remove anything. Apps you don’t keep stay installed until you remove them, but they won’t be on your next computer.</p>
+<p>Flatpak apps installed with <code>--user</code> belong to your account only. Capture leaves them out unless you give the app’s ID, because adding one installs it for everyone on the computer:</p>
+<pre tabindex="0">kuma capture io.github.kolunmi.Bazaar --yes</pre>
+<p>This can also save Flatpak permissions you’ve changed, with an app such as Flatseal. Capture covers Flatpak and Homebrew. You can’t install rpm packages by hand on kumaOS, so those are always in your file already.</p>
 <h2 id="build-your-system">Build your system</h2>
 <p>First, check the file for mistakes:</p>
 <pre tabindex="0">kuma check</pre>
@@ -160,17 +170,6 @@ changes, run:</p>
 <p><strong>If you remove an app from your file, kuma uninstalls it, but only if
 kuma installed it.</strong> Apps you installed yourself stay. So does your data
 in a Flatpak app.</p>
-<h2 id="save-what-youve-installed">Save what you’ve installed</h2>
-<p>If you installed something yourself and want it in your file, see what
-kuma would add:</p>
-<pre tabindex="0">kuma capture</pre>
-<p>Then add it:</p>
-<pre tabindex="0">kuma capture --yes</pre>
-<p>For Flatpak apps that you installed yourself, give the app’s ID:</p>
-<pre tabindex="0">kuma capture io.github.kolunmi.Bazaar --yes</pre>
-<p>This can also save Flatpak permissions you’ve changed, with an app such
-as Flatseal. To see everything that’s different from your file, run
-<code>kuma diff</code>.</p>
 <h2 id="keep-it-up-to-date">Keep it up to date</h2>
 <p>Flatpak and Homebrew apps update themselves, once a day and when the
 computer starts. The daily update waits if your battery is low or you’re

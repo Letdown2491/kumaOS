@@ -19,6 +19,8 @@ kumaOS builds the whole system from your `kuma.toml`:
 4. After you restart, you're using it. The old system stays on the disk
    in case you need it.
 
+Your file doesn't have to come first. Most systems built from a file treat anything you change by hand as an error and undo it. kumaOS treats it as a suggestion: `kuma diff` shows it, and `kuma capture` writes it into your file if you want to keep it. Your file can follow what you actually do on your computer.
+
 This uses [bootc](https://bootc-dev.github.io/bootc/), which lets a
 computer start from a container image. The packages come from Fedora,
 except for a few sources listed in
@@ -65,9 +67,7 @@ doesn't remove apps you installed yourself.** The exception is Flatpak
 runtimes, which are shared files that apps need. kuma removes a runtime
 when no app uses it.
 
-`kuma diff` shows what's different. `kuma capture` can add some of those
-changes to `kuma.toml`, but not changes to `rpm`, `[user]` or
-`[system]`.
+`kuma diff` shows what's different. `kuma capture` can add some of those changes to `kuma.toml`, but not changes to `rpm`, `[user]` or `[system]`. Capture only writes to the file and never changes the computer, so it's safe to run just to look. `rpm` is left out because you can't install rpm packages by hand on kumaOS. `[user]` and `[system]` are left out on purpose: `[user]` can hold a password hash, and the computer's name and time zone belong to the computer, not to a file you copy to other computers.
 
 Permissions for Flatpak apps work the same way. kuma only controls the
 ones in your file. It sets them when the computer starts and when you run

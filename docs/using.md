@@ -47,8 +47,7 @@ you trust the first one.
 
 kumaOS keeps apps you install this way, and updates them with the others.
 
-If you want to get the same apps on your next computer, add them to your
-`kuma.toml` file. The rest of this guide shows you how.
+To get the same apps on your next computer, keep them in your `kuma.toml` file. Make the file once, and `kuma capture` adds what you install from then on. The next two sections show you how.
 
 ## Make your own kuma.toml
 
@@ -102,6 +101,36 @@ that, changes to `flatpak` and `brew` don't need another build.
 The [settings reference](configuration.md) lists everything you can put
 in the file.
 
+## Keep what you've installed
+
+This is the everyday loop. Install things by hand whenever you like, then every so often see what your file doesn't mention yet:
+
+```console
+$ kuma diff
+```
+
+See what kuma would add to your file:
+
+```console
+$ kuma capture
+```
+
+Then add it:
+
+```console
+$ kuma capture --yes
+```
+
+Capture only writes to your file. It doesn't install or remove anything. Apps you don't keep stay installed until you remove them, but they won't be on your next computer.
+
+Flatpak apps installed with `--user` belong to your account only. Capture leaves them out unless you give the app's ID, because adding one installs it for everyone on the computer:
+
+```console
+$ kuma capture io.github.kolunmi.Bazaar --yes
+```
+
+This can also save Flatpak permissions you've changed, with an app such as Flatseal. Capture covers Flatpak and Homebrew. You can't install rpm packages by hand on kumaOS, so those are always in your file already.
+
 ## Build your system
 
 First, check the file for mistakes:
@@ -154,31 +183,6 @@ For `rpm` changes, and most other settings, build and switch again.
 **If you remove an app from your file, kuma uninstalls it, but only if
 kuma installed it.** Apps you installed yourself stay. So does your data
 in a Flatpak app.
-
-## Save what you've installed
-
-If you installed something yourself and want it in your file, see what
-kuma would add:
-
-```console
-$ kuma capture
-```
-
-Then add it:
-
-```console
-$ kuma capture --yes
-```
-
-For Flatpak apps that you installed yourself, give the app's ID:
-
-```console
-$ kuma capture io.github.kolunmi.Bazaar --yes
-```
-
-This can also save Flatpak permissions you've changed, with an app such
-as Flatseal. To see everything that's different from your file, run
-`kuma diff`.
 
 ## Keep it up to date
 

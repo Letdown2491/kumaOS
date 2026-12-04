@@ -38,7 +38,7 @@ a:focus-visible, pre:focus-visible, .table:focus-visible { outline: 3px solid va
 .text ul, .text ol { padding-left: 24px; display: flex; flex-direction: column; gap: 8px; }
 .text li > pre, .text li > p + p { margin-top: 10px; }
 .text pre { padding: 16px 20px; border-radius: 10px; overflow-x: auto; background: var(--ground); color: var(--code); font: 400 15px/1.65 var(--mono); }
-.text code { font: 500 0.9em var(--mono); overflow-wrap: anywhere; }
+.text code, .lead code { font: 500 0.9em var(--mono); overflow-wrap: anywhere; }
 .text a { overflow-wrap: anywhere; }
 .warn { padding: 16px 20px; border-radius: 10px; background: var(--gold); }
 .table { overflow-x: auto; }

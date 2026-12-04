@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A free Linux desktop based on Fedora. Put your apps and settings in a simple config file, and you won’t have to start over on your next computer.">
-<title>kumaOS: Take your Linux setup with you</title>
+<meta name="description" content="A free Linux desktop based on Fedora. Install apps the way you always have, and kumaOS keeps a record in one file, so your next computer starts out the same.">
+<title>kumaOS: Your Linux setup, remembered</title>
 <link rel="canonical" href="https://getkumaos.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="kumaOS">
-<meta property="og:title" content="kumaOS: Take your Linux setup with you">
-<meta property="og:description" content="A free Linux desktop based on Fedora. Put your apps and settings in a simple config file, and you won’t have to start over on your next computer.">
+<meta property="og:title" content="kumaOS: Your Linux setup, remembered">
+<meta property="og:description" content="A free Linux desktop based on Fedora. Install apps the way you always have, and kumaOS keeps a record in one file, so your next computer starts out the same.">
 <meta property="og:url" content="https://getkumaos.com/">
 <meta property="og:image" content="https://getkumaos.com/images/preview.jpg">
 <meta property="og:image:type" content="image/jpeg">
@@ -45,12 +45,12 @@
 <section class="hero">
 <img class="hero-photo" src="images/hero.webp" srcset="images/hero-small.webp 1200w, images/hero.webp 2400w" sizes="100vw" width="2400" height="1130" fetchpriority="high" alt="Pine trees and a still lake below a mountain, colored in green and gold">
 <div class="hero-in">
-<h1>Take your Linux setup with you</h1>
+<h1>Your Linux setup, remembered</h1>
 <div class="stack">
-<p class="lead">List the apps and system settings you want, and kumaOS builds your system from them. Keep the file, and you can set up your next computer the same way.</p>
+<p class="lead">Install apps the way you always have. kumaOS keeps a record of them in one file, so your next computer can start out just like this one.</p>
 <div class="actions">
 <a class="button" href="download.html">Download kumaOS</a>
-<a class="textlink" href="#file">See how it works</a>
+<a class="textlink" href="#keep">See how it works</a>
 </div>
 </div>
 </div>
@@ -93,7 +93,7 @@
 </figure>
 <figure class="shot" id="shot-terminal">
 <img src="images/terminal.webp" width="1920" height="1200" loading="lazy" alt="A see-through terminal window with mountains behind it">
-<figcaption class="quiet">Open the terminal with Super + T. Super is usually the Windows key.</figcaption>
+<figcaption class="quiet">Open the terminal with Super + T.</figcaption>
 </figure>
 </fieldset>
 <dl class="included">
@@ -105,11 +105,26 @@
 </div>
 </section>
 
+<section id="keep" class="band light pale">
+<div class="wrap">
+<div class="head">
+<h2>Try anything, keep what you like</h2>
+<p class="lead">Most systems that build themselves from a file treat anything you install by hand as a mistake. kumaOS treats it as a suggestion. You decide whether it goes in your file.</p>
+</div>
+<ol class="steps">
+<li><strong>Install an app the usual way</strong><pre class="code scroll" tabindex="0">flatpak install flathub org.gnome.Calculator</pre><span>Or use an app store, or Homebrew for command line tools. kumaOS doesn’t get in the way.</span></li>
+<li><strong>See what isn’t in your file</strong><pre class="code">kuma diff</pre><span>It lists the apps on this computer that your file doesn’t mention.</span></li>
+<li><strong>Keep the ones you like</strong><pre class="code">kuma capture --yes</pre><span>kuma writes them into your file. It doesn’t change anything on your computer.</span></li>
+</ol>
+<p>Apps you don’t keep stay installed until you remove them. They just won’t come with you to your next computer.</p>
+</div>
+</section>
+
 <section id="file" class="band light sand">
 <div class="wrap">
 <div class="head">
-<h2>Your setup, in one file</h2>
-<p>You can use kumaOS without writing this file. When you want to change the system, make a text file called <span class="word">kuma.toml</span>. Keep a copy, and you can set up another computer the same way. Here’s an example.</p>
+<h2>Here’s what your file looks like</h2>
+<p>It’s called <span class="word">kuma.toml</span>, and it’s short enough to read in a minute. <span class="word">kuma capture</span> and <span class="word">kuma add</span> write to it for you, or you can edit it by hand. Copy it to a new computer, and kuma builds the same setup there.</p>
 </div>
 <div class="file">
 <div class="file-row">
@@ -139,14 +154,14 @@ enable = true</pre>
 </div>
 </div>
 <div class="stack">
-<h3>How to change the system</h3>
+<h3>When you change the system itself</h3>
 <ol class="steps">
 <li><strong>Edit and check your file</strong><pre class="code">kuma check</pre><span>This finds mistakes before you build.</span></li>
 <li><strong>Build the new system</strong><pre class="code">kuma build</pre><span>You can keep using your computer while it builds.</span></li>
 <li><strong>Choose it, then restart</strong><pre class="code">kuma switch --yes</pre><span>Your new system starts after you restart.</span></li>
 </ol>
 </div>
-<p><strong>Want to install apps the usual way?</strong> You can. kumaOS leaves apps you install yourself alone. If you want to add them to your file later, <span class="word">kuma capture</span> helps you do it.</p>
+<p>Flatpak and Homebrew apps in your file install right away with <span class="word">kuma sync</span>. Changes to rpm packages and system settings go into a new system, like this.</p>
 </div>
 </section>
 
@@ -186,17 +201,17 @@ enable = true</pre>
 <section class="band light pale">
 <div class="wrap">
 <div class="head">
-<h2>What’s different about kumaOS</h2>
-<p>Linux systems work in different ways, and some can already do these things. Here’s how kumaOS compares with many traditional ones.</p>
+<h2>How kumaOS compares</h2>
+<p>If you’re choosing between systems that update safely, these are the ones you’re probably looking at. All three put updates into a new system that starts when you restart, and all three let you go back.</p>
 </div>
-<div class="scroll" tabindex="0" role="region" aria-label="kumaOS compared with many traditional Linux systems">
+<div class="scroll" tabindex="0" role="region" aria-label="kumaOS compared with NixOS and Fedora’s atomic desktops">
 <table class="compare">
-<thead><tr><th scope="col">When you</th><th scope="col">Many traditional systems</th><th scope="col">kumaOS</th></tr></thead>
+<thead><tr><th scope="col">When you</th><th scope="col">NixOS</th><th scope="col">Silverblue and Bluefin</th><th scope="col">kumaOS</th></tr></thead>
 <tbody>
-<tr><th scope="row">Update the system</th><td data-label="Many traditional systems">The update can change the system while you’re using it.</td><td class="ours" data-label="kumaOS">The update goes into your next system, which starts when you restart.</td></tr>
-<tr><th scope="row">Have a bad update</th><td data-label="Many traditional systems">What you can do depends on the system and how you set it up.</td><td class="ours" data-label="kumaOS">You can go back to your last system.</td></tr>
-<tr><th scope="row">Want to know what you changed</th><td data-label="Many traditional systems">Changes can build up over time and be hard to keep track of.</td><td class="ours" data-label="kumaOS">Your file lists your choices. <span class="word">kuma diff</span> shows what’s different on your computer.</td></tr>
-<tr><th scope="row">Set up another computer</th><td data-label="Many traditional systems">You may need to set it up again by hand or use a separate tool.</td><td class="ours" data-label="kumaOS">Start with a copy of your file, then change anything that’s different on the new computer.</td></tr>
+<tr><th scope="row">Describe your system</th><td data-label="NixOS">You write it in the Nix language.</td><td data-label="Silverblue and Bluefin">You use the system as it comes, or maintain your own image.</td><td class="ours" data-label="kumaOS">You list what you want in a short TOML file.</td></tr>
+<tr><th scope="row">Install an app by hand</th><td data-label="NixOS">It works, but your configuration doesn’t know about it.</td><td data-label="Silverblue and Bluefin">It works. Keeping a list you can reuse is up to you.</td><td class="ours" data-label="kumaOS"><span class="word">kuma diff</span> notices it, and <span class="word">kuma capture</span> adds it to your file.</td></tr>
+<tr><th scope="row">Set up another computer</th><td data-label="NixOS">Copy your configuration. Hand-installed apps don’t come with it.</td><td data-label="Silverblue and Bluefin">Install the same image, then add your apps again.</td><td class="ours" data-label="kumaOS">Copy your file. It already has the apps you kept.</td></tr>
+<tr><th scope="row">Get packages</th><td data-label="NixOS">From nixpkgs</td><td data-label="Silverblue and Bluefin">From Fedora</td><td class="ours" data-label="kumaOS">From Fedora</td></tr>
 </tbody>
 </table>
 </div>
@@ -242,6 +257,7 @@ enable = true</pre>
 <div class="stack">
 <h3>It might be a good fit if you</h3>
 <ul class="list">
+<li>want to try apps freely and keep a record of the ones you like</li>
 <li>want to set up more than one computer the same way</li>
 <li>want to go back if an update causes problems</li>
 <li>like using keyboard shortcuts to move between windows</li>
