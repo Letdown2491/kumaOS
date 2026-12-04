@@ -5,7 +5,7 @@
 
 use crate::config::{parse_toml, toml_error, Config};
 use crate::overrides::Proposal;
-use crate::state::{print_actions, Action};
+use crate::state::Action;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 use toml_edit::{value, Array, DocumentMut, Item, Table, Value};
@@ -131,12 +131,12 @@ pub fn add(path: &Path, list: &str, names: &[String], json: bool) -> Result<()> 
         return Ok(());
     }
     for name in &already {
-        println!("{name} is already declared in [packages].{list}");
+        println!("{name} is already in kuma.toml's {}.", list_words(list));
     }
     if added.is_empty() {
         return Ok(());
     }
-    println!("Declared in [packages].{list}: {}", added.join(", "));
+    println!("Added to kuma.toml's {}: {}.", list_words(list), crate::say::and_list(&added));
     print_apply_hint(&actions, converge_note);
     Ok(())
 }
@@ -222,7 +222,7 @@ pub fn remove(path: &Path, names: &[String], json: bool) -> Result<()> {
             }
         }
         if !found {
-            bail!("{name} is not declared in any [packages] list");
+            bail!("{name} isn't in kuma.toml");
         }
     }
     store(path, &doc)?;
@@ -242,7 +242,7 @@ pub fn remove(path: &Path, names: &[String], json: bool) -> Result<()> {
         return Ok(());
     }
     for (name, list) in &removed {
-        println!("Removed {name} from [packages].{list}");
+        println!("Removed {name} from kuma.toml's {}.", list_words(list));
     }
     print_apply_hint(&actions, converge_note);
     Ok(())
@@ -379,15 +379,12 @@ fn refuse_names_not_in(names: &[String], known: &[String]) -> Result<()> {
 /// and brew installs then converge on the machine after the switch. Where
 /// the build goes next depends on the machine — same edges as build()'s.
 pub(crate) fn apply_edges(rpm: bool) -> (Vec<Action>, Option<&'static str>) {
-    let mut actions = vec![Action::new("build", "kuma build", "bake the edit into a new image")];
+    let mut actions =
+        vec![Action::new("build", "kuma build", "builds a new system with your change")];
     if Path::new("/run/ostree-booted").exists() {
-        actions.push(Action::new(
-            "switch",
-            "kuma switch",
-            "stage it onto this machine (applies on reboot)",
-        ));
+        actions.push(Action::new("switch", "kuma switch", "sets it to start on the next restart"));
     } else {
-        actions.push(Action::new("vm", "kuma vm", "boot the result in a QEMU VM"));
+        actions.push(Action::new("vm", "kuma vm", "tries it in a virtual machine"));
     }
     // Not "converges at boot and daily", which read as an alternative to
     // the two edges above it and sent people to `kuma sync` instead: the
@@ -399,19 +396,29 @@ pub(crate) fn apply_edges(rpm: bool) -> (Vec<Action>, Option<&'static str>) {
 
 /// What an edit to a converged list actually does, said once so `add`,
 /// `remove` and `capture` cannot drift apart about it.
-pub(crate) const CONVERGE_NOTE: &str = "this edit takes effect when a build of it boots; \
-     `kuma sync` before then converges to the image's declaration, not this one";
+pub(crate) const CONVERGE_NOTE: &str = "this change applies once a system built with it is \
+     running; until then, kuma sync follows the kuma.toml the running system was built from";
 
 pub(crate) fn print_converge_note() {
     println!(
-        "\nFlatpak, brew and permission changes take effect when a build of this edit boots. \
-         Running `kuma sync` before then converges to the image's declaration, not this one."
+        "\nFlatpak, Homebrew and permission changes apply once a system built with them is \
+         running. Until then, kuma sync follows the kuma.toml the running system was built from."
     );
+}
+
+/// A [packages] list as people name it.
+fn list_words(list: &str) -> &str {
+    match list {
+        "rpm" => "system packages",
+        "flatpak" => "Flatpak apps",
+        "brew" => "Homebrew tools",
+        other => other,
+    }
 }
 
 fn print_apply_hint(actions: &[Action], converge_note: Option<&str>) {
     println!();
-    print_actions(actions);
+    print!("{}", crate::say::next("Next", actions, crate::say::Style::for_stdout()));
     if converge_note.is_some() {
         print_converge_note();
     }

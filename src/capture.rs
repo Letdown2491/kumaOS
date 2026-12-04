@@ -21,7 +21,7 @@ use crate::edit;
 use crate::inspect::{candidates, Candidate};
 use crate::inventory::observe;
 use crate::response;
-use crate::state::{print_actions, Action};
+use crate::state::Action;
 use anyhow::{Context, Result};
 use std::path::Path;
 
@@ -143,18 +143,16 @@ pub fn capture(
     let opt_in: Vec<&str> = found.iter().filter(|c| c.promotes).map(|c| c.item.as_str()).collect();
 
     if selected.is_empty() && proposals.is_empty() {
-        capture_nothing_response(&found).print(
-            json,
-            &format!(
-                "Nothing to capture: this machine runs nothing {} doesn't name.",
-                config_path.display()
-            ),
-        );
-        if !json {
-            if !opt_in.is_empty() {
-                print_opt_in(&opt_in);
-            }
-            print_ambiguous(&ambiguous);
+        if json {
+            capture_nothing_response(&found).print(true, "");
+        } else {
+            let mut out = format!(
+                "Nothing to add: everything installed on this computer is already in {}.\n",
+                crate::say::tilde(config_path)
+            );
+            out.push_str(&opt_in_text(&opt_in));
+            out.push_str(&ambiguous_text(&ambiguous));
+            print!("{out}");
         }
         return Ok(());
     }
@@ -167,17 +165,19 @@ pub fn capture(
         // in the document, not by trying the command. This one shipped
         // without the field since the verb was born; the contract is
         // being made uniform rather than grandfathering the accident.
-        capture_preview_response(&found, &proposals, names)
-            .print(json, &format!("Would declare in {}:", config_path.display()));
-        if !json {
-            print_proposal(&selected);
-            print_override_proposal(&proposals);
-            println!();
-            if !opt_in.is_empty() {
-                print_opt_in(&opt_in);
-            }
-            print_ambiguous(&ambiguous);
+        if json {
+            capture_preview_response(&found, &proposals, names).print(true, "");
+            return Ok(());
         }
+        let style = crate::say::Style::for_stdout();
+        let mut out =
+            format!("kuma capture would add these to {}:\n\n", crate::say::tilde(config_path));
+        out.push_str(&proposal_text(&selected, &proposals, style));
+        out.push_str(&opt_in_text(&opt_in));
+        out.push_str(&ambiguous_text(&ambiguous));
+        out.push('\n');
+        out.push_str(&crate::say::next("Next", &[yes_action(names)], style));
+        print!("{out}");
         return Ok(());
     }
 
@@ -197,11 +197,11 @@ pub fn capture(
     // The proposal tables print between the headline and the actions, so
     // this half stays hand-rolled: the document is one shape, the person
     // reads another.
-    println!("Declared in {}:", config_path.display());
-    print_proposal(&selected);
-    print_override_proposal(&proposals);
-    println!();
-    print_actions(&actions);
+    let style = crate::say::Style::for_stdout();
+    let mut out = format!("Added these to {}:\n\n", crate::say::tilde(config_path));
+    out.push_str(&proposal_text(&selected, &proposals, style));
+    out.push_str(&crate::say::next("Next", &actions, style));
+    print!("{out}");
     if converge_note.is_some() {
         edit::print_converge_note();
     }
@@ -236,43 +236,97 @@ fn yes_action(names: &[String]) -> Action {
     } else {
         format!("kuma capture {} --yes", names.join(" "))
     };
-    Action::new("capture", cmd, "write these into the declaration")
+    Action::new("capture", cmd, "adds these to kuma.toml")
 }
 
-fn print_proposal(selected: &[&Candidate]) {
-    let width = selected.iter().map(|c| c.item.chars().count()).max().unwrap_or(0);
-    let list_width = selected.iter().map(|c| c.list.chars().count()).max().unwrap_or(0);
-    for c in selected {
-        let why = if c.doomed {
-            "convergence would remove it"
-        } else {
-            "yours already; declaring it makes it reproducible"
-        };
-        let list = format!("[packages].{}", c.list);
-        println!("  + {:<width$}  {:<w2$}  {why}", c.item, list, w2 = list_width + 11);
+/// What capture would add (or added), grouped by kind as one line each.
+/// The ones the next sync would otherwise remove get their own line,
+/// because for those the choice has a deadline.
+fn proposal_text(
+    selected: &[&Candidate],
+    proposals: &[crate::overrides::Proposal],
+    style: crate::say::Style,
+) -> String {
+    let mut out = String::new();
+    let group = |list: &str, doomed: bool| -> Vec<&str> {
+        selected
+            .iter()
+            .filter(|c| c.list == list && c.doomed == doomed)
+            .map(|c| c.item.as_str())
+            .collect()
+    };
+    let mut rows: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (list, title) in [("flatpak", "Flatpak apps"), ("brew", "Homebrew tools")] {
+        let kept = group(list, false);
+        if !kept.is_empty() {
+            rows.push((title, kept));
+        }
     }
-}
-
-/// One line per app, naming the keys rather than counting them: a
-/// permission is not a quantity, and "3 keys" is not something anyone
-/// can decide about.
-fn print_override_proposal(proposals: &[crate::overrides::Proposal]) {
-    for p in proposals {
-        let keys: Vec<String> =
-            p.keys.iter().map(|(group, key, _)| crate::overrides::key_label(group, key)).collect();
-        println!("  + {}  [overrides] {}  {}", p.app, p.scope.as_str(), keys.join(", "));
+    if !rows.is_empty() {
+        out.push_str(&format!("{}\n", style.paint("1", "Already installed, not in kuma.toml")));
+        for (title, items) in &rows {
+            out.push_str(&format!("  {title:<16} {}\n", items.join(", ")));
+        }
+        out.push_str(
+            "  Adding them means another computer built from kuma.toml gets them too.\n\n",
+        );
     }
+    let mut doomed: Vec<&str> = group("flatpak", true);
+    doomed.extend(group("brew", true));
+    if !doomed.is_empty() {
+        out.push_str(&format!(
+            "{}\n  {}\n\n",
+            style.paint("1", "The next sync removes these unless you keep them"),
+            doomed.join(", ")
+        ));
+    }
+    if !proposals.is_empty() {
+        out.push_str(&format!("{}\n", style.paint("1", "Flatpak permissions you changed")));
+        for p in proposals {
+            // Naming the keys rather than counting them: a permission is
+            // not a quantity, and "3 keys" is nothing anyone can decide.
+            let keys: Vec<String> = p
+                .keys
+                .iter()
+                .map(|(group, key, _)| crate::overrides::key_label(group, key))
+                .collect();
+            out.push_str(&format!(
+                "  {} ({}): {}\n",
+                p.app,
+                p.scope.as_str(),
+                crate::say::and_list(&keys)
+            ));
+        }
+        out.push('\n');
+    }
+    out
 }
 
-/// An app with undeclared keys in both stores. One app declares into one
-/// store, so capture says which apps it could not represent rather than
+/// Promoting a --user flatpak to a system one is a real change, not a
+/// bookkeeping one, so it happens only when asked for by name.
+fn opt_in_text(items: &[&str]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Flatpak apps installed just for you are only added when you name them: {}. \
+         Adding one installs it for every account and lets kuma manage it.\n",
+        items.join(", ")
+    )
+}
+
+/// An app with changed permissions in both stores. One app declares into
+/// one store, so capture says which it could not represent rather than
 /// choosing a store on somebody's behalf.
-fn print_ambiguous(apps: &[String]) {
+fn ambiguous_text(apps: &[String]) -> String {
     if apps.is_empty() {
-        return;
+        return String::new();
     }
-    println!("\nOverrides in both stores, so not proposed: {}", apps.join(", "));
-    println!("Declare the store you mean by hand; one app declares into one store.");
+    format!(
+        "These apps have permissions changed both for you and for every account, so they \
+         weren't added: {}. Add the ones you mean to kuma.toml by hand.\n",
+        apps.join(", ")
+    )
 }
 
 fn overrides_json(proposals: &[crate::overrides::Proposal]) -> Vec<serde_json::Value> {
@@ -288,13 +342,6 @@ fn overrides_json(proposals: &[crate::overrides::Proposal]) -> Vec<serde_json::V
             })
         })
         .collect()
-}
-
-/// Promoting a --user flatpak to a system one is a real change, not a
-/// bookkeeping one, so it happens only when asked for by name.
-fn print_opt_in(items: &[&str]) {
-    println!("\nPer-user flatpaks stay yours and are captured only by name: {}", items.join(", "));
-    println!("Declaring one installs it system-wide and hands it to convergence.");
 }
 
 fn candidates_json(found: &[Candidate]) -> Vec<serde_json::Value> {
