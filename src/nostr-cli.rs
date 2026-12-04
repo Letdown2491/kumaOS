@@ -171,8 +171,8 @@ fn main() -> Result<()> {
         let status = client.status()?;
         if status["vault"]["exists"].as_bool() == Some(true) {
             anyhow::bail!(
-                "there's already a key. Back it up first with `kuma-nostr export --output \
-                 FILE`. Then delete it with `kuma-nostr destroy --yes` and try again"
+                "there's already a key. Back it up first with kuma-nostr export --output \
+                 FILE, then delete it with kuma-nostr destroy --yes and try again"
             );
         }
     }
@@ -184,10 +184,10 @@ fn main() -> Result<()> {
         let status = client.status()?;
         let vault = &status["vault"];
         if vault["exists"].as_bool() != Some(true) {
-            anyhow::bail!("there's no key to export. Make or import one with `kuma-nostr setup`");
+            anyhow::bail!("there's no key to export. Make or import one with kuma-nostr setup");
         }
         if vault["unlocked"].as_bool() != Some(true) {
-            anyhow::bail!("the signer is locked; unlock it first (`kuma-nostr unlock`)");
+            anyhow::bail!("the signer is locked; unlock it first with kuma-nostr unlock");
         }
     }
 
@@ -294,7 +294,7 @@ fn read_secret() -> Result<String> {
     };
     let trimmed = secret.trim().to_string();
     if trimmed.is_empty() {
-        anyhow::bail!("no secret arrived on stdin");
+        anyhow::bail!("no key arrived on standard input");
     }
     Ok(trimmed)
 }
@@ -319,7 +319,7 @@ fn read_passphrase() -> Result<String> {
     };
     let trimmed = passphrase.trim().to_string();
     if trimmed.is_empty() {
-        anyhow::bail!("an ncryptsec needs the passphrase it was wrapped with");
+        anyhow::bail!("an ncryptsec key needs the passphrase it was encrypted with");
     }
     Ok(trimmed)
 }
@@ -337,7 +337,7 @@ fn read_new_passphrase() -> Result<String> {
         )?;
         let b = rpassword::prompt_password("again: ")?;
         if a.trim() != b.trim() {
-            anyhow::bail!("the two passphrases do not match");
+            anyhow::bail!("the two passphrases don't match");
         }
         a
     } else {
@@ -347,7 +347,7 @@ fn read_new_passphrase() -> Result<String> {
     };
     let trimmed = first.trim().to_string();
     if trimmed.is_empty() {
-        anyhow::bail!("no passphrase arrived on stdin");
+        anyhow::bail!("no passphrase arrived on standard input");
     }
     Ok(trimmed)
 }
@@ -358,8 +358,8 @@ fn ask_road() -> Result<Road> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!(
-            "say which: `kuma-nostr generate` mints a new identity, \
-             `kuma-nostr import` brings one you already hold"
+            "say which: kuma-nostr generate makes a new key, and \
+             kuma-nostr import brings in one you already have"
         );
     }
     print!("generate a new identity, or import one you already hold? [G/i] ");
@@ -405,7 +405,7 @@ fn printable(text: &str) -> String {
 /// Why the daemon refused, if it did.
 fn refusal(value: &serde_json::Value) -> Option<String> {
     (value["ok"].as_bool() != Some(true)).then(|| {
-        value["error"].as_str().unwrap_or("the daemon refused without saying why").to_string()
+        value["error"].as_str().unwrap_or("the signer refused without saying why").to_string()
     })
 }
 
@@ -436,52 +436,57 @@ fn render(value: &serde_json::Value) -> Result<()> {
         anyhow::bail!("{error}");
     }
     match value.get("verb").and_then(serde_json::Value::as_str) {
-        Some("ping") => println!("daemon is answering"),
+        Some("ping") => println!("The signer is running and answering."),
         Some("status") => {
             let vault = &value["vault"];
             let exists = vault["exists"].as_bool().unwrap_or(false);
             let unlocked = vault["unlocked"].as_bool().unwrap_or(false);
             let pubkey = vault["pubkey"].as_str();
             match (exists, unlocked, pubkey) {
-                (false, _, _) => println!("no vault; run `kuma-nostr setup`"),
-                (true, false, Some(npub)) => println!("vault exists, locked, identity {npub}"),
-                (true, false, None) => println!("vault exists, locked"),
-                (true, true, Some(npub)) => println!("vault exists, unlocked as {npub}"),
-                (true, true, None) => println!("vault exists, unlocked"),
+                (false, _, _) => {
+                    println!("There's no key yet. kuma-nostr setup makes or imports one.")
+                }
+                (true, false, Some(npub)) => println!("The signer is locked. Its key is {npub}."),
+                (true, false, None) => println!("The signer is locked."),
+                (true, true, Some(npub)) => println!("The signer is unlocked, signing as {npub}."),
+                (true, true, None) => println!("The signer is unlocked."),
             }
             if let Some(fault) = value["pairings_unreadable"].as_str() {
-                println!("{fault}; no app is paired or can pair (see docs/nostr.md)");
+                println!("{fault}, so no app is paired or can pair (docs/nostr.md explains this).");
             }
             if let Some(switch) = vault["inactivity"].as_object() {
                 println!(
-                    "inactivity lock: armed, {}s remaining of {}s",
+                    "It locks itself after {1} seconds without use; {0} seconds are left.",
                     switch["remaining_secs"].as_u64().unwrap_or(0),
                     switch["window_secs"].as_u64().unwrap_or(0)
                 );
             }
         }
         Some("setup") => println!(
-            "vault created, unlocked as {}",
-            value["pubkey"].as_str().unwrap_or("(npub unreadable)")
+            "Your key is stored, and the signer is unlocked, signing as {}.",
+            value["pubkey"].as_str().unwrap_or("(an unreadable npub)")
         ),
         Some("unlock") => {
-            println!("unlocked as {}", value["pubkey"].as_str().unwrap_or("(npub unreadable)"))
+            println!(
+                "The signer is unlocked, signing as {}.",
+                value["pubkey"].as_str().unwrap_or("(an unreadable npub)")
+            )
         }
-        Some("lock") => println!("locked"),
-        Some("touch") => println!("kept alive"),
+        Some("lock") => println!("The signer is locked. Your key is still stored."),
+        Some("touch") => println!("The inactivity timer started again."),
         Some("connect") => println!(
-            "the handshake went out{}; the pairing lands when the client answers",
+            "Sent the pairing request{}. The app is paired once it answers.",
             value["name"].as_str().map(|n| format!(" to {n}")).unwrap_or_default()
         ),
         Some("destroy_dry_run") => println!(
-            "dry run: {}",
-            value["would"].as_str().unwrap_or("this would delete the vault")
+            "kuma-nostr destroy --yes would {}.\n\nNothing was deleted.",
+            value["would"].as_str().unwrap_or("delete the key")
         ),
-        Some("destroy") => println!("vault destroyed"),
+        Some("destroy") => println!("The key is deleted, and every app is unpaired."),
         Some("prompts") => {
             let prompts = value["prompts"].as_array().cloned().unwrap_or_default();
             if prompts.is_empty() {
-                println!("nothing is waiting on you");
+                println!("Nothing is waiting for your answer.");
             }
             for prompt in prompts {
                 println!(
@@ -499,7 +504,7 @@ fn render(value: &serde_json::Value) -> Result<()> {
         Some("log") => {
             let log = value["log"].as_array().cloned().unwrap_or_default();
             if log.is_empty() {
-                println!("the log is empty");
+                println!("The log is empty.");
             }
             for entry in log {
                 println!(
@@ -524,12 +529,12 @@ fn render(value: &serde_json::Value) -> Result<()> {
                 );
             }
         }
-        Some("approve") => println!("approved"),
-        Some("deny") => println!("denied"),
+        Some("approve") => println!("Approved."),
+        Some("deny") => println!("Refused."),
         Some("apps") => {
             let apps = value["apps"].as_array().cloned().unwrap_or_default();
             if apps.is_empty() {
-                println!("no apps paired");
+                println!("No apps are paired.");
             }
             for app in apps {
                 println!("{}", app_lines(&app));
@@ -537,36 +542,36 @@ fn render(value: &serde_json::Value) -> Result<()> {
         }
         Some("revoke") => {
             if value["removed"].as_bool() == Some(true) {
-                println!("revoked");
+                println!("Revoked. The app is blocked until you run kuma-nostr unrevoke.");
             } else {
-                println!("no such app");
+                println!("There's no paired app with that public key.");
             }
         }
         Some("unrevoke") => {
             if value["cleared"].as_bool() == Some(true) {
-                println!("un-revoked; mint a fresh URI to let the app back in");
+                println!("The app is no longer blocked. Pair it again with a new URI from kuma-nostr bunker.");
             } else {
-                println!("no revoked app by that pubkey");
+                println!("There's no revoked app with that public key.");
             }
         }
         Some("delete") => {
             if value["removed"].as_bool() == Some(true) {
-                println!("deleted");
+                println!("Forgotten. A new pairing URI can pair the app again.");
             } else {
-                println!("no such app");
+                println!("There's no paired app with that public key.");
             }
         }
-        Some("level") => println!("level set"),
+        Some("level") => println!("The app's level is set."),
         Some("label") => {
             if value["named"].as_bool() == Some(true) {
-                println!("labeled");
+                println!("Renamed.");
             } else {
-                println!("no such app");
+                println!("There's no paired app with that public key.");
             }
         }
         Some("rotate") => println!(
-            "new pairing URI:\n{}",
-            value["uri"].as_str().unwrap_or("(the uri did not come back)")
+            "Every unused pairing URI is cancelled. The new one is:\n{}",
+            value["uri"].as_str().unwrap_or("(the URI didn't come back)")
         ),
         _ => println!("{value}"),
     }
@@ -583,13 +588,13 @@ fn render(value: &serde_json::Value) -> Result<()> {
 fn export_write(value: &serde_json::Value, path: &std::path::Path) -> Result<()> {
     if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
         anyhow::bail!(
-            "the daemon refused: {}",
-            value["error"].as_str().unwrap_or("no reason given")
+            "the signer refused: {}",
+            value["error"].as_str().unwrap_or("it gave no reason")
         );
     }
     let ncryptsec = value["ncryptsec"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("the daemon answered without the wrapped key"))?;
+        .ok_or_else(|| anyhow::anyhow!("the signer answered without the encrypted key"))?;
     {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
@@ -600,7 +605,7 @@ fn export_write(value: &serde_json::Value, path: &std::path::Path) -> Result<()>
     }
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    println!("exported to {}; import it back with `kuma-nostr import`", path.display());
+    println!("Saved your encrypted key to {}. kuma-nostr import brings it back.", path.display());
     Ok(())
 }
 
@@ -613,13 +618,13 @@ fn export_write(value: &serde_json::Value, path: &std::path::Path) -> Result<()>
 fn bunker_verb_render(value: &serde_json::Value, qr: bool) -> Result<()> {
     if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
         anyhow::bail!(
-            "the daemon refused: {}",
-            value["error"].as_str().unwrap_or("no reason given")
+            "the signer refused: {}",
+            value["error"].as_str().unwrap_or("it gave no reason")
         );
     }
     // The mint verb refused, or the URI is the answer.
     let uri = value["uri"].as_str().ok_or_else(|| {
-        anyhow::anyhow!("the daemon has no pairing URI yet; run `kuma-nostr setup`")
+        anyhow::anyhow!("the signer has no pairing URI yet; kuma-nostr setup makes one")
     })?;
 
     if qr {

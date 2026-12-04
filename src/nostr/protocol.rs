@@ -754,8 +754,8 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                 if !confirm {
                     return Response::Ok(OkResponse::DestroyDryRun {
                         ok: true,
-                        would: "delete the vault from the keyring and unpair every \
-                                app; the key is unrecoverable afterwards"
+                        would: "delete the key from your keyring and unpair every \
+                                app. Without a backup, the key is unrecoverable"
                             .into(),
                     });
                 }
