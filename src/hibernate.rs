@@ -217,9 +217,9 @@ pub fn objections(size_mib: u64, spare_mib: u64, spare_is: &str) -> Vec<String> 
     let mut out = Vec::new();
     if size_mib > spare_mib {
         out.push(format!(
-            "a {} swapfile does not fit: there is {} to spare, {spare_is}",
-            size_text(size_mib),
-            size_text(spare_mib)
+            "a {} swap file doesn't fit: there's {} to spare, {spare_is}",
+            size_words(size_mib),
+            size_words(spare_mib)
         ));
     }
     out
@@ -254,19 +254,19 @@ pub fn warnings(size_mib: u64, ram_mib: Option<u64>, encrypted: bool) -> Vec<Str
     let mut out = Vec::new();
     if !encrypted {
         out.push(
-            "NOT encrypted: this disk has no LUKS, so hibernating writes the contents of \
-             memory to it in the clear, and encryption cannot be added without installing again"
+            "Not encrypted: this disk has no encryption, so hibernating saves what's in memory \
+             to it in the clear, and encryption can't be added without installing again"
                 .to_string(),
         );
     }
     if let Some(ram_mib) = ram_mib {
         if size_mib < ram_mib {
             out.push(format!(
-                "{} is smaller than this machine's {} of memory, so hibernating will fail \
-                 whenever more than {} of it is dirty",
-                size_text(size_mib),
-                size_text(ram_mib),
-                size_text(size_mib)
+                "{} is smaller than this computer's {} of memory, so hibernating will fail \
+                 whenever more than {} of memory is in use",
+                size_words(size_mib),
+                size_words(ram_mib),
+                size_words(size_mib)
             ));
         }
     }
@@ -295,12 +295,12 @@ pub fn lockdown_warning(kernel_allows: bool, lockdown: Option<&str>) -> Option<S
     }
     Some(match lockdown {
         Some("none") | None => {
-            "this kernel does not offer hibernation, so the swapfile would sit unused".to_string()
+            "this kernel doesn't offer hibernation, so the swap file would go unused".to_string()
         }
         Some(mode) => format!(
-            "this kernel is locked down ({mode}), which booting with Secure Boot turns on, \
-             and a locked-down kernel refuses to hibernate. The swapfile would sit unused \
-             until Secure Boot is turned off in firmware"
+            "the kernel is locked down ({mode}) because Secure Boot is on, and a locked-down \
+             kernel refuses to hibernate. The swap file would go unused until Secure Boot is \
+             turned off in your firmware settings"
         ),
     })
 }
@@ -325,7 +325,7 @@ pub fn size_text(mib: u64) -> String {
 }
 
 /// size_text for a sentence: "15 GB", "512 MB".
-fn size_words(mib: u64) -> String {
+pub fn size_words(mib: u64) -> String {
     let text = size_text(mib);
     let (number, unit) = text.split_at(text.len() - 1);
     format!("{number} {unit}B")
@@ -1268,13 +1268,13 @@ mod tests {
 
         let small = warnings(8 * 1024, Some(16 * 1024), true);
         assert_eq!(small.len(), 1);
-        assert!(small[0].contains("8G is smaller"), "{}", small[0]);
+        assert!(small[0].contains("8 GB is smaller"), "{}", small[0]);
 
         assert!(warnings(16 * 1024, Some(16 * 1024), true).is_empty(), "the good case is silent");
         assert!(objections(16 * 1024, 40 * 1024, SPARE_AT_INSTALL).is_empty());
         let too_big = objections(64 * 1024, 40 * 1024, SPARE_AT_INSTALL);
         assert_eq!(too_big.len(), 1, "a file bigger than the spare room");
-        assert!(too_big[0].contains("64G") && too_big[0].contains("40G"), "{}", too_big[0]);
+        assert!(too_big[0].contains("64 GB") && too_big[0].contains("40 GB"), "{}", too_big[0]);
     }
 
     /// The failure this whole check exists for: everything present,

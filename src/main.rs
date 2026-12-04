@@ -1017,7 +1017,7 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
             // tells everyone to type, and the JSON did not even carry
             // the `actions` key, so a caller saw a different shape
             // depending on the answer.
-            let next = [Action::new("build", "kuma build", "turn this declaration into an image")];
+            let next = [Action::new("build", "kuma build", "builds a system from it")];
             if json {
                 println!(
                     "{}",
@@ -1040,19 +1040,21 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
                 // only when there are any: a permanent "0 overrides" on
                 // every check would be noise on the many declarations
                 // that never name one.
+                use say::counted;
                 let permissions = match config.overrides.len() {
                     0 => String::new(),
-                    1 => ", permissions for 1 app".to_string(),
-                    n => format!(", permissions for {n} apps"),
+                    n => format!(", and Flatpak permissions for {}", counted(n, "app", "apps")),
                 };
                 println!(
-                    "{shown} is a valid declaration: {} rpm, {} flatpak, {} brew{permissions}.",
-                    config.packages.rpm.len(),
-                    config.packages.flatpak.len(),
-                    config.packages.brew.len()
+                    "{} has no mistakes. It lists {}, {} and {}{permissions}.",
+                    say::tilde(config_path),
+                    counted(config.packages.rpm.len(), "system package", "system packages"),
+                    counted(config.packages.flatpak.len(), "Flatpak app", "Flatpak apps"),
+                    counted(config.packages.brew.len(), "Homebrew tool", "Homebrew tools"),
                 );
                 print_convergence_prose(config_path);
-                print_actions(&next);
+                println!();
+                print!("{}", say::next("Next", &next, say::Style::for_stdout()));
             }
             Ok(())
         }
@@ -1060,7 +1062,7 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
             let action = if present(config_path) {
                 state::edit_action(config_path, format!("{err:#}"))
             } else {
-                Action::new("init", "kuma init", "write a declaration to start from")
+                Action::new("init", "kuma init", "writes a kuma.toml to start from")
             };
             if json {
                 println!(
@@ -1074,8 +1076,19 @@ fn check(config_path: &Path, json: bool) -> Result<()> {
                     }))?
                 );
             } else {
-                println!("{shown} is not a valid declaration.\n");
-                print_actions(&[action]);
+                // The error is the action's why in the document, where
+                // agents read it; people read it here, above a plain
+                // suggestion.
+                let mut shown_action = action.clone();
+                if present(config_path) {
+                    println!("{} has a mistake:\n  {err:#}\n", say::tilde(config_path));
+                    if shown_action.rel == "edit" {
+                        shown_action.why = "opens kuma.toml so you can fix it".into();
+                    }
+                } else {
+                    println!("{} doesn't exist.\n", say::tilde(config_path));
+                }
+                print!("{}", say::next("Next", &[shown_action], say::Style::for_stdout()));
             }
             // non-zero exit either way; details are already on stdout,
             // and the marker keeps main from appending its failure
@@ -1139,21 +1152,21 @@ fn print_convergence_prose(config_path: &Path) {
         let named = opinion.is_some();
         let mine =
             checked.as_ref().is_some_and(|c| std::fs::canonicalize(&g.path).is_ok_and(|p| p == *c));
+        let kind = match axis {
+            state::Axis::Flatpak => "Flatpak apps",
+            state::Axis::Brew => "Homebrew tools",
+        };
         let what = if mine {
-            format!("{} follows this file", axis.key())
+            format!("{kind} follow this file")
         } else if named {
-            format!("{} uses {}, not this file", axis.key(), g.path.display())
+            format!("{kind} follow {}, not this file", say::tilde(&g.path))
         } else {
-            format!(
-                "{} follows {} (this file names no opinion on it)",
-                axis.key(),
-                g.path.display()
-            )
+            format!("{kind} follow {}, since this file doesn't list any", say::tilde(&g.path))
         };
         lines.push(what);
     }
     if !lines.is_empty() {
-        println!("\nConvergence on this machine: {}.", lines.join("; "));
+        println!("On this computer, {}.", say::and_list(&lines));
     }
 }
 
@@ -1480,7 +1493,7 @@ fn init(resolved: &Path, explicit: bool, force: bool, starter: bool) -> Result<(
     let (path, shadowed) = init_target(resolved, explicit, &cwd);
     let shown = path.display().to_string();
     if present(&path) && !force {
-        bail!("{shown} already exists (use --force to overwrite)");
+        bail!("{shown} already exists; add --force to replace it");
     }
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -1500,15 +1513,23 @@ fn init(resolved: &Path, explicit: bool, force: bool, starter: bool) -> Result<(
     }
     if shadowed {
         println!(
-            "kuma uses {} unless you pass --config, so the command below names the new file.",
-            resolved.display()
+            "kuma reads {} unless you pass --config, so the command below names the new file.",
+            say::tilde(resolved)
         );
     }
-    print_actions(&[Action::new(
-        "build",
-        if shadowed { "kuma build --config kuma.toml" } else { "kuma build" },
-        "edit the file, then build it into a system image",
-    )]);
+    println!();
+    print!(
+        "{}",
+        say::next(
+            "Next",
+            &[Action::new(
+                "build",
+                if shadowed { "kuma build --config kuma.toml" } else { "kuma build" },
+                "builds a system from it; edit it first if you like",
+            )],
+            say::Style::for_stdout()
+        )
+    );
     Ok(())
 }
 
@@ -1519,7 +1540,11 @@ fn build_response(tag: &str, actions: &[Action]) -> response::Response {
 }
 
 fn vm_action(tag: &str) -> Action {
-    Action::new("vm", format!("kuma vm{}", state::tag_flag(tag)), "boot it in a disposable VM")
+    Action::new(
+        "vm",
+        format!("kuma vm{}", state::tag_flag(tag)),
+        "tries it in a throwaway virtual machine",
+    )
 }
 
 fn build(config_path: &Path, tag: &str, json: bool) -> Result<()> {
@@ -1531,7 +1556,7 @@ fn build(config_path: &Path, tag: &str, json: bool) -> Result<()> {
         actions.push(Action::new(
             "switch",
             format!("kuma switch{}", state::tag_flag(tag)),
-            "stage it onto this machine (applies on reboot)",
+            "sets this computer to start it on the next restart",
         ));
     }
     actions.push(vm_action(tag));
@@ -1862,32 +1887,32 @@ fn switch(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
             vec![Action::new(
                 "apply",
                 format!("kuma switch{} --yes", state::tag_flag(tag)),
-                "sync into root storage and stage via bootc (applies on reboot)",
+                "sets this computer to start it on the next restart",
             )]
         } else {
             vec![Action::new(
                 "build",
                 format!("kuma build{}", state::tag_flag(tag)),
-                "build the system image from the declaration",
+                "builds a system from kuma.toml",
             )]
         };
         let prose = if !exists {
-            format!("{tag} is not built; there is nothing to switch to yet.\n")
+            format!("{tag} hasn't been built yet, so there's nothing to switch to.")
         } else if !here {
-            format!("{tag} is built, but this machine does not run an installed bootc system, so it can't switch to it.\n")
+            format!("{tag} is built, but this computer isn't running an installed kumaOS or bootc system, so it can't switch to it.")
         } else {
             format!(
-                "Would sync {tag} into root podman storage, then run (as root):\n\n  bootc switch --transport containers-storage {tag}\n\nRe-run with --yes to apply. The change takes effect on next boot;\nthe previous deployment stays available for `kuma rollback`.\n"
+                "kuma switch would set this computer to start {tag} on the next restart. It copies the system to root's storage, then runs:\n\n  sudo bootc switch --transport containers-storage {tag}\n\nThe system you're running now is kept, so kuma rollback can go back to it."
             )
         };
         switch_preview_response(tag, exists, &actions).print(json, &prose);
         return Ok(());
     }
     if !stage(tag, built.as_deref())? {
-        bail!("nothing staged; the system already runs this image (did `kuma build` succeed?)");
+        bail!("nothing changed: this computer already runs this system. Did kuma build finish?");
     }
     let reboot = reboot_action();
-    switch_staged_response(tag, reboot).print(json, "\nStaged.");
+    switch_staged_response(tag, reboot).print(json, "\nThe new system starts on the next restart.");
     Ok(())
 }
 
@@ -2035,12 +2060,12 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
         let lock = lock::for_config(config_path);
         let manifest_changed = lock.as_ref().is_some_and(|lock| &lock.base.reference != base);
         let source = update_source();
-        note(&format!("Asking dnf what has moved in the repos ({})...", source.name()));
+        note(&format!("Checking Fedora's repos for newer packages ({})...", source.name()));
         let moved = updates::moved(&source);
         let update = Action::new(
             "update",
             "kuma update",
-            "recompose and rebuild; the lock diff shows what moved",
+            "builds your system again with the newer packages, and shows what changed",
         );
         // An update is worth offering when something would come of it, or
         // when nobody could establish that it wouldn't. A confident "you
@@ -2073,20 +2098,20 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
             return Ok(());
         }
         if manifest_changed {
-            println!("The base manifest changed since the lock: the next build composes a new base ({base}).");
+            println!("The base package list changed since your last build, so the next build makes a new base ({base}).");
         } else {
-            println!("The base is composed locally from Fedora's repos ({base}).");
+            println!("Your system's base is built on this computer from Fedora's repos ({base}).");
         }
         print_release_now(&release_now);
         match &moved {
             Ok(moved) => print_moves(moved, &source),
             // Named rather than silent: a check that quietly drops half
             // its answer reads exactly like a clean bill.
-            Err(err) => println!("What has moved could not be checked ({err})."),
+            Err(err) => println!("Couldn't check for newer packages ({err})."),
         }
         if !actions.is_empty() {
             println!();
-            print_actions(&actions);
+            print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
         }
         return Ok(());
     }
@@ -2097,22 +2122,23 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
         // reading its own baked declaration it would fail. Naming an edge
         // that can't be taken is worse than naming a heavier one.
         let build = if config_path == Path::new(state::BAKED_CONFIG) {
-            Action::new("update", "kuma update", "record what this declaration resolves to")
+            Action::new("update", "kuma update", "builds it and records the versions it used")
         } else {
-            Action::new("build", "kuma build", "record what this declaration resolves to")
+            Action::new("build", "kuma build", "builds it and records the versions it used")
         };
         if json {
             check_unlocked_response(base.as_str(), release_move_json(None, &release_now), build)
                 .print(true, "");
         } else {
-            println!("Nothing pinned yet: {base} has no lock to have moved from.");
-            print_actions(&[build]);
+            println!("There's nothing to compare yet: no build of {base} has been recorded.");
+            println!();
+            print!("{}", say::next("Next", &[build], say::Style::for_stdout()));
         }
         return Ok(());
     };
 
     let moved = lock::base_moved(base, &lock.base.digest)?;
-    let update = Action::new("update", "kuma update", "move the pin and rebuild on the new base");
+    let update = Action::new("update", "kuma update", "builds your system again on the new base");
     let actions: Vec<Action> = if moved { vec![update] } else { Vec::new() };
 
     if json {
@@ -2134,14 +2160,14 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
         // The new digest isn't named: learning it would cost a second
         // tool, and `kuma update` prints the full before-and-after from
         // the lock anyway, one line per package.
-        println!("{base} moved since {}.", short(&lock.base.digest));
+        println!("{base} has changed since your last build ({}).", short(&lock.base.digest));
         println!();
-        print_actions(&actions);
+        print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
     } else {
-        println!("{base} is current ({}).", short(&lock.base.digest));
+        println!("{base} hasn't changed since your last build ({}).", short(&lock.base.digest));
         // Saying "nothing to do" would overclaim: only the base is
         // pinned, so a rebuild can still resolve newer packages.
-        println!("Only the base is pinned, so a rebuild can still move package versions.");
+        println!("kuma only records the base, so building again can still bring newer packages.");
     }
     Ok(())
 }
@@ -2162,7 +2188,7 @@ fn update_preview_response(
             // Not `kuma update --yes`, which would build again and could
             // stage something other than what this run just showed.
             format!("kuma switch{} --yes", state::tag_flag(tag)),
-            "stage it: applies on reboot; the previous deployment stays for kuma rollback",
+            "sets it to start on the next restart; the system you're running now is kept for kuma rollback",
         )
     } else {
         vm_action(tag)
@@ -2199,11 +2225,11 @@ fn update_staged_response(
 /// Both lanes offer the same two commands: the question, then the act.
 fn upgrade_preview_actions() -> Vec<Action> {
     vec![
-        Action::new("check", "kuma upgrade --check", "check for a newer version of kumaOS"),
+        Action::new("check", "kuma upgrade --check", "checks for a newer version of kumaOS"),
         Action::new(
             "upgrade",
             "kuma upgrade --yes",
-            "stage the newest release (applies on reboot)",
+            "gets the newest release; it starts on the next restart",
         ),
     ]
 }
@@ -2324,8 +2350,11 @@ fn update(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
         lock_diff_json(moved.as_ref()),
         release_move_json(release_move.as_ref(), &after_release),
     );
-    let prose =
-        if staged { "\nStaged." } else { "\nAlready up to date; the system runs this image." };
+    let prose = if staged {
+        "\nThe new system starts on the next restart."
+    } else {
+        "\nAlready up to date: this computer already runs this system."
+    };
     response.print(json, prose);
     Ok(())
 }
@@ -2431,8 +2460,9 @@ fn print_release_move(moved: Option<&(String, String)>) {
         println!();
         println!("This is a Fedora release change: {from} to {to}.");
         println!(
-            "Everything in your declaration is rebuilt against {to}'s packages. \
-             Nothing is staged yet, and your current deployment stays available for `kuma rollback`."
+            "Everything in your kuma.toml is built again with Fedora {to}'s packages. \
+             Nothing changes until you switch to it, and the system you're running now is \
+             kept for kuma rollback."
         );
     }
 }
@@ -2442,7 +2472,7 @@ fn print_release_move(moved: Option<&(String, String)>) {
 /// "Currently on Fedora ?" is worse than saying nothing.
 fn print_release_now(release: &Option<String>) {
     if let Some(release) = release {
-        println!("Your machine runs Fedora {release}.");
+        println!("This computer runs Fedora {release}.");
     }
 }
 
@@ -2486,8 +2516,8 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
     );
     match upgrade_lane(config.system.desktop, &deps.booted) {
         UpgradeLane::Headless => bail!(
-            "a headless machine has no release to upgrade to: no published image tier exists \
-             for it. `kuma update` rebuilds from the declaration."
+            "there's no published release for computers without a desktop, so there's nothing \
+             to upgrade to. kuma update builds your system again from kuma.toml."
         ),
         UpgradeLane::Delta { inferred } => {
             if check {
@@ -2497,13 +2527,10 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
             } else {
                 let actions = upgrade_preview_actions();
                 let prose = format!(
-                    "This computer uses a system built on it. Its desktop matches this \
-                     release: {inferred}.\n\n\
-                     To check for a new version without downloading or building it, run \
-                     `kuma upgrade --check`.\n\
-                     To build your setup on top of the newest release, run `kuma upgrade --yes`. \
-                     It takes effect after you restart. If kuma can't do this safely, it stops, \
-                     changes nothing and tells you what to do.\n"
+                    "This computer runs a system built on it, from the {inferred} release.\n\n\
+                     kuma upgrade --yes builds your setup on the newest release, and it starts \
+                     after you restart. If kuma can't do this safely, it stops, changes nothing \
+                     and tells you what to do."
                 );
                 upgrade_preview_response(&inferred, &actions, "delta").print(json, &prose);
                 Ok(())
@@ -2518,10 +2545,8 @@ fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()>
                 let actions = upgrade_preview_actions();
                 let prose = format!(
                     "This computer gets its system from {origin}.\n\n\
-                     To check for a new version without downloading it, run \
-                     `kuma upgrade --check`.\n\
-                     To download the newest version, run `kuma upgrade --yes`. It takes effect \
-                     after you restart.\n"
+                     kuma upgrade --yes downloads the newest version, and it starts after you \
+                     restart."
                 );
                 upgrade_preview_response(&origin, &actions, "fetch").print(json, &prose);
                 Ok(())
@@ -2617,7 +2642,7 @@ fn upgrade_check(
     fetch: bool,
     json: bool,
 ) -> Result<()> {
-    note("Asking the registry what the release tag points to...");
+    note("Checking for the newest release...");
     // A metadata-only read: no layers. `skopeo inspect` doesn't check
     // signatures, so this only reports. The download that would be
     // installed is what gets checked.
@@ -2674,9 +2699,9 @@ fn upgrade_check(
             "upgrade",
             "kuma upgrade --yes",
             if fetch {
-                "download the new version. It's used after you restart"
+                "downloads the new version; it starts after you restart"
             } else {
-                "add your setup to the new version. It's used after you restart"
+                "builds your setup on the new version; it starts after you restart"
             },
         )]
     };
@@ -2693,28 +2718,27 @@ fn upgrade_check(
         return Ok(());
     }
     let running_version =
-        deps.booted.version.clone().unwrap_or_else(|| "an unlabeled image".to_string());
+        deps.booted.version.clone().unwrap_or_else(|| "an unlabeled version".to_string());
     if running {
-        println!("Your machine is current with what {origin} serves.");
+        println!("You have the latest version from {origin}.");
     } else if verdict == DeltaVerdict::Unknown {
         println!(
             "kuma can't tell whether you have the latest version from {origin}, because this \
-             computer has no record of an upgrade. You can safely run `kuma upgrade --yes` to \
-             find out. If there's nothing new, it doesn't change the system."
+             computer has no record of an upgrade. Running kuma upgrade --yes is safe: if \
+             there's nothing new, it changes nothing."
         );
     } else if same_release {
         println!(
-            "A newer build of {running_version} is on the release tag (same version, new \
-             image). Your machine is a step behind; re-running `kuma upgrade --yes` is a \
-             normal upgrade, and it applies on reboot."
+            "There's a newer build of {running_version} (the same version, rebuilt). \
+             Upgrading is a normal upgrade, and it starts on the next restart."
         );
     } else {
         println!(
-            "Released:  {} ({}) from {origin}\n\
-             Running:   {running_version} ({}...)\n\n\
-             `kuma upgrade --yes` will {}. The change takes effect on next boot, and the previous \
-             deployment stays available for `kuma rollback`.",
-            release_version.as_deref().unwrap_or("an unlabeled image"),
+            "Newest:   {} ({}) from {origin}\n\
+             Running:  {running_version} ({}...)\n\n\
+             kuma upgrade --yes will {}. It starts on the next restart, and the system \
+             you're running now is kept for kuma rollback.",
+            release_version.as_deref().unwrap_or("an unlabeled version"),
             digest.chars().take(14).collect::<String>(),
             deps.booted
                 .digest
@@ -2728,7 +2752,7 @@ fn upgrade_check(
     }
     if !actions.is_empty() {
         println!();
-        print_actions(&actions);
+        print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
     }
     Ok(())
 }
@@ -2756,8 +2780,8 @@ impl ReleaseScaffold {
     fn reclaim_now(mut self) {
         self.reclaimed = true;
         match run_host(&["podman", "rmi", "-f", &self.reference]) {
-            Ok(_) => note("Reclaimed the pulled release image (the delta shares its layers)."),
-            Err(_) => note("Could not reclaim the pulled release; `kuma clean` will."),
+            Ok(_) => note("Removed the downloaded release; your new system keeps what it needs."),
+            Err(_) => note("Couldn't remove the downloaded release; kuma clean will."),
         }
     }
 }
@@ -2779,7 +2803,7 @@ fn upgrade_delta_apply(
     booted_digest: Option<&str>,
     json: bool,
 ) -> Result<()> {
-    note("Asking the registry what the release tag points to...");
+    note("Checking for the newest release...");
     // Metadata-only: no layers. `skopeo inspect` doesn't check
     // signatures. The pull below does, for this same digest, before
     // anything is built from it. The digest is what the machine
@@ -2811,22 +2835,22 @@ fn upgrade_delta_apply(
         .map(str::to_string)
         .context("the release doesn't say which version it is, so kuma can't use it")?;
     if booted_digest == Some(digest.as_str()) {
-        let prose = format!("Already current: your machine is running what {inferred} serves.\n");
+        let prose = format!("Already up to date: you have the latest version from {inferred}.");
         upgrade_current_response(inferred).print(json, &prose);
         return Ok(());
     }
     if !lock::is_digest(&digest) {
-        bail!("the release tag resolved to a malformed digest; refusing to build from it");
+        bail!("the registry gave a malformed answer for the newest release, so nothing was built");
     }
 
     // The pull is user-space: the delta build FROMs the digest out of
     // this user's storage, and stage() syncs the RESULT into root's.
-    note(&format!("Pulling the release image ({version})..."));
+    note(&format!("Downloading the release ({version})..."));
     let pinned = lock::pinned_ref(inferred, &digest);
     run_host(&["podman", "pull", &format!("docker://{pinned}")])?;
     let scaffold = ReleaseScaffold { reference: pinned.clone(), reclaimed: false };
 
-    note("Reading the release's baked declaration...");
+    note("Reading the release's kuma.toml...");
     let release_text = host_output(&[
         "podman",
         "run",
@@ -2903,7 +2927,7 @@ fn upgrade_delta_apply(
     };
     containerfile::delta::write_context(&release_text, &release, units, &config_text, dir.path())?;
 
-    note("Building the upgrade image...");
+    note("Building your upgraded system...");
     let previous = image_id(DEFAULT_TAG).ok();
     run_host(&[
         "podman",
@@ -2923,7 +2947,7 @@ fn upgrade_delta_apply(
     // lock — the same fact `record`/`record_release` write below.
     let built_id = image_id(DEFAULT_TAG).ok();
 
-    note("Staging the upgrade image...");
+    note("Setting it to start on the next restart...");
     if !stage(DEFAULT_TAG, built_id.as_deref())? {
         // Nothing staged: bootc resolved the origin in root's storage
         // and found nothing newer than the booted deployment. For a
@@ -2960,12 +2984,12 @@ fn upgrade_delta_apply(
         ])
         .unwrap_or_else(|_| "unreadable".to_string());
         note(&format!(
-            "bootc staged nothing; booted {}, root's tag serves {}",
+            "bootc had nothing new to set up; running {}, and the new build is {}",
             booted_digest.unwrap_or("unknown"),
             root_serves.trim()
         ));
-        let prose = "Already up to date. The new build is the same as the system you're using.\n"
-            .to_string();
+        let prose =
+            "Already up to date. The new build is the same as the system you're using.".to_string();
         upgrade_current_response(inferred).print(json, &prose);
         return Ok(());
     }
@@ -2987,12 +3011,12 @@ fn upgrade_delta_apply(
     }
     println!(
         "kumaOS {version} ({}) is ready, with your setup added. Restart to use it. If something \
-         goes wrong, go back with `kuma rollback --yes`. It might not have every new package. \
-         To get the rest, run `kuma update --yes` after you restart.",
+         goes wrong, kuma rollback --yes goes back. It might not have every new package yet; \
+         kuma update --yes after the restart gets the rest.",
         digest.chars().take(14).collect::<String>(),
     );
     println!();
-    print_actions(&[reboot]);
+    print!("{}", say::next("Next", &[reboot], say::Style::for_stdout()));
     Ok(())
 }
 
@@ -3010,7 +3034,7 @@ fn upgrade_fetch(origin: &str, json: bool) -> Result<()> {
     let Some(staged) = after.staged else {
         // Nothing staged: bootc resolved the origin and found the
         // booted image. Honest "current" rather than a fake success.
-        let prose = format!("Already current: your machine is running what {origin} serves.\n");
+        let prose = format!("Already up to date: you have the latest version from {origin}.");
         upgrade_current_response(origin).print(json, &prose);
         return Ok(());
     };
@@ -3021,8 +3045,8 @@ fn upgrade_fetch(origin: &str, json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "Staged: {} ({}...) from {origin}.",
-        staged.version.as_deref().unwrap_or("an unlabeled image"),
+        "kumaOS {} ({}...) from {origin} is ready. Restart to use it.",
+        staged.version.as_deref().unwrap_or("(unlabeled)"),
         staged
             .digest
             .as_deref()
@@ -3031,7 +3055,8 @@ fn upgrade_fetch(origin: &str, json: bool) -> Result<()> {
             .take(14)
             .collect::<String>(),
     );
-    print_actions(&[reboot]);
+    println!();
+    print!("{}", say::next("Next", &[reboot], say::Style::for_stdout()));
     Ok(())
 }
 
@@ -3059,10 +3084,13 @@ fn update_source() -> updates::Source {
 fn print_moves(moved: &[updates::Move], source: &updates::Source) {
     let since = source.since();
     if moved.is_empty() {
-        println!("Nothing has moved in the repos since {since}.");
+        println!("No packages have newer versions in Fedora's repos since {since}.");
         return;
     }
-    println!("{} packages have moved in the repos since {since}.", moved.len());
+    println!(
+        "{} newer versions in Fedora's repos since {since}:",
+        say::counted(moved.len(), "package has", "packages have")
+    );
     // Twice the lock diff's limit. That one summarizes a base bump, where
     // the count is the story; this one is read to decide whether to
     // update at all, and the package that decides it is often near the
@@ -3073,14 +3101,14 @@ fn print_moves(moved: &[updates::Move], source: &updates::Source) {
             Some(severity) => format!(" ({severity})"),
             None => String::new(),
         };
-        println!("      {} {} -> {}{}", item.name, item.from, item.to, severity);
+        println!("  {} {} → {}{}", item.name, item.from, item.to, severity);
     }
     if moved.len() > SHOWN {
-        println!("      ... and {} more", moved.len() - SHOWN);
+        println!("  and {} more", moved.len() - SHOWN);
     }
     let security = updates::security_count(moved);
     if security == 0 {
-        println!("rpm   {} moved, none with a security advisory", moved.len());
+        println!("None of them are security fixes.");
         return;
     }
     let by_severity: Vec<String> = updates::by_severity(moved)
@@ -3088,8 +3116,9 @@ fn print_moves(moved: &[updates::Move], source: &updates::Source) {
         .map(|(severity, n)| format!("{n} {severity}"))
         .collect();
     println!(
-        "rpm   {} moved, {security} with security advisories ({})",
-        moved.len(),
+        "{} security {} ({}).",
+        say::counted(security, "is a", "are"),
+        if security == 1 { "fix" } else { "fixes" },
         by_severity.join(", ")
     );
 }
@@ -3097,21 +3126,21 @@ fn print_moves(moved: &[updates::Move], source: &updates::Source) {
 fn print_lock_diff(moved: Option<&lock::LockDiff>) {
     let Some(moved) = moved else { return };
     if moved.is_empty() {
-        println!("\nNothing moved: same base digest, same packages.");
+        println!("\nNothing changed: the same base and the same packages.");
         return;
     }
     println!();
     if moved.base_from != moved.base_to {
-        println!("base  {} -> {}", short(&moved.base_from), short(&moved.base_to));
+        println!("Base: {} → {}", short(&moved.base_from), short(&moved.base_to));
     } else {
-        println!("base  unchanged ({})", short(&moved.base_to));
+        println!("Base: unchanged ({})", short(&moved.base_to));
     }
     const SHOWN: usize = 10;
     for (name, from, to) in moved.changed.iter().take(SHOWN) {
-        println!("      {name} {from} -> {to}");
+        println!("  {name} {from} → {to}");
     }
     if moved.changed.len() > SHOWN {
-        println!("      ... and {} more changed", moved.changed.len() - SHOWN);
+        println!("  and {} more", moved.changed.len() - SHOWN);
     }
     let counts = [
         (moved.changed.len(), "changed"),
@@ -3121,7 +3150,7 @@ fn print_lock_diff(moved: Option<&lock::LockDiff>) {
     let summary: Vec<String> =
         counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
     if !summary.is_empty() {
-        println!("rpm   {}", summary.join(", "));
+        println!("Packages: {}.", say::and_list(&summary));
     }
 }
 
@@ -3174,7 +3203,7 @@ fn boot_titles() -> Result<()> {
     let moved =
         bootentries::apply(entries, Path::new("/")).context("rewriting the boot menu's titles")?;
     for retitle in &moved {
-        println!("{}: {} -> {}", retitle.name(), retitle.from, retitle.to);
+        println!("{}: {} → {}", retitle.name(), retitle.from, retitle.to);
     }
     Ok(())
 }
@@ -3224,23 +3253,24 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
             .action(Action::new(
                 "apply",
                 "kuma rollback --yes",
-                "swap the boot order to the previous deployment (applies on reboot; discards any staged deployment)",
+                "goes back to the previous system on the next restart",
             ))
             .print(
                 json,
-                "Would run (as root):\n\n  bootc rollback\n\nRe-run with --yes to apply. The boot order swaps to the previous\ndeployment and takes effect on next boot; rolling back again before\nthat reboot swaps the order back. A staged (never booted) deployment,\nif present, is discarded.",
+                "kuma rollback would set this computer to start the previous system on the next restart. It runs:\n\n  sudo bootc rollback\n\nRunning kuma rollback again before you restart undoes it. A new system that's waiting for a restart, if there is one, is discarded.",
             );
         return Ok(());
     }
-    let status = host_output(&["sudo", "bootc", "status", "--format", "json"])
-        .context("cannot read bootc status (is this a bootc machine?)")?;
+    let status = host_output(&["sudo", "bootc", "status", "--format", "json"]).context(
+        "couldn't read the system's status from bootc (is this a kumaOS or bootc computer?)",
+    )?;
     let status_json: serde_json::Value =
         serde_json::from_str(&status).context("cannot parse bootc status")?;
     let Some((target, staged)) = rollback_facts(&status_json) else {
-        bail!("no rollback deployment on this machine; nothing to roll back to");
+        bail!("there's no previous system on this computer to go back to");
     };
     if staged {
-        note("note: discarding the staged (never booted) deployment.\n");
+        note("Discarding the new system that was waiting for a restart.\n");
     }
     run_host(&["sudo", "bootc", "rollback"])?;
     // The deployment stamp names the image we just rolled back FROM, and
@@ -3251,13 +3281,13 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
     let reboot = Action::new(
         "reboot",
         "sudo systemctl reboot",
-        "boot the previous deployment now; kuma rollback again undoes the swap",
+        "restarts into the previous system now; kuma rollback again undoes this",
     );
     response::Response::new()
         .field("target", target.as_str())
         .field("staged_discarded", staged)
         .action(reboot)
-        .print(json, &format!("\nBoot order swapped; next boot lands on {target}."));
+        .print(json, &format!("\nThe next restart starts the previous system, {target}."));
     Ok(())
 }
 
@@ -3377,14 +3407,14 @@ fn sync(declared: Option<&Config>, json: bool) -> Result<()> {
                 declared.is_some_and(|c| crate::inspect::baked_is_behind(c, Path::new("/")));
             sync_response(Vec::new(), behind, &[]).print(
                 json,
-                "Nothing to converge: this image declares no flatpaks or brew formulae.",
+                "Nothing to sync: this system's kuma.toml lists no Flatpak apps or Homebrew tools.",
             );
             return Ok(());
         }
         if Path::new("/run/ostree-booted").exists() {
-            bail!("this bootc machine isn't running a kuma image; `kuma build` then `kuma switch` adopt one");
+            bail!("this computer isn't running kumaOS; kuma build and then kuma switch can move it to kumaOS");
         }
-        bail!("not a kuma machine; sync converges a machine booted into a kuma image (`kuma vm` boots one)");
+        bail!("this computer isn't running kumaOS, so there's nothing to sync; kuma vm starts kumaOS in a virtual machine");
     }
     // The authority probe, before "Converged" is said: the convergers
     // ask the same question this verb is about to answer for them, and
@@ -3393,7 +3423,7 @@ fn sync(declared: Option<&Config>, json: bool) -> Result<()> {
     // summary that said the opposite.
     for axis in [state::Axis::Flatpak, state::Axis::Brew] {
         if let Err(err) = state::governing(axis) {
-            bail!("convergence cannot resolve which declaration governs {}: {err}", axis.key());
+            bail!("kuma can't tell which kuma.toml decides this computer's {}: {err}", axis.key());
         }
     }
     for (call, must_succeed) in convergence_calls(&units) {
@@ -3427,22 +3457,34 @@ fn sync(declared: Option<&Config>, json: bool) -> Result<()> {
         actions.push(Action::new(
             "build",
             "kuma build",
-            "bake the edits this image does not have yet",
+            "builds a new system with the changes the running one doesn't have yet",
         ));
     }
     actions.push(Action::new(
         "diff",
         "kuma diff",
         if behind {
-            "see what is still ahead of this image"
+            "shows what's still waiting for a build"
         } else {
-            "confirm the machine now matches its declaration"
+            "shows whether this computer now matches kuma.toml"
         },
     ));
-    let mut prose = format!("Converged: {}", converged.join(", "));
+    let synced: Vec<&str> = converged
+        .iter()
+        .map(|unit| match unit.as_str() {
+            "kuma-user-sync.service" => "your account settings",
+            "kuma-nostr-preset.service" => "Nostr settings",
+            "kuma-flatpak-sync.service" => "Flatpak apps",
+            "kuma-brew-sync.service" => "Homebrew tools",
+            "kuma-flatpak-overrides.service" => "Flatpak permissions",
+            "kuma-flatpak-overrides.service (user)" => "your own Flatpak permissions",
+            other => other,
+        })
+        .collect();
+    let mut prose = format!("Synced {}.", say::and_list(&synced));
     if behind {
         prose.push_str(
-            "\n\nConverged where the machine's declaration governs; what still needs a build: the permission overrides this image does not have, and any axis this file names that the machine's local declaration leaves silent.",
+            "\n\nSome changes in kuma.toml still need a build first: Flatpak permissions the running system doesn't have, and anything this file lists that the running system's kuma.toml doesn't.",
         );
     }
     sync_response(converged, behind, &actions).print(json, &prose);
@@ -3470,7 +3512,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     // Held rather than printed as it goes, so the same run can render as
     // text or as one JSON document. Progress chatter from host::note
     // already routes to stderr in JSON mode.
-    let say = |line: String| {
+    let tell = |line: String| {
         if !json {
             println!("{line}");
         }
@@ -3504,12 +3546,19 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
         let mut args = vec!["podman", "rm", "--force"];
         args.extend(&abandoned);
         host_output(&args)?; // capture the ID-per-line chatter
-        say(format!("Removed {} abandoned build container(s).", abandoned.len()));
+        tell(format!(
+            "Removed {}.",
+            say::counted(
+                abandoned.len(),
+                "abandoned build container",
+                "abandoned build containers"
+            )
+        ));
     }
 
     let pruned = prune_dangling(&["podman", "image", "prune", "-f"])?;
     if pruned > 0 {
-        say(format!("Removed {pruned} dangling image(s)."));
+        tell(format!("Removed {}.", say::counted(pruned, "unused image", "unused images")));
     }
 
     // Where the doctor's stranded count and this prune disagree: a
@@ -3542,9 +3591,9 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
             })
             .collect();
     if !held.is_empty() {
-        say(format!(
-            "{} dangling image(s) not reclaimed, held by containers; remove the containers to reclaim them: {}",
-            held.len(),
+        tell(format!(
+            "Kept {} that containers still use; remove the containers to free them: {}",
+            say::counted(held.len(), "unused image", "unused images"),
             held.iter()
                 .map(|(id, by)| format!("{id} (held by {})", by.join(", ")))
                 .collect::<Vec<_>>()
@@ -3578,7 +3627,10 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
             }
         }
         if base_pruned > 0 {
-            say(format!("Removed {base_pruned} stale composed base(s)."));
+            tell(format!(
+                "Removed {}.",
+                say::counted(base_pruned, "old system base", "old system bases")
+            ));
         }
     }
 
@@ -3593,7 +3645,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     // no live version to confuse it with, only a leftover.
     let live_pruned = host_output(&["podman", "rmi", LIVE_TAG]).is_ok();
     if live_pruned {
-        say("Removed the live ISO build image.".to_string());
+        tell("Removed the image left from making installer media.".to_string());
     }
 
     // `kuma switch` copies each image into root storage, where the same
@@ -3604,10 +3656,13 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
         match prune_dangling(&["sudo", "podman", "image", "prune", "-f"]) {
             Ok(n) if n > 0 => {
                 root_pruned = n;
-                say(format!("Removed {n} dangling image(s) from root storage."));
+                tell(format!(
+                    "Removed {} from root's storage.",
+                    say::counted(n, "unused image", "unused images")
+                ));
             }
             Ok(_) => {}
-            Err(_) => say("Root storage skipped (sudo declined).".to_string()),
+            Err(_) => tell("Skipped root's storage, because sudo was declined.".to_string()),
         }
     }
 
@@ -3621,7 +3676,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     if let Some(cache) = menu_cache_path() {
         if cache.exists() && std::fs::remove_file(&cache).is_ok() {
             menu_cache_removed = true;
-            say(format!("Removed {} (the old menu's launch counts).", cache.display()));
+            tell(format!("Removed {} (the old menu's launch counts).", cache.display()));
         }
     }
 
@@ -3652,7 +3707,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
         .field("images_held", held_json(&held))
         .print(json, "");
     } else if nothing {
-        println!("Nothing to reclaim.");
+        println!("Nothing to clean up.");
     } else if let Some(freed) = freed {
         println!("Freed {}.", human_size(freed));
     }
@@ -4205,7 +4260,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         .unwrap_or_default();
     let device = inspect::root_device(&source).to_string();
     if device.is_empty() {
-        bail!("cannot tell which device holds the root filesystem, so there is nowhere to put a swapfile");
+        bail!("kuma can't tell which disk holds the system, so there's nowhere to put a swap file");
     }
     // The next boot's arguments, because those are what rpm-ostree
     // edits. /proc/cmdline is this boot's, and after a change with no
@@ -4266,10 +4321,10 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         // --size naming something else would be describing a file this
         // verb has just refused to remake.
         (Some(_), Some(_)) => bail!(
-            "there is already a {} swapfile; --size would not resize it.\n\n\
-             `kuma hibernate --yes` puts the kernel arguments back in step with it, and \
-             `kuma hibernate --off --yes` takes it away so a different size can be made.",
-            hibernate::size_text(status.file_mib.unwrap_or(0))
+            "there's already a {} swap file, and --size can't resize it.\n\n\
+             kuma hibernate --yes repairs the settings for the one that's there, and \
+             kuma hibernate --off --yes removes it so you can make one of a different size.",
+            hibernate::size_words(status.file_mib.unwrap_or(0))
         ),
         (Some(_), None) => status.file_mib.unwrap_or(0),
         (None, _) if repairing => status.swaps_file_mib.with_context(|| {
@@ -4277,7 +4332,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         })?,
         (None, Some(text)) => {
             let Some(mib) = hibernate::parse_size(text)? else {
-                bail!("--size none asks for no swapfile, which is what this machine already has")
+                bail!("--size none asks for no swap file, which is what this computer already has")
             };
             if let Some(why) =
                 hibernate::objections(mib, spare_mib, hibernate::SPARE_ON_DISK).into_iter().next()
@@ -4288,11 +4343,11 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         }
         (None, None) => {
             let mib = hibernate::default_size_mib(&meminfo)
-                .context("cannot read this machine's memory, so pass --size")?;
+                .context("couldn't read how much memory this computer has, so pass --size")?;
             if let Some(why) =
                 hibernate::objections(mib, spare_mib, hibernate::SPARE_ON_DISK).into_iter().next()
             {
-                bail!("{why}\n\nPass --size with something smaller if that is a trade you want.");
+                bail!("{why}\n\nPass a smaller --size if that trade suits you.");
             }
             mib
         }
@@ -4312,8 +4367,8 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     // report honest rather than merely not-an-error.
     if repairing && existing.is_none() {
         warnings.push(
-            "the swapfile's header offset needs root to read, so this run \
-             could not check the kernel arguments against it"
+            "reading where the swap file starts needs root, so this run \
+             couldn't check the settings against it"
                 .to_string(),
         );
     }
@@ -4330,23 +4385,23 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
                 None => "kuma hibernate --yes".to_string(),
             },
             if repairing {
-                "set the kernel arguments to match the swapfile that is there"
+                "repairs the settings to match the swap file that's there"
             } else {
-                "make the swapfile and set the kernel arguments (takes effect on reboot)"
+                "makes the swap file and sets up hibernation; it works after the next restart"
             },
         );
         // The prose is the person's half of the dry run; the document is
         // assembled from the same facts either way.
         let mut prose = if repairing {
             format!(
-                "There is already a {} swapfile at {}.\n\nWould leave the file exactly where it is and set:\n\n",
-                hibernate::size_text(size_mib),
+                "There's already a {} swap file at {}.\n\nkuma hibernate would leave the file where it is and set:\n\n",
+                hibernate::size_words(size_mib),
                 hibernate::FILE
             )
         } else {
             format!(
-                "Would make a {} swapfile:\n\n  {:<28} on its own btrfs subvolume, never snapshotted\n  {:<28} mounts it at boot, below zram\n\nand set:\n\n",
-                hibernate::size_text(size_mib),
+                "kuma hibernate would make a {} swap file:\n\n  {:<28} on its own btrfs subvolume, never snapshotted\n  {:<28} turns it on at startup, after zram\n\nand set:\n\n",
+                hibernate::size_words(size_mib),
                 hibernate::FILE,
                 "/etc/fstab"
             )
@@ -4354,7 +4409,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         for karg in hibernate::kargs("<the root filesystem's UUID>", "<the file's offset>") {
             prose.push_str(&format!("  {karg}\n"));
         }
-        prose.push_str("  the lid suspends, then hibernates before the battery dies\n");
+        prose.push_str("  closing the lid suspends, then hibernates before the battery runs out\n");
         for warning in &warnings {
             prose.push_str(&format!("\n  {warning}\n"));
         }
@@ -4365,7 +4420,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     }
 
     if !repairing {
-        note(&format!("Making a {} swapfile...", hibernate::size_text(size_mib)));
+        note(&format!("Making a {} swap file...", hibernate::size_words(size_mib)));
         let root = host::for_root()?;
         let script = root.file("enable", &hibernate::enable_script())?;
         let out = root
@@ -4375,7 +4430,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
         // on stdout, so this is the offset the kernel has to be told.
         let printed = out.lines().next_back().unwrap_or_default().trim().to_string();
         if printed.parse::<u64>().is_err() {
-            bail!("the swapfile was made but its offset came back as {printed:?}");
+            bail!("the swap file was made, but where it starts came back as {printed:?}");
         }
     }
     // Both paths, because both can find the labels wrong. The create
@@ -4406,7 +4461,7 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     // `install -D` makes the directory, and no logind restart is needed
     // for the same reason the script does not issue one: the reboot the
     // kernel arguments below demand is what puts this into effect.
-    note("Pointing the lid at suspend-then-hibernate...");
+    note("Setting the lid to suspend, then hibernate...");
     let lid = tempfile::tempdir().context("cannot create a working directory")?;
     std::fs::write(lid.path().join("lid.conf"), hibernate::lid_dropin())
         .context("cannot stage the lid setting")?;
@@ -4429,12 +4484,12 @@ fn hibernate_cmd(size: Option<String>, off: bool, yes: bool, json: bool) -> Resu
     )?;
 
     let reboot = reboot_action();
-    let mut prose = format!("\nDone. resume=UUID={fs_uuid} resume_offset={offset}");
+    let mut prose = format!("\nDone: resume=UUID={fs_uuid} resume_offset={offset}");
     for warning in &warnings {
         prose.push_str(&format!("\n  {warning}\n"));
     }
     prose.push_str(
-        "\nThe kernel arguments take effect on the next boot; until then this\nmachine has the swapfile but cannot resume from it.",
+        "\nHibernation works after the next restart. Until then, this computer has the swap file but can't resume from it.",
     );
     response::Response::new()
         .field("enabled", true)
@@ -4480,18 +4535,19 @@ fn hibernate_off(
             .field("reason", "nothing set up")
             .print(
                 json,
-                "This machine has no kuma swapfile, no fstab entry for one, and no\nresume kernel arguments. There is nothing to take away.",
+                "This computer has no swap file from kuma and no hibernation settings, so there's nothing to remove.",
             );
         return Ok(());
     }
     if !yes {
-        let action = Action::new("apply", "kuma hibernate --off --yes", "take it away");
-        let mut prose = String::from("Would take hibernate away from this machine:\n\n");
+        let action = Action::new("apply", "kuma hibernate --off --yes", "removes hibernation");
+        let mut prose =
+            String::from("kuma hibernate --off would remove hibernation from this computer:\n\n");
         if file {
             prose.push_str(&format!(
-                "  swap off, {} deleted ({})\n",
+                "  swap turned off, and {} deleted ({})\n",
                 hibernate::FILE,
-                hibernate::size_text(status.file_mib.unwrap_or(0))
+                hibernate::size_words(status.file_mib.unwrap_or(0))
             ));
         }
         if stripped != fstab {
@@ -4501,7 +4557,7 @@ fn hibernate_off(
             prose.push_str("  resume= and resume_offset= removed from the kernel arguments\n");
         }
         if lid {
-            prose.push_str("  the lid back to plain suspend\n");
+            prose.push_str("  closing the lid only suspends again\n");
         }
         prose.push_str("\nNothing has been changed.");
         hibernate_off_response(file, stripped != fstab, !kargs.is_empty(), lid, action)
@@ -4514,7 +4570,7 @@ fn hibernate_off(
     // in shell, so that what gets written is exactly what `strip_fstab`
     // produced and is covered by its tests.
     let new_fstab = root.file("fstab", &stripped)?;
-    note("Turning swap off and removing the swapfile...");
+    note("Turning swap off and removing the swap file...");
     root.run(&script, &[device, "/etc/fstab", path_str(&new_fstab)?])
         .context("cannot remove the swapfile")?;
     if !kargs.is_empty() {
@@ -4528,7 +4584,7 @@ fn hibernate_off(
         .field("changed", true)
         .field("enabled", false)
         .action(reboot)
-        .print(json, "\nDone. This machine no longer has a swapfile to hibernate into.");
+        .print(json, "\nDone. This computer no longer has a swap file to hibernate into.");
     Ok(())
 }
 

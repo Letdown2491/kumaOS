@@ -14,7 +14,7 @@
 //! `ok` and `actions` cannot be forgotten because they are not typed
 //! anywhere, and a field rename touches the one place the field is set.
 
-use crate::state::{action_json, print_actions, Action};
+use crate::state::{action_json, Action};
 use serde_json::Value;
 
 pub struct Response {
@@ -85,7 +85,13 @@ impl Response {
             println!("{}", self.document());
         } else {
             println!("{prose}");
-            print_actions(&self.actions);
+            if !self.actions.is_empty() {
+                println!();
+                print!(
+                    "{}",
+                    crate::say::next("Next", &self.actions, crate::say::Style::for_stdout())
+                );
+            }
         }
     }
 
