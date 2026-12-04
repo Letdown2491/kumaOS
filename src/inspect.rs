@@ -875,7 +875,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
 
     match host_output_any(&["systemctl", "--failed", "--plain", "--no-legend"]) {
         Ok(out) if out.is_empty() => {
-            report(Grade::Ok, "units", "no failed systemd units".into(), None)
+            report(Grade::Ok, "units", "No system services have failed".into(), None)
         }
         Ok(out) => {
             let names: Vec<&str> =
@@ -903,24 +903,31 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
                 let fix = Action::new(
                     "inspect",
                     format!("systemctl status {}", real[0]),
-                    "see why it failed",
+                    "shows why it failed",
                 );
-                report(Grade::Fail, "units", format!("failed: {}", real.join(", ")), Some(fix));
+                let detail = format!(
+                    "{}: {}",
+                    counted(real.len(), "system service failed", "system services failed"),
+                    real.join(", ")
+                );
+                report(Grade::Fail, "units", detail, Some(fix));
             }
             if !benign.is_empty() {
                 report(
                     Grade::Warn,
                     "units",
-                    "systemd-remount-fs failed, known-benign: Anaconda's fstab `/` line can't be remounted over composefs".into(),
+                    "systemd-remount-fs failed, which is harmless: the installer left a line in /etc/fstab that can't apply to this system".into(),
                     Some(Action::new(
                         "reboot",
                         "sudo systemctl reboot".to_string(),
-                        "kuma-fstab-sync has commented the line out; the unit stops failing next boot",
+                        "kumaOS has already fixed the line, so this stops after a restart",
                     )),
                 );
             }
         }
-        Err(_) => report(Grade::Warn, "units", "systemctl unavailable".into(), None),
+        Err(_) => {
+            report(Grade::Warn, "units", "Couldn't ask systemd which services failed".into(), None)
+        }
     }
 
     // The 203/EXEC class (#125): a user unit or drop-in whose ExecStart
@@ -933,12 +940,15 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
     // the daemon's PATH search and a guess.
     match dead_execstart_overrides() {
         None => {}
-        Some(stale) if stale.is_empty() => {
-            report(Grade::Ok, "user units", "no user unit names a missing binary".into(), None)
-        }
+        Some(stale) if stale.is_empty() => report(
+            Grade::Ok,
+            "user units",
+            "Your own services all start programs that exist".into(),
+            None,
+        ),
         Some(stale) => {
             let mut detail = format!(
-                "some of your services start programs that no longer exist: {}",
+                "Some of your own services start programs that no longer exist: {}",
                 stale.iter().map(|(f, b)| format!("{f} → {b}")).collect::<Vec<_>>().join("; "),
             );
             truncate_to(&mut detail, 300);
@@ -946,7 +956,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
             let fix = Action::new(
                 "inspect",
                 format!("rm {} && systemctl --user daemon-reload", file),
-                "delete the first one. It fails each time it starts",
+                "deletes the first one, which fails each time it starts",
             );
             report(Grade::Warn, "user units", detail, Some(fix));
         }
@@ -966,7 +976,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
         report(
             Grade::Ok,
             "live media",
-            "running from installer media; nothing converges and nothing persists".into(),
+            "Running from installer media, so nothing is synced and nothing is kept".into(),
             None,
         );
     } else if booted_kuma_machine() {
@@ -1018,7 +1028,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
         report(
             Grade::Warn,
             "kuma",
-            "a kuma image, but not booted as a deployment; convergence checks skipped".into(),
+            "This is a kumaOS image, but it wasn't started as an installed system, so the system checks were skipped".into(),
             None,
         );
     } else {
@@ -1029,11 +1039,11 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
         report(
             Grade::Warn,
             "kuma",
-            "not running a kuma image; convergence checks skipped".into(),
+            "This computer isn't running kumaOS, so the system checks were skipped".into(),
             Some(Action::new(
                 "adopt",
                 "kuma build",
-                "build an image from a declaration, then `kuma switch` boots this machine into it",
+                "builds a system from your kuma.toml; then `kuma switch` starts this computer on it",
             )),
         );
     }
@@ -1058,15 +1068,20 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
             let fields: Vec<&str> = out.lines().nth(1).unwrap_or("").split_whitespace().collect();
             let pcent: u32 =
                 fields.first().and_then(|p| p.trim_end_matches('%').parse().ok()).unwrap_or(0);
-            let detail = format!("{}% used, {} free", pcent, fields.get(1).unwrap_or(&"?"));
+            let free = fields.get(1).map(|f| human_size(f)).unwrap_or_else(|| "?".into());
+            let detail = format!("{pcent}% used, {free} free");
             if pcent >= 90 {
-                let fix = Action::new("clean", "kuma clean", "reclaim build leftovers first");
+                let fix = Action::new(
+                    "clean",
+                    "kuma clean",
+                    "removes leftover build files, usually the quickest win",
+                );
                 report(Grade::Warn, "disk", detail, Some(fix));
             } else {
                 report(Grade::Ok, "disk", detail, None);
             }
         }
-        Err(_) => report(Grade::Warn, "disk", "df unavailable".into(), None),
+        Err(_) => report(Grade::Warn, "disk", "Couldn't measure free space".into(), None),
     }
 
     let fails = findings.iter().filter(|f| matches!(f.grade, Grade::Fail)).count();
@@ -1380,11 +1395,47 @@ fn upper_first(text: &str) -> String {
 
 /// A sentence for people: capitalized, ending in punctuation.
 fn sentence(text: &str) -> String {
-    let text = upper_first(text.trim());
+    let text = text.trim().to_string();
     if text.ends_with(['.', '!', '?', ':']) {
         text
     } else {
         format!("{text}.")
+    }
+}
+
+/// An OnCalendar value as words: "daily" stays "daily", and anything
+/// else is quoted as the schedule it is.
+fn schedule_words(interval: &str) -> String {
+    if !interval.is_empty() && interval.chars().all(|c| c.is_ascii_alphabetic()) {
+        interval.to_string()
+    } else {
+        format!("on the schedule \"{interval}\"")
+    }
+}
+
+/// "the amdgpu driver", "the amdgpu and i915 drivers".
+fn driver_words(drivers: &[String]) -> String {
+    let noun = if drivers.len() == 1 { "driver" } else { "drivers" };
+    format!("{} {noun}", and_list(drivers))
+}
+
+/// df's "299G" as "299 GB".
+fn human_size(df: &str) -> String {
+    match df.char_indices().last() {
+        Some((at, unit @ ('K' | 'M' | 'G' | 'T' | 'P'))) if at > 0 => {
+            format!("{} {unit}B", &df[..at])
+        }
+        _ => df.to_string(),
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list<S: AsRef<str>>(items: &[S]) -> String {
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    match items.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -1456,7 +1507,7 @@ fn doctor_headline(fails: usize, warns: usize, style: Style) -> String {
 /// A fix, as two lines under a problem: the command, then why.
 fn render_fix(out: &mut String, fix: &Action, indent: &str, style: Style) {
     out.push_str(&format!("{indent}Fix: {}\n", style.paint("1", &fix.cmd)));
-    out.push_str(&format!("{indent}     {}\n", sentence(&fix.why)));
+    out.push_str(&format!("{indent}     {}\n", sentence(&upper_first(&fix.why))));
 }
 
 /// doctor's prose. By default problems come first, each in full, then
@@ -1475,7 +1526,7 @@ fn render_doctor(findings: &[Finding], all: bool, style: Style) -> String {
             }
             out.push_str(&format!("{}\n", style.paint("1", group.title())));
             for f in grouped(group) {
-                out.push_str(&format!("  {}  {}\n", style.grade(&f.grade), upper_first(&f.detail)));
+                out.push_str(&format!("  {}  {}\n", style.grade(&f.grade), f.detail));
                 if let Some(fix) = &f.fix {
                     render_fix(&mut out, fix, "        ", style);
                 }
@@ -1686,7 +1737,7 @@ fn check_deployment(
             report(
                 Grade::Warn,
                 "deployment",
-                "bootc status unavailable (not a bootc system, or sudo declined)".into(),
+                "Couldn't read the system's status from bootc (this isn't a bootc system, or sudo was declined)".into(),
                 None,
             );
             return;
@@ -1694,19 +1745,25 @@ fn check_deployment(
     };
     let deps = crate::deployment::Deployments::from_status_json(&json);
     let mut detail = match deps.booted.image.clone() {
-        Some(image) => format!("booted on {image}"),
+        Some(image) => format!("Running {image}"),
         None => {
-            report(Grade::Warn, "deployment", "no booted bootc deployment".into(), None);
+            report(
+                Grade::Warn,
+                "deployment",
+                "bootc doesn't know which system is running".into(),
+                None,
+            );
             return;
         }
     };
     let mut fix = None;
     if deps.staged.is_some() {
-        detail.push_str("; a new deployment is staged");
-        fix = Some(Action::new("reboot", "sudo systemctl reboot", "boot the staged deployment"));
+        detail.push_str("; a newer system is ready and starts on the next restart");
+        fix =
+            Some(Action::new("reboot", "sudo systemctl reboot", "restarts into the newer system"));
     }
     if deps.rollback.is_some() {
-        detail.push_str("; rollback available (kuma rollback)");
+        detail.push_str("; the previous system is kept, so kuma rollback can go back to it");
     }
     report(Grade::Ok, "deployment", detail, fix);
 
@@ -1722,9 +1779,9 @@ fn check_deployment(
         // already out is how a health check teaches people to skim it.
         let stale = days >= STALE_IMAGE_DAYS && deps.staged.is_none();
         let detail = match days {
-            0 => "booted image was built today".to_string(),
-            1 => "booted image is 1 day old".to_string(),
-            days => format!("booted image is {days} days old"),
+            0 => "This system was built today".to_string(),
+            1 => "This system was built yesterday".to_string(),
+            days => format!("This system was built {days} days ago"),
         };
         let fix = stale.then(|| {
             // The stale-image advice is where the two axes meet, and it
@@ -1738,10 +1795,14 @@ fn check_deployment(
                 Action::new(
                     "upgrade",
                     "kuma upgrade --check",
-                    "check for a newer version of kumaOS",
+                    "checks for a newer version of kumaOS",
                 )
             } else {
-                Action::new("update", "kuma update", "build again with the latest Fedora packages")
+                Action::new(
+                    "update",
+                    "kuma update",
+                    "builds it again with the latest Fedora packages",
+                )
             }
         });
         report(if stale { Grade::Warn } else { Grade::Ok }, "deployment", detail, fix);
@@ -1792,8 +1853,8 @@ fn check_deployment(
             report(
                 Grade::Warn,
                 "deployment",
-                format!("{compared_tag} is newer than the deployment"),
-                Some(Action::new("switch", switch_cmd, "stage the newer build")),
+                format!("You've built a newer system ({compared_tag}) than the one running"),
+                Some(Action::new("switch", switch_cmd, "sets it to start on the next restart")),
             );
         }
         // Doctor holds root and the truth, so refresh the stamp the
@@ -1868,7 +1929,7 @@ fn check_release_alignment(
         report(
             Grade::Ok,
             "release",
-            "could not ask the registry about new versions, so this wasn't checked".into(),
+            "Couldn't ask the registry about new versions, so this wasn't checked".into(),
             None,
         );
         return;
@@ -1877,7 +1938,7 @@ fn check_release_alignment(
         Some(Action::new(
             "upgrade",
             "kuma upgrade --yes",
-            "add your setup to the new version. It's used after you restart",
+            "builds your setup on the new version; it starts after you restart",
         ))
     };
     match lock_release {
@@ -1887,15 +1948,14 @@ fn check_release_alignment(
         Some(record) if record.digest == release_digest => report(
             Grade::Ok,
             "release",
-            "this computer's last upgrade is the latest published version".into(),
+            format!("You have the latest kumaOS release ({release_version})"),
             None,
         ),
         Some(_) => report(
             Grade::Warn,
             "release",
             format!(
-                "kumaOS {release_version} is published, and it's newer than this computer's \
-                 last upgrade"
+                "kumaOS {release_version} is out, and it's newer than this computer's last upgrade"
             ),
             fix(),
         ),
@@ -1908,15 +1968,15 @@ fn check_release_alignment(
             (Some(Some(std::cmp::Ordering::Less)), Some(running)) => report(
                 Grade::Warn,
                 "release",
-                format!("kumaOS {release_version} is published, but this computer has {running}"),
+                format!("kumaOS {release_version} is out, and this computer has {running}"),
                 fix(),
             ),
             (Some(Some(std::cmp::Ordering::Equal)), Some(running)) => report(
                 Grade::Ok,
                 "release",
                 format!(
-                    "has the published version ({running}), built on this computer. There's no \
-                     release record yet. `kuma upgrade --yes` makes one"
+                    "You have the latest release ({running}), built on this computer; \
+                     `kuma upgrade --yes` would record it as an upgrade"
                 ),
                 None,
             ),
@@ -1924,7 +1984,7 @@ fn check_release_alignment(
                 Grade::Ok,
                 "release",
                 format!(
-                    "this computer's version ({running}) is newer than the published one \
+                    "This computer has {running}, which is newer than the latest release \
                      ({release_version})"
                 ),
                 None,
@@ -1933,8 +1993,8 @@ fn check_release_alignment(
                 Grade::Ok,
                 "release",
                 format!(
-                    "cannot judge whether {release_version} is newer, because this system \
-                     doesn't say which version it is"
+                    "kumaOS {release_version} is out, but this system doesn't say which version \
+                     it is, so it can't be compared"
                 ),
                 None,
             ),
@@ -2084,12 +2144,15 @@ fn check_overrides(
         let fix = Action::new(
             "remove-override",
             format!("{sudo}rm {}", link.display()),
-            "drop an override pointing at nothing",
+            "removes a setting that points at nothing",
         );
         report(
             Grade::Warn,
             "flatpak overrides",
-            format!("{name} points at {}, which does not exist", target.display()),
+            format!(
+                "The Flatpak permission file {name} points at {}, which doesn't exist",
+                target.display()
+            ),
             Some(fix),
         );
     }
@@ -2140,11 +2203,8 @@ fn dangling_enablements(root: &Path) -> Vec<(PathBuf, String)> {
 /// says it does.
 fn check_enablements(root: &Path, report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     for (link, unit) in dangling_enablements(root) {
-        let fix = Action::new(
-            "remove-enablement",
-            format!("sudo rm {}", link.display()),
-            "drop an enablement for a unit that does not exist",
-        );
+        let fix =
+            Action::new("remove-enablement", format!("sudo rm {}", link.display()), "removes it");
         // "enablement" rather than "units", which the failed-unit check
         // already answers to. Two different questions under one name
         // collide for anything keying on `doctor --json`, and every
@@ -2152,7 +2212,9 @@ fn check_enablements(root: &Path, report: &mut impl FnMut(Grade, &str, String, O
         report(
             Grade::Warn,
             "enablement",
-            format!("{unit} is enabled but has no unit file; it has never started"),
+            format!(
+                "The service {unit} is turned on, but it doesn't exist, so it has never started"
+            ),
             Some(fix),
         );
     }
@@ -2234,27 +2296,27 @@ fn check_declared_accounts(report: &mut impl FnMut(Grade, &str, String, Option<A
         Path::new(crate::accounts::IMAGE_USERS_D),
         Path::new(crate::accounts::MACHINE_USERS_D),
     );
-    let plural = if names.len() == 1 { "" } else { "s" };
     if missing.is_empty() {
         report(
             Grade::Ok,
             "accounts",
             format!(
-                "the declaration's {} additional account{plural} {} carried",
-                names.len(),
+                "The {} from kuma.toml {} set up",
+                counted(names.len(), "other account", "other accounts"),
                 if names.len() == 1 { "is" } else { "are" }
             ),
             None,
         );
     } else {
         let list = missing.join(", ");
-        let fix = Action::new("sync", "kuma sync", "install and update what kuma.toml lists");
+        let fix = Action::new("sync", "kuma sync", "installs and updates what kuma.toml lists");
         report(
             Grade::Warn,
             "accounts",
             format!(
-                "kuma.toml has {list}, but the system is missing the settings it needs to add \
-                 them"
+                "kuma.toml lists {list}, but this system is missing the settings it needs to \
+                 add {}",
+                if missing.len() == 1 { "it" } else { "them" }
             ),
             Some(fix),
         );
@@ -2364,10 +2426,30 @@ fn skipped_runs(name: &str, stamp: &Path, synced_full: &Path) -> Option<String> 
     reasons.sort_unstable();
     reasons.dedup();
     Some(format!(
-        "the daily {name} was skipped {} time(s) since it last finished: {}",
-        lines.len(),
+        "The daily {} sync was skipped {} since it last finished: {}",
+        sync_subject(name).1,
+        counted(lines.len(), "time", "times"),
         reasons.join("; ")
     ))
+}
+
+/// What a converger keeps in step, for people: the subject of its
+/// sentences, the short name of its sync, and what it says when its
+/// last run went well.
+fn sync_subject(name: &str) -> (&'static str, &'static str, &'static str) {
+    match name {
+        "user" => (
+            "Your account settings",
+            "account",
+            "Your account settings from kuma.toml were applied",
+        ),
+        "nostr" => {
+            ("Your Nostr settings", "Nostr", "Your Nostr settings from kuma.toml were applied")
+        }
+        "flatpak sync" => ("Flatpak apps", "Flatpak", "Flatpak apps last synced without errors"),
+        "brew sync" => ("Homebrew tools", "Homebrew", "Homebrew tools last synced without errors"),
+        _ => ("kuma.toml's settings", "kuma", "kuma.toml's settings were applied"),
+    }
 }
 
 fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
@@ -2387,20 +2469,23 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
     names.extend(syncs.iter().map(|s| s.daily));
     let facts = unit_facts(&names);
     for (unit, name, on_a_timer) in &targets {
+        let (subject, short, went_well) = sync_subject(name);
         let Some(fact) = facts.get(*unit) else {
-            report(Grade::Warn, name, format!("{unit} state unavailable"), None);
+            let detail =
+                format!("Couldn't tell whether {} last synced ({unit})", subject.to_lowercase());
+            report(Grade::Warn, name, detail, None);
             continue;
         };
         if unit.ends_with(".timer") {
             if fact.active == "active" {
-                report(Grade::Ok, name, format!("{unit} active"), None);
+                report(Grade::Ok, name, format!("{subject} sync daily"), None);
             } else {
                 let fix = Action::new(
                     "start",
                     format!("sudo systemctl start {unit}"),
-                    "restart the convergence timer",
+                    "turns the daily sync back on",
                 );
-                report(Grade::Fail, name, format!("{unit} is not active"), Some(fix));
+                report(Grade::Fail, name, format!("{subject} no longer sync daily"), Some(fix));
             }
         } else if fact.active == "active" || fact.active == "activating" {
             // Asked before the result, because systemd reports
@@ -2408,7 +2493,7 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             // boot downloading a gigabyte of flatpaks was graded "last
             // run succeeded" while the run was still going, which is a
             // true field and a false sentence.
-            report(Grade::Ok, name, format!("{unit} is running now"), None);
+            report(Grade::Ok, name, format!("{short} sync is running now"), None);
         } else if fact.result == "success" {
             let last = match syncs.iter().find(|s| s.boot == *unit) {
                 Some(sync) => last_synced(Path::new(sync.synced), fact.last_exit),
@@ -2416,18 +2501,22 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             };
             match convergence_staleness(*on_a_timer, last, now_epoch()) {
                 Some(days) => {
-                    let fix = Action::new("sync", "kuma sync", "converge this machine now");
-                    let detail =
-                        format!("{name} last finished {days} days ago; it runs at boot and daily");
+                    let fix = Action::new("sync", "kuma sync", "syncs everything now");
+                    let detail = format!(
+                        "{subject} last synced {days} days ago, though they should sync at \
+                         startup and daily"
+                    );
                     report(Grade::Fail, name, detail, Some(fix));
                 }
-                None => report(Grade::Ok, name, format!("{unit} last run succeeded"), None),
+                None => report(Grade::Ok, name, went_well.to_string(), None),
             }
         } else {
-            let fix = Action::new("sync", "kuma sync", "install and update what kuma.toml lists");
+            let fix = Action::new("sync", "kuma sync", "installs and updates what kuma.toml lists");
             let detail = match last_run_reason(&fact.invocation) {
-                Some(reason) => format!("{unit} last run: {} ({reason})", fact.result),
-                None => format!("{unit} last run: {}", fact.result),
+                Some(reason) => {
+                    format!("The last {short} sync failed ({}: {reason})", fact.result)
+                }
+                None => format!("The last {short} sync failed ({})", fact.result),
             };
             report(Grade::Fail, name, detail, Some(fix));
         }
@@ -2435,7 +2524,7 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
     if Path::new(BAKED_FLATPAKS).exists() {
         match host_output(&["flatpak", "remotes", "--system", "--columns=name"]) {
             Ok(out) if out.lines().any(|l| l.trim() == "flathub") => {
-                report(Grade::Ok, "flathub", "remote configured".into(), None)
+                report(Grade::Ok, "flathub", "Flathub is set up".into(), None)
             }
             _ => {
                 let fix = Action::new(
@@ -2444,12 +2533,12 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                         "sudo flatpak remote-add --if-not-exists flathub {}",
                         crate::containerfile::FLATHUB_URL
                     ),
-                    "restore the remote",
+                    "adds Flathub back",
                 );
                 report(
                     Grade::Fail,
                     "flathub",
-                    "remote missing; flatpak convergence cannot install".into(),
+                    "Flathub isn't set up, so Flatpak apps can't be installed".into(),
                     Some(fix),
                 );
             }
@@ -2468,11 +2557,15 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                 report(
                     Grade::Warn,
                     sync.name,
-                    format!("{} last run: {}{why}", sync.daily, fact.result),
+                    format!(
+                        "The last daily {} sync failed ({}{why})",
+                        sync_subject(sync.name).1,
+                        fact.result
+                    ),
                     Some(Action::new(
                         "run",
                         format!("sudo systemctl start {}", sync.daily),
-                        "run the daily sync again now",
+                        "runs the daily sync again now",
                     )),
                 );
             }
@@ -2501,17 +2594,18 @@ fn check_install_provenance(report: &mut impl FnMut(Grade, &str, String, Option<
     let Ok(text) = std::fs::read_to_string("/var/lib/kuma/install.json") else { return };
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else { return };
     let mut said = String::new();
-    for (key, label) in [("kuma", "by kuma"), ("installed_at", "on"), ("media", "from")] {
+    for (key, label) in [("kuma", "with kuma"), ("installed_at", "on"), ("media", "from")] {
         if let Some(value) = parsed[key].as_str() {
-            if !said.is_empty() {
-                said.push_str(", ");
-            }
-            said.push_str(&format!("{label} {value}"));
+            said.push_str(&format!(" {label} {value}"));
         }
     }
     if let Some(base) = parsed["base"].as_str() {
-        said.push_str(&format!(", base {}", crate::short(base)));
+        said.push_str(&format!(", on base {}", crate::short(base)));
     }
+    if said.is_empty() {
+        return;
+    }
+    let mut said = format!("Installed{said}");
     // The base-drift answer, the 44.2.0 scope cut: the image's own
     // stamp says what it was built FROM, the install record says what
     // it was built from THAT DAY, and a difference is a base move the
@@ -2521,9 +2615,6 @@ fn check_install_provenance(report: &mut impl FnMut(Grade, &str, String, Option<
     // machine from before either existed) compares nothing.
     if let Some(clause) = base_moved(parsed["base_ref"].as_str(), booted_base_from().as_deref()) {
         said.push_str(&format!(", {clause}"));
-    }
-    if said.is_empty() {
-        return;
     }
     report(Grade::Ok, "install", said, None);
 }
@@ -2550,7 +2641,7 @@ fn base_moved(installed: Option<&str>, booted: Option<&str>) -> Option<String> {
     let booted = booted.map(str::trim).filter(|s| !s.is_empty());
     match (installed, booted) {
         (Some(installed), Some(booted)) if installed != booted => {
-            Some(format!("base moved since install: {installed} → {booted}"))
+            Some(format!("and the base has changed since: {installed} → {booted}"))
         }
         _ => None,
     }
@@ -2738,14 +2829,13 @@ fn check_niri_shadow_at(
                 Grade::Warn,
                 "niri config",
                 format!(
-                    "{user}'s niri config shadows the image's, so image updates to the \
-                     session (new binds, startup services, window rules) do not reach \
-                     this desktop"
+                    "{user} has their own niri config in place of this system's, so updates \
+                     to the desktop (new shortcuts, startup apps, window rules) don't reach it"
                 ),
                 Some(Action::new(
                     "move",
                     format!("mv {} {aside}", shadow.display()),
-                    "the image's config includes local.kdl, so the machine's own deltas survive",
+                    "sets it aside; your own changes in local.kdl still apply",
                 )),
             );
         } else {
@@ -2753,20 +2843,26 @@ fn check_niri_shadow_at(
                 Grade::Fail,
                 "niri config",
                 format!(
-                    "{user}'s niri config shadows the image's, and its binds spawn \
-                     programs this image does not have ({named}): those keys do nothing"
+                    "{user} has their own niri config in place of this system's, and some of \
+                     its shortcuts start programs this system doesn't have ({named}), so \
+                     those keys do nothing"
                 ),
                 Some(Action::new(
                     "move",
                     format!("mv {} {aside}", shadow.display()),
-                    "let the image's config run again, then log out and back in; \
-                     local.kdl deltas still apply",
+                    "sets it aside so this system's config runs again; log out and back in \
+                     after. Your own changes in local.kdl still apply",
                 )),
             );
         }
     }
     if !shadowed {
-        report(Grade::Ok, "niri config", "the session runs the image's niri config".into(), None);
+        report(
+            Grade::Ok,
+            "niri config",
+            "niri is using the settings that came with this system".into(),
+            None,
+        );
     }
 }
 
@@ -2952,14 +3048,14 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
                     Grade::Fail,
                     "shell",
                     format!(
-                        "the desktop shell is running without {missing}, so the cursor over \
-                         its surfaces is the compositor's default rather than the image's"
+                        "The desktop shell is running without {missing}, so it shows the \
+                         default cursor instead of this system's"
                     ),
                     Some(Action::new(
                         "read",
                         "systemctl --user cat kuma-shell.service",
-                        "the unit has to set the variable itself; niri's \
-                         environment block does not reach it",
+                        "shows the shell's service file, which has to set the variable \
+                         itself; niri's settings don't reach it",
                     )),
                 );
                 return;
@@ -2967,7 +3063,7 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
             report(
                 Grade::Ok,
                 "shell",
-                "the desktop shell is running under supervision".into(),
+                "The desktop shell is running, and restarts if it crashes".into(),
                 None,
             );
             // Supervised and configured is still not locking.
@@ -2989,46 +3085,41 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
                     Grade::Fail,
                     "idle lock",
                     format!(
-                        "the shell's idle watcher is not running (its journal says \
-                         \"{line}\"), so this desktop does not lock itself on idle"
+                        "The screen won't lock when you're away: the shell's idle watcher \
+                         stopped (its log says \"{line}\")"
                     ),
                     Some(Action::new(
                         "read",
                         "journalctl --user -b -u kuma-shell.service | grep -i idle",
-                        "the watcher's failures name their cause; the timeouts themselves \
-                         live in Settings (`kuma-shell msg settings`) or \
-                         ~/.config/kuma-shell/config.toml's [idle] keys",
+                        "shows why it stopped. The timeouts are in Settings, or the [idle] \
+                         keys in ~/.config/kuma-shell/config.toml",
                     )),
                 ),
                 Some(Some(line)) => report(
                     Grade::Ok,
                     "idle lock",
                     format!(
-                        "idle locking is disabled by config ([idle] lock_timeout = 0), so \
-                         the watcher's failure (\"{line}\") breaks nothing this machine \
-                         asked for"
+                        "Locking when you're away is turned off in your settings, so the \
+                         idle watcher stopping (\"{line}\") changes nothing"
                     ),
                     None,
                 ),
                 Some(None) if disabled => report(
                     Grade::Ok,
                     "idle lock",
-                    "idle locking is disabled by config ([idle] lock_timeout = 0): this \
-                     desktop does not lock itself on idle by choice"
+                    "Locking when you're away is turned off in your settings \
+                     ([idle] lock_timeout = 0)"
                         .into(),
                     None,
                 ),
                 Some(None) => {
-                    let lock = match shell_idle_lock() {
-                        Some(seconds) => format!("lock after {seconds} seconds"),
-                        None => "lock after 15 minutes".to_string(),
-                    };
+                    let after = human_secs(shell_idle_lock().unwrap_or(15 * 60));
                     report(
                         Grade::Ok,
                         "idle lock",
                         format!(
-                            "the shell's idle watcher is running: {lock}, screens off a \
-                             minute later, lock before sleep"
+                            "The screen locks after {after} away, turns off a minute later, \
+                             and locks before sleep"
                         ),
                         None,
                     )
@@ -3036,8 +3127,8 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
                 None => report(
                     Grade::Warn,
                     "idle lock",
-                    "cannot read the shell's journal, so whether it locks on idle is \
-                     unknown"
+                    "Couldn't read the shell's log, so it's unknown whether the screen \
+                     locks when you're away"
                         .into(),
                     None,
                 ),
@@ -3047,17 +3138,22 @@ fn check_shell(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
             Grade::Fail,
             "shell",
             format!(
-                "kuma-shell.service is {}, so nothing on this desktop locks: not on idle, \
-                 not on the keybind, and not before suspend",
+                "The desktop shell isn't running ({}), so the screen can't lock: not when \
+                 you're away, not from the shortcut and not before sleep",
                 state.trim()
             ),
             Some(Action::new(
                 "start",
                 "systemctl --user start kuma-shell.service",
-                "bring the shell back, which brings the lock back with it",
+                "starts the shell, and the screen lock with it",
             )),
         ),
-        Err(_) => report(Grade::Warn, "shell", "cannot ask systemd about the shell".into(), None),
+        Err(_) => report(
+            Grade::Warn,
+            "shell",
+            "Couldn't ask systemd about the desktop shell".into(),
+            None,
+        ),
     }
 }
 
@@ -3087,11 +3183,16 @@ fn check_backup(
     // absent: an omission you read on an ordinary day is a choice, and
     // one you discover during a restore is a trap.
     let carries = if config.backup.network_connections {
-        "network connections included"
+        ", including your network connections"
     } else {
-        "network connections NOT included, so a restore needs those passwords retyped"
+        ", but not your network connections, so you'd retype Wi-Fi passwords after a restore"
     };
-    report(Grade::Ok, "backup", format!("covers {}; {carries}", config.snapshots.target), None);
+    report(
+        Grade::Ok,
+        "backup",
+        format!("Backups cover {}{carries}", config.snapshots.target),
+        None,
+    );
 
     // The declaration names a credential; this machine either has it or
     // has not been finished being set up. Naming it is what makes that
@@ -3114,14 +3215,14 @@ fn check_backup(
             let fix = Action::new(
                 "restrict",
                 format!("sudo chown root:root {secret} && sudo chmod 600 {secret}"),
-                "make the credential unreadable to everyone but root",
+                "makes it readable by root only",
             );
             report(
                 Grade::Fail,
                 "backup",
                 format!(
-                    "{secret} is mode {mode:04o} owned by uid {}; the repository password \
-                     is readable by other accounts on this machine",
+                    "Other accounts on this computer can read your backup password in \
+                     {secret} (mode {mode:04o}, owned by uid {})",
                     meta.uid()
                 ),
                 Some(fix),
@@ -3140,16 +3241,15 @@ fn check_backup(
                 Grade::Fail,
                 "backup",
                 format!(
-                    "{secret} sets {} with a value this machine's three readers would read \
-                     differently (the verb, the timer, and the first-boot restore), so the \
-                     password one uses is not the password another uses",
-                    ambiguous.join(", ")
+                    "{secret} sets {} in a way kuma backup, the backup timer and a first-boot \
+                     restore would each read differently, so they may not use the same password",
+                    and_list(&ambiguous)
                 ),
                 Some(Action::new(
                     "rewrite",
                     format!("sudoedit {secret}"),
-                    "write the value as plain text; a repository made before 0.17 needs \
-                     `restic passwd` first, because it was encrypted with the expanded value",
+                    "write the value as plain text. A backup made before kumaOS 0.17 needs \
+                     `restic passwd` first, because it used the expanded value",
                 )),
             );
         }
@@ -3158,12 +3258,12 @@ fn check_backup(
         let fix = Action::new(
             "provision",
             crate::backup::provision_command(&secret),
-            "make the credential the declaration names, then put the repository's keys in it",
+            "creates the file; then put your backup's keys in it",
         );
         report(
             Grade::Warn,
             "backup",
-            format!("no credential at {secret}; nothing has been copied and nothing will be"),
+            format!("Nothing is being backed up: there's no backup password at {secret} yet"),
             Some(fix),
         );
         return;
@@ -3174,30 +3274,35 @@ fn check_backup(
         Some(fact) if fact.active == "active" => report(
             Grade::Ok,
             "backup",
-            format!("kuma-backup.timer active ({})", config.backup.interval),
+            format!("Backups run {}", schedule_words(&config.backup.interval)),
             None,
         ),
         Some(_) => {
             let fix = Action::new(
                 "start",
                 "sudo systemctl start kuma-backup.timer",
-                "resume scheduled backups",
+                "turns scheduled backups back on",
             );
-            report(Grade::Fail, "backup", "kuma-backup.timer is not active".into(), Some(fix));
+            report(Grade::Fail, "backup", "Scheduled backups are off".into(), Some(fix));
         }
-        None => report(Grade::Warn, "backup", "kuma-backup.timer state unavailable".into(), None),
+        None => report(
+            Grade::Warn,
+            "backup",
+            "Couldn't tell whether scheduled backups are on".into(),
+            None,
+        ),
     }
 
     if let Some(fact) = facts.get("kuma-backup.service") {
         if !fact.result.is_empty() && fact.result != "success" {
             let detail = match last_run_reason(&fact.invocation) {
-                Some(reason) => format!("kuma-backup.service last run failed: {reason}"),
-                None => "kuma-backup.service last run failed".to_string(),
+                Some(reason) => format!("The last backup failed: {reason}"),
+                None => "The last backup failed".to_string(),
             };
             let fix = Action::new(
                 "logs",
                 "journalctl -u kuma-backup.service -n 50",
-                "read what the last backup said",
+                "shows what the last backup said",
             );
             report(Grade::Fail, "backup", detail, Some(fix));
         }
@@ -3215,14 +3320,14 @@ fn check_backup(
                 let fix = Action::new(
                     "logs",
                     "journalctl -u kuma-backup.service -n 50",
-                    "find out what has been stopping it",
+                    "shows what's going wrong",
                 );
                 report(
                     Grade::Warn,
                     "backup",
                     format!(
-                        "last completed backup was {days} days ago; \
-                         the timer is active, so something is failing quietly"
+                        "The last backup finished {days} days ago, even though backups are \
+                         scheduled, so something is stopping them"
                     ),
                     Some(fix),
                 );
@@ -3232,19 +3337,19 @@ fn check_backup(
                     1 => "yesterday".to_string(),
                     n => format!("{n} days ago"),
                 };
-                report(Grade::Ok, "backup", format!("last completed backup {when}"), None);
+                report(Grade::Ok, "backup", format!("The last backup finished {when}"), None);
             }
         }
         (None, _) => {
             let fix = Action::new(
                 "seed",
                 "sudo kuma backup --init",
-                "make the first copy, deliberately, while plugged in",
+                "makes the first backup; best done while plugged in",
             );
             report(
                 Grade::Warn,
                 "backup",
-                "no backup has ever completed on this machine".into(),
+                "No backup has finished on this computer yet".into(),
                 Some(fix),
             );
         }
@@ -3270,7 +3375,12 @@ fn check_snapshots(
         // that won't load is worth naming even though this check can't
         // say more than that.
         None => {
-            report(Grade::Warn, "snapshots", format!("cannot read {BAKED_CONFIG}"), None);
+            report(
+                Grade::Warn,
+                "snapshots",
+                format!("Couldn't read this system's kuma.toml ({BAKED_CONFIG}), so snapshots weren't checked"),
+                None,
+            );
             return;
         }
     };
@@ -3290,7 +3400,7 @@ fn check_snapshots(
         report(
             Grade::Fail,
             "snapshots",
-            format!("{target} is {fstype}, not btrfs; no snapshot can ever be taken"),
+            format!("Snapshots can't work here: {target} is on {fstype}, and they need btrfs"),
             // No action, for the same reason as the sibling below, and
             // said out loud here because it was not. The cure is an edit
             // to the declaration ([snapshots].target, or enable = false)
@@ -3321,8 +3431,8 @@ fn check_snapshots(
             Grade::Fail,
             "snapshots",
             format!(
-                "{target} is a directory, not a btrfs subvolume; \
-                 the timer runs and takes nothing"
+                "Snapshots aren't being taken: {target} is a plain folder, not a btrfs \
+                 subvolume, so each scheduled snapshot does nothing"
             ),
             None,
         );
@@ -3334,20 +3444,23 @@ fn check_snapshots(
         Some(fact) if fact.active == "active" => report(
             Grade::Ok,
             "snapshots",
-            format!("kuma-snapshot.timer active ({})", config.snapshots.interval),
+            format!("Snapshots are taken {}", schedule_words(&config.snapshots.interval)),
             None,
         ),
         Some(_) => {
             let fix = Action::new(
                 "start",
                 "sudo systemctl start kuma-snapshot.timer",
-                "resume scheduled snapshots",
+                "turns scheduled snapshots back on",
             );
-            report(Grade::Fail, "snapshots", "kuma-snapshot.timer is not active".into(), Some(fix));
+            report(Grade::Fail, "snapshots", "Scheduled snapshots are off".into(), Some(fix));
         }
-        None => {
-            report(Grade::Warn, "snapshots", "kuma-snapshot.timer state unavailable".into(), None)
-        }
+        None => report(
+            Grade::Warn,
+            "snapshots",
+            "Couldn't tell whether scheduled snapshots are on".into(),
+            None,
+        ),
     }
 
     if let Some(fact) = facts.get("kuma-snapshot.service") {
@@ -3355,12 +3468,12 @@ fn check_snapshots(
             let fix = Action::new(
                 "inspect",
                 "systemctl status kuma-snapshot.service",
-                "see why the snapshot failed",
+                "shows why it failed",
             );
             report(
                 Grade::Fail,
                 "snapshots",
-                format!("kuma-snapshot.service last run: {}", fact.result),
+                format!("The last snapshot failed ({})", fact.result),
                 Some(fix),
             );
         }
@@ -3376,16 +3489,25 @@ fn check_snapshots(
         let fix = Action::new(
             "snapshot",
             "sudo systemctl start kuma-snapshot.service",
-            "take the first one now instead of waiting for the timer",
+            "takes the first one now instead of waiting",
         );
         report(
             Grade::Warn,
             "snapshots",
-            format!("none taken yet in {}", store.display()),
+            format!("No snapshots have been taken yet in {}", store.display()),
             Some(fix),
         );
     } else {
-        report(Grade::Ok, "snapshots", format!("{count} in {}", store.display()), None);
+        report(
+            Grade::Ok,
+            "snapshots",
+            format!(
+                "{} saved in {}",
+                counted(count, "snapshot is", "snapshots are"),
+                store.display()
+            ),
+            None,
+        );
     }
 }
 
@@ -3485,7 +3607,7 @@ fn check_etc_drift(
         Action::new(
             "restore",
             format!("sudo cp /usr{path} {path}"),
-            "put the image's copy back so future updates flow through",
+            "puts this system's copy back, so future updates reach it",
         )
     };
     if !shadowed.is_empty() {
@@ -3499,7 +3621,7 @@ fn check_etc_drift(
             // worth keeping belongs in the image rather than in your
             // declaration. That is how the COSMIC scanout vars got fixed.
             format!(
-                "local edits shadow the image: {}. These win over every future image, so the declared version never applies. An edit worth keeping belongs in the image, not the declaration",
+                "Settings files in /etc were changed on this computer, so updates to them never apply: {}. kuma capture can't keep these; a change worth keeping belongs in the system image",
                 shadowed.join(", ")
             ),
             Some(restore(&shadowed[0])),
@@ -3509,7 +3631,10 @@ fn check_etc_drift(
         report(
             Grade::Warn,
             "etc",
-            format!("deleted locally, and staying deleted across updates: {}", removed.join(", ")),
+            format!(
+                "Settings files in /etc were deleted on this computer, and stay deleted through updates: {}",
+                removed.join(", ")
+            ),
             Some(restore(&removed[0])),
         );
     }
@@ -3517,7 +3642,7 @@ fn check_etc_drift(
         report(
             Grade::Ok,
             "etc",
-            format!("{owned} files this image owns in /etc, none shadowed locally"),
+            format!("None of the {owned} settings files kumaOS manages in /etc have been changed"),
             None,
         );
     }
@@ -3578,7 +3703,12 @@ fn check_faillock(
 ) {
     let Some(gaps) = faillock_gaps(image_root, live_root) else { return };
     if gaps.is_empty() {
-        report(Grade::Ok, "faillock", "wrong passwords are limited".into(), None);
+        report(
+            Grade::Ok,
+            "faillock",
+            "Too many wrong passwords in a row lock the account for a while".into(),
+            None,
+        );
         return;
     }
     let files: Vec<String> = gaps.iter().map(|name| format!("/etc/pam.d/{name}")).collect();
@@ -3586,10 +3716,10 @@ fn check_faillock(
         Grade::Warn,
         "faillock",
         format!(
-            "can't find the limit on wrong passwords in {}. This computer's sign-in settings \
-             differ from the image's, and updates keep them. system-auth is for sudo, text \
-             logins and password prompts. password-auth is for SSH and typed passwords on the \
-             lock screen. Kuma hasn't changed anything",
+            "Wrong passwords may not be limited: {} has no limit. This computer's sign-in \
+             settings were changed from the system's, and updates keep them. system-auth \
+             covers sudo, text logins and password prompts; password-auth covers SSH and \
+             the lock screen. kuma hasn't changed anything",
             files.join(" or ")
         ),
         None,
@@ -3648,7 +3778,11 @@ fn check_mime_defaults(report: &mut impl FnMut(Grade, &str, String, Option<Actio
         report(
             Grade::Ok,
             "defaults",
-            format!("all {total} mime default(s) resolve to an installed handler"),
+            if total == 1 {
+                "Your 1 default app is installed".to_string()
+            } else {
+                format!("All {total} default apps are installed")
+            },
             None,
         );
         return;
@@ -3684,14 +3818,14 @@ fn check_mime_defaults(report: &mut impl FnMut(Grade, &str, String, Option<Actio
         Action::new(
             "prune",
             prune_command(&lines, home.as_deref()),
-            "remove these defaults, so the desktop can choose an installed app",
+            "removes these defaults, so the desktop can choose an installed app",
         )
     });
     report(
         Grade::Warn,
         "defaults",
         format!(
-            "some default apps aren't installed. Choose others in your desktop's settings, or \
+            "Some default apps aren't installed. Choose others in your desktop's settings, or \
              add the apps to kuma.toml again: {}",
             named.join(", ")
         ),
@@ -3974,14 +4108,14 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Warn,
                     "dev install",
                     format!(
-                        "these programs in ~/.local/bin are different from the system's, and \
+                        "These programs in ~/.local/bin are different from the system's, and \
                          are used instead: {}. Nothing records where they came from",
                         drifted.join(", ")
                     ),
                     Some(Action::new(
                         "dev install",
                         "kuma dev install",
-                        "install them again so there's a record, or delete them to use the \
+                        "installs them again so there's a record; or delete them to use the \
                          system's",
                     )),
                 );
@@ -3991,14 +4125,14 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Warn,
                     "dev install",
                     format!(
-                        "these programs in ~/.local/bin aren't in the system: {}. If a later \
-                         version includes them, the old copies would be used instead",
+                        "These programs in ~/.local/bin aren't part of the system: {}. If a \
+                         later version includes them, these old copies would be used instead",
                         unshadowed.join(", ")
                     ),
                     Some(Action::new(
                         "dev install",
                         "kuma dev install",
-                        "install the ones you want so there's a record, and delete the rest",
+                        "installs the ones you want so there's a record; delete the rest",
                     )),
                 );
             }
@@ -4007,7 +4141,7 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     Grade::Ok,
                     "dev install",
                     format!(
-                        "these programs in ~/.local/bin are the same as the system's: {}",
+                        "These programs in ~/.local/bin are the same as the system's: {}",
                         current.join(", ")
                     ),
                     None,
@@ -4022,10 +4156,10 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "the dev install record at {} lists {} program(s), but the system's kuma.toml \
+                "The developer install record at {} lists {}, but the system's kuma.toml \
                  has no main account, so kuma can't find them",
                 crate::dev::receipt_path().display(),
-                receipt.binaries.len()
+                counted(receipt.binaries.len(), "program", "programs")
             ),
             None,
         );
@@ -4042,13 +4176,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "these programs are in the dev install record, but they're gone: {}",
+                "These programs are in the developer install record, but they're gone: {}",
                 missing.join(", ")
             ),
             Some(Action::new(
                 "dev retire",
                 format!("rm {}", crate::dev::receipt_path().display()),
-                "delete the old record",
+                "deletes the old record",
             )),
         );
         return;
@@ -4072,13 +4206,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "these programs have changed since `kuma dev install` copied them: {}",
+                "These programs have changed since kuma dev install copied them: {}",
                 replaced.join(", ")
             ),
             Some(Action::new(
                 "dev install",
                 "kuma dev install",
-                "install them again, or delete them and the record yourself",
+                "installs them again; or delete them and the record yourself",
             )),
         );
         return;
@@ -4088,8 +4222,8 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         report(
             Grade::Warn,
             "dev install",
-            format!("this system already has version {version}, so the dev install isn't needed"),
-            Some(Action::new("upgrade", "kuma upgrade", "upgrading also removes the dev install")),
+            format!("This computer already runs {version}, so the developer install isn't needed"),
+            Some(Action::new("upgrade", "kuma upgrade", "this also removes the developer install")),
         );
         return;
     }
@@ -4098,9 +4232,9 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         Grade::Ok,
         "dev install",
         format!(
-            "active: {} program(s) from commit(s) {}. They're removed once the system has \
-             version {}",
-            receipt.binaries.len(),
+            "{} from {} {} in use. They're removed once the system has version {}",
+            counted(receipt.binaries.len(), "program", "programs"),
+            if commits.len() == 1 { "commit" } else { "commits" },
             plain(&commits.join(", ")),
             plain(receipt.version())
         ),
@@ -4134,13 +4268,13 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             report(
                 Grade::Warn,
                 "dev install",
-                "the dev install includes the Nostr signer, but the system's copy is running \
-                 instead"
+                "The developer install includes the Nostr signer, but the system's copy is \
+                 running instead"
                     .to_string(),
                 Some(Action::new(
                     "dev install",
                     "kuma dev install",
-                    "run it again while you're signed in to the desktop",
+                    "runs it again; do this while you're signed in to the desktop",
                 )),
             );
             return;
@@ -4157,10 +4291,10 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             report(
                 Grade::Warn,
                 "dev install",
-                "the dev install's settings for the Nostr signer don't say what to run. The \
-                 file may be damaged"
+                "The developer install's settings for the Nostr signer don't say what to run. \
+                 The file may be damaged"
                     .to_string(),
-                Some(Action::new("dev install", "kuma dev install", "replace the settings file")),
+                Some(Action::new("dev install", "kuma dev install", "replaces the settings file")),
             );
             return;
         }
@@ -4170,8 +4304,8 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Grade::Warn,
             "dev install",
             format!(
-                "the dev install runs the Nostr signer with old options, which can include the \
-                 wrong relays. It uses {}, and the system uses {}",
+                "The developer install runs the Nostr signer with old options, which can include \
+                 the wrong relays. It uses {}, and the system uses {}",
                 if override_args.is_empty() {
                     "nothing".to_string()
                 } else {
@@ -4182,7 +4316,7 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
             Some(Action::new(
                 "dev install",
                 "kuma dev install",
-                "install it again with the system's options",
+                "installs it again with the system's options",
             )),
         );
     }
@@ -4223,7 +4357,7 @@ fn check_cargo_bin(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
         Some(Action::new(
             "remove",
             format!("rm {}", paths.join(" ")),
-            "delete them, so the system's copies are used",
+            "deletes them, so the system's copies are used",
         )),
     );
 }
@@ -4248,11 +4382,16 @@ fn check_keymap(config_path: &Path, report: &mut impl FnMut(Grade, &str, String,
         // never ran".
         let named = layers.chosen.clone().or(layers.vconsole.clone()).or(layers.baked.clone());
         match named {
-            Some(km) => report(Grade::Ok, "keymap", format!("every layer speaks {km:?}"), None),
+            Some(km) => report(
+                Grade::Ok,
+                "keymap",
+                format!("The keyboard layout is {km:?} everywhere"),
+                None,
+            ),
             None => report(
                 Grade::Ok,
                 "keymap",
-                "no layer names a keymap; the defaults hold".into(),
+                "No keyboard layout is set, so the default is used everywhere".into(),
                 None,
             ),
         }
@@ -4290,7 +4429,7 @@ fn check_boot_titles(
     }
     let stale = crate::bootentries::stale(entries, sysroot);
     if stale.is_empty() {
-        report(Grade::Ok, "boot menu", "entry titles name the deployments they boot".into(), None);
+        report(Grade::Ok, "boot menu", "The boot menu names each system correctly".into(), None);
         return;
     }
     for retitle in stale {
@@ -4298,7 +4437,7 @@ fn check_boot_titles(
             Grade::Warn,
             "boot menu",
             format!(
-                "{} is titled \"{}\" but boots {}",
+                "The boot menu entry {} is called \"{}\" but starts {}",
                 retitle.name(),
                 crate::bootentries::without_slot(&retitle.from),
                 crate::bootentries::without_slot(&retitle.to)
@@ -4306,7 +4445,7 @@ fn check_boot_titles(
             Some(Action::new(
                 "retitle",
                 "sudo kuma boot-titles",
-                "name each entry after the deployment it boots",
+                "names each entry after the system it starts",
             )),
         );
     }
@@ -4357,11 +4496,7 @@ fn check_nostr(
         Some(secs) => report(
             Grade::Ok,
             "nostr",
-            format!(
-                "the inactivity switch is armed: the vault locks itself after {} of nothing \
-                 unlocking or keeping it alive",
-                human_secs(secs)
-            ),
+            format!("The Nostr signer locks itself after {} without use", human_secs(secs)),
             None,
         ),
         None => {}
@@ -4377,31 +4512,30 @@ fn check_nostr(
         Ok(out) if out.contains(NGIT_PIN_VERSION) => {
             match host_output(&["/usr/bin/git-remote-nostr", "--version"]) {
                 Ok(out) if out.contains(NGIT_PIN_VERSION) => None,
-                Ok(_) => Some("git-remote-nostr is not the pinned build".to_string()),
-                Err(_) => Some("git-remote-nostr is not in this image".to_string()),
+                Ok(_) => Some("git-remote-nostr isn't the version this system expects".to_string()),
+                Err(_) => Some("git-remote-nostr isn't installed".to_string()),
             }
         }
-        Ok(_) => Some("ngit is not the pinned build".to_string()),
-        Err(_) => Some("ngit is not in this image".to_string()),
+        Ok(_) => Some("ngit isn't the version this system expects".to_string()),
+        Err(_) => Some("ngit isn't installed".to_string()),
     };
     match transport {
         Some(detail) => report(
             Grade::Warn,
             "nostr",
-            format!("{detail}; the pinned pair arrives with the image"),
+            format!(
+                "Git over Nostr won't work: {detail}. It comes with the system, not separately"
+            ),
             Some(Action::new(
                 "update",
                 "kuma update",
-                "rebuild on the release that ships the nostr git transport",
+                "builds your system again on a release that includes it",
             )),
         ),
         None => report(
             Grade::Ok,
             "nostr",
-            format!(
-                "the nostr git transport rides (ngit {NGIT_PIN_VERSION}); \
-                 `git clone nostr://…` works"
-            ),
+            format!("Git over Nostr works (ngit {NGIT_PIN_VERSION}), so nostr:// clones work"),
             None,
         ),
     }
@@ -4410,29 +4544,31 @@ fn check_nostr(
     // is only checked for. They come from one archive.
     let htree = match host_output(&["/usr/bin/htree", "--version"]) {
         Ok(out) if out.trim() != format!("htree {HTREE_PIN_VERSION}") => {
-            Some("htree is not the pinned build")
+            Some("htree isn't the version this system expects")
         }
         Ok(_) if !std::path::Path::new("/usr/bin/git-remote-htree").exists() => {
-            Some("git-remote-htree is not in this image")
+            Some("git-remote-htree isn't installed")
         }
         Ok(_) => None,
-        Err(_) => Some("htree is not in this image"),
+        Err(_) => Some("htree isn't installed"),
     };
     match htree {
         Some(detail) => report(
             Grade::Warn,
             "nostr",
-            format!("{detail}; the pinned pair arrives with the image"),
+            format!(
+                "htree:// clones won't work: {detail}. It comes with the system, not separately"
+            ),
             Some(Action::new(
                 "update",
                 "kuma update",
-                "rebuild on the release that ships the htree git transport",
+                "builds your system again on a release that includes it",
             )),
         ),
         None => report(
             Grade::Ok,
             "nostr",
-            format!("htree {HTREE_PIN_VERSION} is installed; `git clone htree://…` works"),
+            format!("htree {HTREE_PIN_VERSION} is installed, so htree:// clones work"),
             None,
         ),
     }
@@ -4447,28 +4583,28 @@ fn check_nostr(
     if config.nostr.relay.enable {
         match unit_state("nip46-relay.service") {
             UnitState::Active => {
-                report(Grade::Ok, "nostr", "the local relay's unit is active".into(), None)
+                report(Grade::Ok, "nostr", "The local relay is running".into(), None)
             }
             UnitState::Activating => report(
                 Grade::Warn,
                 "nostr",
-                "the local relay keeps stopping and starting again, so apps may not reach the \
+                "The local relay keeps stopping and starting again, so apps may not reach the \
                  signer through it"
                     .into(),
                 Some(Action::new(
                     "read the journal",
                     "journalctl --user -u nip46-relay.service -n 50".to_string(),
-                    "a unit that cannot stay up names its own reason here",
+                    "shows why it keeps stopping",
                 )),
             ),
             UnitState::Inactive => report(
                 Grade::Warn,
                 "nostr",
-                "the local relay is turned on in kuma.toml, but it isn't running".into(),
+                "The local relay is turned on in kuma.toml, but it isn't running".into(),
                 Some(Action::new(
                     "start",
                     "systemctl --user start nip46-relay.service".to_string(),
-                    "start it now. It normally starts when you sign in",
+                    "starts it now; it normally starts when you sign in",
                 )),
             ),
             UnitState::Unknown => {}
@@ -4492,8 +4628,8 @@ fn check_nostr(
         report(
             Grade::Warn,
             "nostr",
-            "nostr.serve is on, but it also needs the local relay and Tailscale, and at least \
-             one is off"
+            "Sharing the relay over Tailscale (nostr.serve) is on, but it also needs the local \
+             relay and Tailscale, and at least one is off"
                 .into(),
             None,
         );
@@ -4503,24 +4639,26 @@ fn check_nostr(
                 report(
                     Grade::Ok,
                     "nostr",
-                    "your Tailscale devices can reach the local relay".into(),
+                    "Your Tailscale devices can reach the local relay".into(),
                     None,
                 );
             }
             Ok(_) => report(
                 Grade::Warn,
                 "nostr",
-                "nostr.serve is on, but Tailscale isn't sharing the local relay".into(),
+                "Sharing the relay over Tailscale (nostr.serve) is on, but Tailscale isn't \
+                 sharing it"
+                    .into(),
                 Some(Action::new(
                     "converge",
                     "sudo systemctl start kuma-nostr-serve.service".to_string(),
-                    "share the relay again",
+                    "shares the relay again",
                 )),
             ),
             Err(_) => report(
                 Grade::Warn,
                 "nostr",
-                "could not ask Tailscale whether the relay is shared".into(),
+                "Couldn't ask Tailscale whether the relay is shared".into(),
                 None,
             ),
         }
@@ -4537,11 +4675,13 @@ fn check_nostr(
             Ok(status) if status.contains(":7777") => report(
                 Grade::Warn,
                 "nostr",
-                "nostr.serve is off, but Tailscale is still sharing the relay".into(),
+                "Sharing the relay over Tailscale (nostr.serve) is off, but Tailscale is still \
+                 sharing it"
+                    .into(),
                 Some(Action::new(
                     "converge",
                     "sudo systemctl start kuma-nostr-serve-off.service".to_string(),
-                    "stop sharing the relay",
+                    "stops sharing the relay",
                 )),
             ),
             Ok(_) => {}
@@ -4558,36 +4698,34 @@ fn check_nostr(
             let (grade, detail, fix) = match unit_state("kuma-nostrd.service") {
                 UnitState::Inactive => (
                     Grade::Warn,
-                    "the Nostr signer is not running".to_string(),
+                    "The Nostr signer isn't running".to_string(),
                     Some(Action::new(
                         "start",
                         "systemctl --user start kuma-nostrd.service".to_string(),
-                        "start the signer",
+                        "starts the signer",
                     )),
                 ),
                 UnitState::Activating => (
                     Grade::Warn,
-                    "the Nostr signer keeps stopping and starting again".to_string(),
+                    "The Nostr signer keeps stopping and starting again".to_string(),
                     Some(Action::new(
                         "read the journal",
                         "journalctl --user -u kuma-nostrd.service -n 50".to_string(),
-                        "a unit that cannot stay up names its own reason here",
+                        "shows why it keeps stopping",
                     )),
                 ),
                 UnitState::Active => (
                     Grade::Warn,
-                    "the bunker's daemon is not answering on its socket".to_string(),
+                    "The Nostr signer is running but not answering".to_string(),
                     Some(Action::new(
                         "restart",
                         "systemctl --user restart kuma-nostrd.service".to_string(),
-                        "a daemon that is running but not answering is one to restart",
+                        "restarts it",
                     )),
                 ),
-                UnitState::Unknown => (
-                    Grade::Warn,
-                    "the bunker's daemon is not answering on its socket".to_string(),
-                    None,
-                ),
+                UnitState::Unknown => {
+                    (Grade::Warn, "The Nostr signer is not answering".to_string(), None)
+                }
             };
             report(grade, "nostr", detail, fix);
             return;
@@ -4606,11 +4744,11 @@ fn check_nostr(
                 (Some(false), _) => report(
                     Grade::Warn,
                     "nostr",
-                    "the Nostr signer doesn't have a key yet".into(),
+                    "The Nostr signer doesn't have a key yet".into(),
                     Some(Action::new(
                         "setup",
                         "kuma-nostr setup".to_string(),
-                        "make a new key or import one. In a script, use `kuma-nostr import`",
+                        "makes a new key or imports one; in a script, use `kuma-nostr import`",
                     )),
                 ),
                 (_, Some(true)) => {
@@ -4640,23 +4778,23 @@ fn check_nostr(
                         Some(true) => report(
                             Grade::Warn,
                             "nostr",
-                            "the Nostr signer is locked because your login keyring is locked, \
+                            "The Nostr signer is locked because your login keyring is locked, \
                              so it can't sign anything"
                                 .into(),
                             Some(Action::new(
                                 "bootstrap the keyring",
                                 "docs/nostr.md",
-                                "unlock the keyring first. This guide explains how",
+                                "explains how to unlock the keyring first",
                             )),
                         ),
                         _ => report(
                             Grade::Warn,
                             "nostr",
-                            "the Nostr signer is locked, so it can't sign anything".into(),
+                            "The Nostr signer is locked, so it can't sign anything".into(),
                             Some(Action::new(
                                 "unlock",
                                 "kuma-nostr unlock".to_string(),
-                                "unlock the signer. Your keyring is already open",
+                                "unlocks the signer; your keyring is already open",
                             )),
                         ),
                     }
@@ -4664,7 +4802,7 @@ fn check_nostr(
                 _ => report(
                     Grade::Warn,
                     "nostr",
-                    "the Nostr signer didn't say whether it's unlocked".into(),
+                    "The Nostr signer didn't say whether it's unlocked".into(),
                     None,
                 ),
             }
@@ -4706,13 +4844,13 @@ fn check_nostr(
             report(
                 Grade::Warn,
                 "nostr",
-                format!("the Nostr signer didn't give its status: {e}"),
+                format!("The Nostr signer didn't give its status: {e}"),
                 if keyring_shut {
                     Some(Action::new(
                         "bootstrap the keyring",
                         "docs/nostr.md",
-                        "unlock your login keyring first, because `kuma-nostr unlock` can't. \
-                         This guide explains how",
+                        "explains how to unlock your login keyring, which `kuma-nostr \
+                             unlock` can't do",
                     ))
                 } else {
                     None
@@ -4734,7 +4872,7 @@ fn check_nostr(
                 Some(Action::new(
                     "review",
                     "kuma-nostr apps".to_string(),
-                    "check which apps you trust, and change any you don't",
+                    "lists the apps you trust, so you can change any you don't",
                 )),
             );
         }
@@ -4750,7 +4888,10 @@ fn trust_warning_wording(trusted: &[String]) -> String {
     } else {
         (format!("{} apps", trusted.len()), "hold")
     };
-    format!("{subject} {holds} Trust, and can sign anything without asking: {}", trusted.join(", "))
+    format!(
+        "{subject} {holds} the Trust level, and can sign anything without asking: {}",
+        trusted.join(", ")
+    )
 }
 
 /// The reachability fact's wording: what a person with a phone that
@@ -4782,7 +4923,7 @@ fn wire_grades(
     if relays.is_empty() {
         grades.push((
             Grade::Warn,
-            "the Nostr signer has no relays, so apps can't reach it. Other settings for its \
+            "The Nostr signer has no relays, so apps can't reach it. Other settings for its \
              service may have removed them"
                 .to_string(),
         ));
@@ -4790,19 +4931,29 @@ fn wire_grades(
         grades.push((
             Grade::Warn,
             format!(
-                "the Nostr signer isn't connected to any of its {} relay(s). Check your \
-                 connection and the relay addresses",
-                relays.len()
+                "The Nostr signer isn't connected to any of its {}. Check your connection and \
+                 the relay addresses",
+                counted(relays.len(), "relay", "relays")
             ),
         ));
     } else {
         grades.push((
             Grade::Ok,
-            format!(
-                "the Nostr signer is connected to {} of its {} relay(s)",
-                connected.len(),
-                relays.len()
-            ),
+            if connected.len() == relays.len() {
+                format!(
+                    "The Nostr signer is connected to {}",
+                    match relays.len() {
+                        1 => "its relay".to_string(),
+                        n => format!("all {n} of its relays"),
+                    }
+                )
+            } else {
+                format!(
+                    "The Nostr signer is connected to {} of its {} relays",
+                    connected.len(),
+                    relays.len()
+                )
+            },
         ));
     }
     let missing: Vec<&String> = declared.iter().filter(|r| !relays.contains(r)).collect();
@@ -4818,7 +4969,7 @@ fn wire_grades(
         grades.push((
             Grade::Warn,
             format!(
-                "the Nostr signer's relays don't match kuma.toml. Missing: {}. Not expected: \
+                "The Nostr signer's relays don't match kuma.toml. Missing: {}. Not expected: \
                  {}. To see which settings it uses, run `systemctl --user cat kuma-nostrd`",
                 named(&missing),
                 named(&extra)
@@ -4833,12 +4984,14 @@ fn wire_grades(
 fn pairings_finding(status: &serde_json::Value) -> Option<(String, Action)> {
     let fault = status["pairings_unreadable"].as_str()?;
     Some((
-        format!("{fault}; no app is paired or can pair. kuma left the file alone"),
+        format!(
+            "The Nostr signer can't read its list of paired apps ({fault}), so no app is \
+             paired or can pair. kuma left the file alone"
+        ),
         Action::new(
             "repair",
             "docs/nostr.md",
-            "this file also lists the apps you blocked. This guide explains how to repair it or \
-             start over",
+            "explains how to repair the file or start over; it also lists the apps you blocked",
         ),
     ))
 }
@@ -4854,11 +5007,11 @@ fn signer_grade(connected: Option<&[String]>) -> (Grade, String) {
     match connected {
         Some([]) => (
             Grade::Warn,
-            "the Nostr signer is unlocked, but it isn't connected to any relays, so apps can't \
+            "The Nostr signer is unlocked, but it isn't connected to any relays, so apps can't \
              reach it"
                 .to_string(),
         ),
-        _ => (Grade::Ok, "the Nostr signer is unlocked and working".to_string()),
+        _ => (Grade::Ok, "The Nostr signer is unlocked and working".to_string()),
     }
 }
 
@@ -4956,8 +5109,12 @@ fn check_boot_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         report(
             Grade::Warn,
             "boot health",
-            "this system can't go back by itself if an update won't start".into(),
-            Some(Action::new("update", "kuma update", "build with a newer kuma to add this")),
+            "This system can't go back by itself if an update won't start".into(),
+            Some(Action::new(
+                "update",
+                "kuma update",
+                "builds your system again with a newer kuma, which adds this",
+            )),
         );
         return;
     }
@@ -4965,25 +5122,32 @@ fn check_boot_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>
     // success, so is-active is this boot's green/red verdict.
     match host_output_any(&["systemctl", "is-active", "greenboot-healthcheck.service"]).as_deref() {
         Ok("active") => {
-            report(Grade::Ok, "boot health", "this boot passed its health checks".into(), None)
+            report(Grade::Ok, "boot health", "This startup passed its health checks".into(), None)
         }
         Ok("failed") => report(
             Grade::Fail,
             "boot health",
-            "this boot failed health checks; greenboot may reboot toward rollback".into(),
+            "This startup failed its health checks, so the computer may restart into the previous system".into(),
             Some(Action::new(
                 "inspect",
                 "systemctl status greenboot-healthcheck.service",
-                "see which check failed",
+                "shows which check failed",
             )),
         ),
         Ok(state) => report(
             Grade::Warn,
             "boot health",
-            format!("health check is {state}: boot still settling, or the unit is not enabled"),
+            format!(
+                "The startup health check is {state}: the computer may still be starting up, or the check is turned off"
+            ),
             None,
         ),
-        Err(_) => report(Grade::Warn, "boot health", "systemctl unavailable".into(), None),
+        Err(_) => report(
+            Grade::Warn,
+            "boot health",
+            "Couldn't ask systemd about the startup health check".into(),
+            None,
+        ),
     }
     // The counter lives in GRUB: its config must decrement boot_counter
     // and fall back when it hits zero. Fresh installs carry it in
@@ -5000,23 +5164,23 @@ fn check_boot_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         Ok(out) if !out.trim().is_empty() => report(
             Grade::Ok,
             "boot health",
-            "bootloader counts boot attempts; fallback armed".into(),
+            "If an update can't start, the computer goes back to the previous system by itself".into(),
             None,
         ),
         Ok(_) => report(
             Grade::Warn,
             "boot health",
-            "bootloader has no boot_counter fallback (config predates greenboot in the image); without it a failing update reboot-loops instead of rolling back".into(),
+            "If an update can't start, the computer will keep restarting instead of going back to the previous system: the boot menu's settings are older than this feature".into(),
             Some(Action::new(
                 "converge",
                 "sudo /usr/libexec/kuma-boot-health-sync",
-                "install the grub fallback hook now (also runs on every boot)",
+                "adds it to the boot menu now; this also runs at every startup",
             )),
         ),
         Err(_) => report(
             Grade::Warn,
             "boot health",
-            "grub.cfg unreadable (sudo declined?)".into(),
+            "Couldn't read the boot menu's settings (was sudo declined?)".into(),
             None,
         ),
     }
@@ -5076,7 +5240,7 @@ fn check_build_leftovers(
         (dangling, abandoned) => {
             let (dangling, abandoned) = (dangling.unwrap_or(0), abandoned.unwrap_or(0));
             if dangling == 0 && abandoned == 0 {
-                report(Grade::Ok, "storage", "no build leftovers".into(), None);
+                report(Grade::Ok, "storage", "No leftover build files".into(), None);
             } else {
                 // `kuma clean` reports every image object the prune cascade
                 // deletes, so counting the same way needs a dry run podman
@@ -5084,17 +5248,22 @@ fn check_build_leftovers(
                 let mut parts = Vec::new();
                 if dangling > 0 {
                     parts.push(format!(
-                        "{dangling} stranded build image(s) plus their cached layers"
+                        "{} and their cached layers",
+                        counted(dangling, "unfinished build", "unfinished builds")
                     ));
                 }
                 if abandoned > 0 {
-                    parts.push(format!("{abandoned} abandoned build container(s)"));
+                    parts.push(counted(
+                        abandoned,
+                        "abandoned build container",
+                        "abandoned build containers",
+                    ));
                 }
                 report(
                     Grade::Warn,
                     "storage",
-                    parts.join(", "),
-                    Some(Action::new("clean", "kuma clean", "reclaim them")),
+                    format!("{} are taking up space", parts.join(", and ")),
+                    Some(Action::new("clean", "kuma clean", "deletes them")),
                 );
             }
         }
@@ -5170,7 +5339,7 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             Some(Action::new(
                 "resize",
                 "kuma hibernate --off --yes && kuma hibernate --yes",
-                "replace it with one the size of this machine's memory; it cannot be grown in place",
+                "replaces it with one the size of this computer's memory; it can't be enlarged",
             )),
         ),
         // Warn, not fail: nothing kuma set up is wrong, and nothing kuma
@@ -5184,7 +5353,7 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             Some(Action::new(
                 "reclaim",
                 "kuma hibernate --off --yes",
-                "take the swapfile back, or turn Secure Boot off in firmware and reboot",
+                "removes the swap file; or turn Secure Boot off in your firmware settings and restart",
             )),
         ),
         hibernate::Verdict::Broken(detail) => report(
@@ -5194,7 +5363,7 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             Some(Action::new(
                 "repair",
                 "kuma hibernate --yes",
-                "relabel the swapfile and put the kernel arguments back in step",
+                "repairs the swap file's settings",
             )),
         ),
     }
@@ -5212,7 +5381,7 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             Some(Action::new(
                 "repair",
                 "kuma hibernate --yes",
-                "write the lid's suspend-then-hibernate setting; it rides the repair",
+                "sets the lid to suspend and then hibernate",
             )),
         ),
         hibernate::LidVerdict::Stale(detail) => report(
@@ -5222,7 +5391,7 @@ fn check_hibernate(report: &mut impl FnMut(Grade, &str, String, Option<Action>))
             Some(Action::new(
                 "take back",
                 "kuma hibernate --off --yes",
-                "remove the lid setting along with the rest of what it no longer rides on",
+                "removes the lid setting along with the rest of hibernation",
             )),
         ),
     }
@@ -5244,13 +5413,16 @@ fn check_encryption(report: &mut impl FnMut(Grade, &str, String, Option<Action>)
     // machine can say which choice was made, since nothing else on a
     // running system does.
     match root_encrypted(&source, &types) {
-        Some(true) => {
-            report(Grade::Ok, "encryption", "root is a LUKS volume, unlocked at boot".into(), None)
-        }
+        Some(true) => report(
+            Grade::Ok,
+            "encryption",
+            "Your disk is encrypted, and unlocked at startup".into(),
+            None,
+        ),
         Some(false) => report(
             Grade::Ok,
             "encryption",
-            "root is not encrypted; that was decided when this disk was partitioned".into(),
+            "Your disk isn't encrypted. That was chosen when the disk was set up for kumaOS".into(),
             None,
         ),
         None => {}
@@ -5387,26 +5559,36 @@ fn other_policy_files() -> Vec<PathBuf> {
 
 fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     let repo = crate::published_repo();
-    let rebuild =
-        || Some(Action::new("rebuild", "kuma update", "rebuild on an image that ships the policy"));
+    let rebuild = || {
+        Some(Action::new(
+            "rebuild",
+            "kuma update",
+            "builds your system again, which puts the policy back",
+        ))
+    };
     let Ok(text) = std::fs::read_to_string("/etc/containers/policy.json") else {
         report(
             Grade::Warn,
             "signatures",
-            "no container signature policy; kuma's published images would not be verified".into(),
+            "Updates aren't checked for kumaOS's signature: there's no signature policy".into(),
             rebuild(),
         );
         return;
     };
     if serde_json::from_str::<serde_json::Value>(&text).is_err() {
-        report(Grade::Warn, "signatures", "cannot parse /etc/containers/policy.json".into(), None);
+        report(
+            Grade::Warn,
+            "signatures",
+            "Couldn't read the signature policy in /etc/containers/policy.json".into(),
+            None,
+        );
         return;
     }
     let Some(key) = signature_key_for(&text, repo) else {
         report(
             Grade::Warn,
             "signatures",
-            format!("{repo} is not required to be signed by this machine's policy"),
+            format!("Updates from {repo} aren't required to be signed"),
             rebuild(),
         );
         return;
@@ -5419,7 +5601,7 @@ fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Ac
         report(
             Grade::Fail,
             "signatures",
-            format!("policy requires a signature for {repo} but its key is missing ({key})"),
+            format!("Updates from {repo} must be signed, but the key to check them is missing ({key}), so updates would be refused"),
             rebuild(),
         );
         return;
@@ -5440,7 +5622,7 @@ fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Ac
         report(
             Grade::Fail,
             "signatures",
-            format!("policy requires a signature for {repo} but nothing tells it where signatures live; updates would be refused"),
+            format!("Updates from {repo} must be signed, but nothing says where to find the signatures, so updates would be refused"),
             rebuild(),
         );
         return;
@@ -5467,7 +5649,7 @@ fn check_signature_policy(report: &mut impl FnMut(Grade, &str, String, Option<Ac
     report(
         Grade::Ok,
         "signatures",
-        format!("{repo} must carry kuma's signature; unsigned images are refused"),
+        format!("Updates from {repo} must be signed by kumaOS; unsigned ones are refused"),
         None,
     );
 }
@@ -5547,14 +5729,11 @@ fn oo7_posture(present: bool, enabled: bool) -> Option<(Grade, &'static str)> {
     if enabled {
         Some((
             Grade::Warn,
-            "oo7-daemon is turned on at the same time as gnome-keyring. They both store \
-             passwords, so apps may not find yours",
+            "oo7 and GNOME Keyring are both turned on. They both store passwords, so apps may \
+             not find yours",
         ))
     } else {
-        Some((
-            Grade::Ok,
-            "oo7-daemon is installed but turned off, so gnome-keyring stores your passwords",
-        ))
+        Some((Grade::Ok, "GNOME Keyring stores your passwords (oo7 is installed but turned off)"))
     }
 }
 
@@ -5581,18 +5760,24 @@ fn check_gpu(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
         (false, true) => report(
             Grade::Ok,
             "gpu",
-            format!("{} bound, render node present", drivers.join(", ")),
+            format!("Graphics use the {}, with hardware acceleration", driver_words(&drivers)),
             None,
         ),
         (false, false) => report(
             Grade::Warn,
             "gpu",
-            format!("{} bound, but no render node; software rendering likely", drivers.join(", ")),
+            format!(
+                "Graphics use the {}, but without hardware acceleration, so things may be slow",
+                driver_words(&drivers)
+            ),
             None,
         ),
-        (true, _) => {
-            report(Grade::Warn, "gpu", "no GPU driver bound (VM or headless?)".into(), None)
-        }
+        (true, _) => report(
+            Grade::Warn,
+            "gpu",
+            "No graphics driver is loaded (normal in a VM or without a screen)".into(),
+            None,
+        ),
     }
 }
 
@@ -5752,7 +5937,7 @@ fn grade_drive_health(drives: &[DriveHealth], silent: usize) -> (Grade, String, 
             worst = Grade::Warn;
         }
         let words: Vec<&str> = problems.iter().map(|(_, w)| w.as_str()).collect();
-        troubled.push(format!("{} {}", d.name, words.join(", ")));
+        troubled.push(format!("{} {}", d.name, and_list(&words)));
     }
     let quiet = match silent {
         0 => String::new(),
@@ -5760,18 +5945,23 @@ fn grade_drive_health(drives: &[DriveHealth], silent: usize) -> (Grade, String, 
         n => format!("{n} drives can't report their health"),
     };
     if troubled.is_empty() {
-        let healthy: Vec<String> = drives
-            .iter()
-            .map(|d| match d.wear {
-                Some(w) => format!("{} ({w}% worn)", d.name),
-                None => d.name.clone(),
-            })
-            .collect();
+        let worn = |d: &DriveHealth| d.wear.map(|w| format!(" ({w}% worn)")).unwrap_or_default();
+        let healthy = match drives {
+            [] => String::new(),
+            [d] => format!("{} is healthy{}", d.name, worn(d)),
+            _ => {
+                let named: Vec<String> =
+                    drives.iter().map(|d| format!("{}{}", d.name, worn(d))).collect();
+                format!("{} are healthy", and_list(&named))
+            }
+        };
         let detail = match (healthy.is_empty(), quiet.is_empty()) {
-            (true, true) => "no drives found".to_string(),
-            (true, false) => format!("{quiet} (normal in a VM or a USB enclosure)"),
-            (false, true) => format!("healthy: {}", healthy.join(", ")),
-            (false, false) => format!("healthy: {}; {quiet}", healthy.join(", ")),
+            (true, true) => "No drives found".to_string(),
+            (true, false) => {
+                format!("{quiet}, which is normal in a VM or a USB enclosure")
+            }
+            (false, true) => healthy,
+            (false, false) => format!("{healthy}; {quiet}"),
         };
         return (Grade::Ok, detail, None);
     }
@@ -5781,7 +5971,7 @@ fn grade_drive_health(drives: &[DriveHealth], silent: usize) -> (Grade, String, 
         Action::new(
             "backup",
             "kuma backup",
-            "copy your files to your backup now, then replace the drive",
+            "copies your files to your backup now; then replace the drive",
         )
     });
     (worst, detail, fix)
@@ -5813,7 +6003,7 @@ fn check_drive_health(report: &mut impl FnMut(Grade, &str, String, Option<Action
         report(
             Grade::Warn,
             "drive health",
-            "couldn't ask udisks2 about the drives, so their health wasn't checked".into(),
+            "Couldn't ask udisks2 about your drives, so their health wasn't checked".into(),
             None,
         );
         return;
@@ -5848,7 +6038,7 @@ mod tests {
             finding(
                 Grade::Fail,
                 "signatures",
-                "unsigned images are accepted",
+                "Unsigned images are accepted",
                 Some(Action::new("repair", "kuma upgrade", "put the policy back")),
             ),
             finding(Grade::Ok, "nostr", "signer unlocked", None),
@@ -5870,8 +6060,8 @@ mod tests {
     fn doctor_all_lists_every_check_under_its_group() {
         let findings = vec![
             finding(Grade::Ok, "disk", "36% used", None),
-            finding(Grade::Ok, "deployment", "rollback available", None),
-            finding(Grade::Ok, "a check nobody filed", "still shown", None),
+            finding(Grade::Ok, "deployment", "Rollback available", None),
+            finding(Grade::Ok, "a check nobody filed", "Still shown", None),
         ];
         let out = render_doctor(&findings, true, PLAIN);
         assert_eq!(
@@ -5986,7 +6176,7 @@ mod tests {
         (drives[0].wear, drives[0].media_errors) = nvme_wear(&attrs);
         let (grade, detail, fix) = grade_drive_health(&drives, silent);
         assert!(matches!(grade, Grade::Ok), "{detail}");
-        assert_eq!(detail, "healthy: Example NVMe 512GB (8% worn)");
+        assert_eq!(detail, "Example NVMe 512GB is healthy (8% worn)");
         assert!(fix.is_none());
     }
 
@@ -6042,7 +6232,7 @@ mod tests {
         assert!(detail.starts_with("2 drives can't report"), "{detail}");
         let (grade, detail, _) = graded(&[]);
         assert!(matches!(grade, Grade::Ok));
-        assert_eq!(detail, "no drives found");
+        assert_eq!(detail, "No drives found");
     }
 
     #[test]
@@ -6050,7 +6240,7 @@ mod tests {
         let (grade, detail, _) =
             graded(&[("/d/1", nvme(&[], "success")), ("/d/2", ata(true, 3, 0, "success"))]);
         assert!(matches!(grade, Grade::Fail));
-        assert_eq!(detail, "Example SATA SSD says it's about to fail, has 3 bad sectors");
+        assert_eq!(detail, "Example SATA SSD says it's about to fail and has 3 bad sectors");
     }
 
     /// The oo7 posture table's rows, held the way the routing table's
@@ -6085,7 +6275,7 @@ mod tests {
         .expect("a difference is the finding");
         assert!(clause.contains("m000000000000"), "names what it was: {clause}");
         assert!(clause.contains("m111111111111"), "names what it is now: {clause}");
-        assert!(clause.contains("moved since install"), "{clause}");
+        assert!(clause.contains("base has changed since"), "{clause}");
         // A stamp an empty file would make must not read as a base.
         assert!(base_moved(Some("x"), Some("")).is_none(), "an empty stamp is the absence");
     }
@@ -6164,7 +6354,7 @@ mod tests {
         );
         assert!(inert_detail.contains("turned off"), "{inert_detail}");
         assert!(
-            inert_detail.contains("gnome-keyring"),
+            inert_detail.contains("GNOME Keyring"),
             "the message names what owns the surface: {inert_detail}"
         );
         let (flip_grade, flip_detail) = oo7_posture(true, true).expect("the flip is a finding");
@@ -6470,7 +6660,7 @@ mod tests {
         std::fs::write(&stamp, "T1 on a metered connection\nT2 on a metered connection\n").unwrap();
         touch(&stamp, "2 days ago");
         let text = said().expect("nothing has made up for them");
-        assert!(text.contains("brew sync was skipped 2 time(s)"), "{text}");
+        assert!(text.contains("Homebrew sync was skipped 2 times"), "{text}");
         assert_eq!(text.matches("metered").count(), 1, "{text}");
         touch(&full, "3 days ago");
         assert!(said().is_some(), "that one finished before the skips");
@@ -7191,7 +7381,7 @@ mod tests {
         // case — the wording is a pinned story.
         let (grade, wording) = signer_grade(Some(&["wss://relay.nip46.com".into()]));
         assert_eq!(grade, Grade::Ok);
-        assert_eq!(wording, "the Nostr signer is unlocked and working");
+        assert_eq!(wording, "The Nostr signer is unlocked and working");
 
         // No connected field at all (an older daemon across a dev
         // install): absent facts are not failing ones — Ok, silent.
@@ -7237,12 +7427,12 @@ mod tests {
         let one = vec!["npub1trusted".to_string()];
         assert_eq!(
             trust_warning_wording(&one),
-            "1 app holds Trust, and can sign anything without asking: npub1trusted"
+            "1 app holds the Trust level, and can sign anything without asking: npub1trusted"
         );
         let three: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         assert_eq!(
             trust_warning_wording(&three),
-            "3 apps hold Trust, and can sign anything without asking: a, b, c"
+            "3 apps hold the Trust level, and can sign anything without asking: a, b, c"
         );
     }
 
@@ -7717,7 +7907,7 @@ mod tests {
             vec![(
                 Grade::Ok,
                 "niri config".into(),
-                "the session runs the image's niri config".into()
+                "niri is using the settings that came with this system".into()
             )]
         );
 
@@ -7728,7 +7918,7 @@ mod tests {
         let found = run_niri_shadow_check(root);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, Grade::Warn, "{:?}", found[0].2);
-        assert!(found[0].2.contains("me's niri config shadows the image's"));
+        assert!(found[0].2.contains("me has their own niri config"), "{:?}", found[0].2);
 
         // The case that matters: a stale copy binding keys to programs
         // this image does not ship.
@@ -7799,7 +7989,7 @@ mod tests {
         // record note naming how it stops being Unknown.
         let (grade, detail, fix) = aligned(&slot("45.8.0"), Some(Some(release())), None);
         assert_eq!(grade, Grade::Ok, "{detail}");
-        assert!(detail.contains("no release record yet"), "{detail}");
+        assert!(detail.contains("would record it as an upgrade"), "{detail}");
         assert!(fix.is_none());
         // A local build ahead of the tag is the dev machine's normal
         // state between bumps, not a warning about anything.
@@ -7814,7 +8004,7 @@ mod tests {
         };
         let (grade, detail, fix) = aligned(&slot("45.8.0"), Some(Some(release())), Some(&record));
         assert_eq!(grade, Grade::Ok);
-        assert!(detail.contains("latest published version"), "{detail}");
+        assert!(detail.contains("latest kumaOS release (45.8.0)"), "{detail}");
         assert!(fix.is_none());
         // A moved tag with a record: Behind, even at the same version —
         // the same-release-republish shape --check names.
@@ -7830,12 +8020,12 @@ mod tests {
         // first, so a suffixed 45.7.3 label genuinely is behind 45.8.0.
         let (grade, detail, fix) = aligned(&slot("45.8.0+dev"), Some(Some(release())), None);
         assert_eq!(grade, Grade::Ok, "{detail}");
-        assert!(detail.contains("cannot judge"), "{detail}");
+        assert!(detail.contains("can't be compared"), "{detail}");
         assert!(fix.is_none());
         // Could not ask: the offline posture, ungraded.
         let (grade, detail, fix) = aligned(&slot("45.7.3"), Some(None), None);
         assert_eq!(grade, Grade::Ok);
-        assert!(detail.contains("could not ask"), "{detail}");
+        assert!(detail.contains("Couldn't ask the registry"), "{detail}");
         assert!(fix.is_none());
         // Wrong lane: the fetch machine's currency is bootc's to say.
         let mut fetched = slot("45.7.3");

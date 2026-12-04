@@ -199,22 +199,28 @@ impl Layers {
         // whose keyboard changes under them when they leave the session.
         match (&self.chosen, &self.vconsole) {
             (Some(c), Some(v)) if c != v => out.push(Drift {
-                detail: format!("the session and the greeter speak {c:?}, the TTYs speak {v:?}"),
+                detail: format!(
+                    "The desktop and login screen use {c:?}, but text consoles use {v:?}"
+                ),
                 verb: "keymap",
                 cmd: format!("sudo kuma keymap apply {c}"),
-                why: "re-apply the layout so the console matches the session".into(),
+                why: "applies the layout again so text consoles match the desktop".into(),
             }),
             (Some(c), None) => out.push(Drift {
-                detail: format!("the session and the greeter speak {c:?}, the TTYs the default"),
+                detail: format!(
+                    "The desktop and login screen use {c:?}, but text consoles use the default"
+                ),
                 verb: "keymap",
                 cmd: format!("sudo kuma keymap apply {c}"),
-                why: "re-apply the layout so the console matches the session".into(),
+                why: "applies the layout again so text consoles match the desktop".into(),
             }),
             (None, Some(v)) => out.push(Drift {
-                detail: format!("the TTYs speak {v:?}, the session and the greeter the default"),
+                detail: format!(
+                    "Text consoles use {v:?}, but the desktop and login screen use the default"
+                ),
                 verb: "keymap",
                 cmd: format!("sudo kuma keymap apply {v}"),
-                why: "apply the layout the console uses, so the session matches".into(),
+                why: "applies the text consoles' layout, so the desktop matches".into(),
             }),
             _ => {}
         }
@@ -229,37 +235,36 @@ impl Layers {
             match (&self.chosen, &self.baked) {
                 (Some(c), Some(b)) => out.push(Drift {
                     detail: format!(
-                        "the machine speaks {c:?} but the image's initramfs (the LUKS \
-                         passphrase prompt) was baked with {b:?}"
+                        "This computer uses {c:?}, but the disk unlock (LUKS) prompt at startup \
+                         uses {b:?}"
                     ),
                     verb: "edit",
                     cmd: "kuma edit".into(),
                     why: format!(
-                        "set [system].keymap = \"{c}\", then run `kuma update --yes` to \
-                         put it in the initramfs"
+                        "opens kuma.toml: set [system].keymap = \"{c}\", then run \
+                         `kuma update --yes` so the unlock prompt uses it"
                     ),
                 }),
                 (Some(c), None) => out.push(Drift {
                     detail: format!(
-                        "the machine speaks {c:?} but the image bakes no keymap: the LUKS \
-                         passphrase prompt still speaks the default layout"
+                        "This computer uses {c:?}, but the disk unlock (LUKS) prompt at startup \
+                         still uses the default layout"
                     ),
                     verb: "edit",
                     cmd: "kuma edit".into(),
                     why: format!(
-                        "set [system].keymap = \"{c}\", then run `kuma update --yes` to \
-                         put it in the initramfs"
+                        "opens kuma.toml: set [system].keymap = \"{c}\", then run \
+                         `kuma update --yes` so the unlock prompt uses it"
                     ),
                 }),
                 (None, Some(b)) => out.push(Drift {
                     detail: format!(
-                        "the image bakes keymap {b:?} but the machine's stanza file is \
-                         gone: the session, the greeter and the TTYs fell back to the \
-                         default"
+                        "The system is set to {b:?}, but this computer's layout file is gone, \
+                         so the desktop, login screen and text consoles use the default"
                     ),
                     verb: "keymap",
                     cmd: format!("sudo kuma keymap apply {b}"),
-                    why: "restore the machine's layer to the layout the image bakes".into(),
+                    why: "sets this computer's layout back to the system's".into(),
                 }),
                 // No layer named anything is already handled above.
                 (None, None) => {}
@@ -270,12 +275,12 @@ impl Layers {
         // image that carries the include arrives.
         if self.chosen.is_some() && !self.wired {
             out.push(Drift {
-                detail: "the booted image's session config predates the keymap include: the \
-                         layout reaches the TTYs but not the session or the greeter"
+                detail: "This system is too old to pass the layout to the desktop: it \
+                         reaches text consoles, but not the desktop or login screen"
                     .into(),
                 verb: "update",
                 cmd: "kuma update --yes".into(),
-                why: "the next image carries the include the session needs".into(),
+                why: "builds a newer system that passes the layout through".into(),
             });
         }
         out
@@ -600,7 +605,7 @@ mod tests {
         let drifts = console_only.drifts();
         assert_eq!(drifts.len(), 2, "{drifts:?}");
         assert!(drifts[0].cmd.contains("apply us"), "{}", drifts[0].cmd);
-        assert!(drifts[1].detail.contains("stanza file is gone"), "{}", drifts[1].detail);
+        assert!(drifts[1].detail.contains("layout file is gone"), "{}", drifts[1].detail);
     }
 
     #[test]
@@ -733,6 +738,6 @@ mod tests {
         };
         let drifts = old_image.drifts();
         assert_eq!(drifts.len(), 1, "{drifts:?}");
-        assert!(drifts[0].detail.contains("predates the keymap include"), "{}", drifts[0].detail);
+        assert!(drifts[0].detail.contains("too old to pass the layout"), "{}", drifts[0].detail);
     }
 }

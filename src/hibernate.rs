@@ -324,6 +324,13 @@ pub fn size_text(mib: u64) -> String {
     }
 }
 
+/// size_text for a sentence: "15 GB", "512 MB".
+fn size_words(mib: u64) -> String {
+    let text = size_text(mib);
+    let (number, unit) = text.split_at(text.len() - 1);
+    format!("{number} {unit}B")
+}
+
 /// The shell that makes the swapfile, given a mounted btrfs top level.
 ///
 /// One fragment, used by the installer and by the verb, because the
@@ -977,28 +984,29 @@ pub fn verdict(status: &Status) -> Verdict {
         // Present, and nothing privileged could read it. Only sudo tells
         // these apart, so the verdict has to as well.
         (true, None) if status.present && !status.asked => Verdict::Unasked(format!(
-            "{FILE} is there and grading it needs root, which was declined or could not \
-             be asked for; run this with sudo to have it checked"
+            "{FILE} is there, but checking it needs sudo, which was declined or couldn't be \
+             asked for. Run kuma doctor with sudo to check it"
         )),
         (true, None) => Verdict::Broken(format!(
-            "the kernel is told to resume from a swapfile, but {FILE} is missing or unusable"
+            "Hibernation won't work: the system is set to resume from a swap file, but {FILE} \
+             is missing or unusable"
         )),
         (false, Some(_)) => Verdict::Broken(format!(
-            "{FILE} exists but no resume= kernel argument names it, so this machine \
-             can be told to hibernate and will not come back"
+            "Hibernation won't work: {FILE} exists, but the system isn't set to resume from \
+             it (no resume= kernel argument), so a hibernated computer won't come back"
         )),
         (true, Some(actual)) => {
             match status.resume_offset {
                 Some(claimed) if claimed != actual => {
                     return Verdict::Broken(format!(
-                        "the kernel is told to resume from page {claimed}, but {FILE} now \
-                         starts at page {actual}: hibernating would write the image and then \
-                         boot fresh, losing the session"
+                        "Hibernation would lose your work: the system resumes from page \
+                         {claimed}, but {FILE} now starts at page {actual}, so it would \
+                         save the session and then boot fresh"
                     ))
                 }
                 None => {
                     return Verdict::Broken(
-                        "resume= is set but resume_offset= is not, and a swapfile needs both"
+                        "Hibernation won't work: resume= is set but resume_offset= is not, and a swap file needs both"
                             .to_string(),
                     )
                 }
@@ -1006,7 +1014,7 @@ pub fn verdict(status: &Status) -> Verdict {
             }
             if !status.active {
                 return Verdict::Broken(format!(
-                    "{FILE} is not active swap, so there is nowhere to write a hibernate image"
+                    "Hibernation won't work: {FILE} isn't in use as swap, so there's nowhere to save the session"
                 ));
             }
             // Before the kernel's own refusal below, because this is the
@@ -1014,9 +1022,9 @@ pub fn verdict(status: &Status) -> Verdict {
             if let Some(kind) = &status.selinux_type {
                 if kind != SWAPFILE_TYPE {
                     return Verdict::Broken(format!(
-                        "{FILE} is labelled {kind}, and systemd-sleep can only read \
-                         {SWAPFILE_TYPE}: hibernating fails with Permission denied, however \
-                         correct everything else is"
+                        "Hibernation won't work: {FILE} is labelled {kind}, and systemd-sleep \
+                         can only read {SWAPFILE_TYPE}, so hibernating fails with Permission \
+                         denied"
                     ));
                 }
                 // The directory is a second question, and a correct file
@@ -1027,14 +1035,14 @@ pub fn verdict(status: &Status) -> Verdict {
                 match &status.mount_selinux_type {
                     Some(dir) if dir == "unlabeled_t" => {
                         return Verdict::Broken(format!(
-                            "{MOUNT} is labelled {dir}, so systemd-sleep cannot search it to \
-                             reach the swapfile, even though the swapfile itself is right"
+                            "Hibernation won't work: {MOUNT} is labelled {dir}, so systemd-sleep \
+                             can't search it to reach the swap file"
                         ))
                     }
                     None => {
                         return Verdict::Broken(format!(
-                            "{MOUNT} has no SELinux label at all, so systemd-sleep cannot \
-                             search it to reach the swapfile"
+                            "Hibernation won't work: {MOUNT} has no SELinux label, so \
+                             systemd-sleep can't search it to reach the swap file"
                         ))
                     }
                     _ => {}
@@ -1046,29 +1054,27 @@ pub fn verdict(status: &Status) -> Verdict {
             // behind a firmware setting.
             if !status.kernel_allows {
                 let why = match status.lockdown.as_deref() {
-                    Some("none") | None => "this kernel does not offer hibernation".to_string(),
+                    Some("none") | None => "this kernel doesn't offer hibernation".to_string(),
                     Some(mode) => format!(
-                        "this kernel is locked down ({mode}), which is what booting with \
-                         Secure Boot turns on, and a locked-down kernel refuses hibernation"
+                        "the kernel is locked down ({mode}) because Secure Boot is on, and a \
+                         locked-down kernel refuses to hibernate"
                     ),
                 };
-                return Verdict::Refused(format!(
-                    "the swapfile and resume are set up correctly, but {why}"
-                ));
+                return Verdict::Refused(format!("Hibernation is set up correctly, but {why}"));
             }
             match (status.file_mib, status.ram_mib) {
                 (Some(file), Some(ram)) if file < ram => Verdict::Short(format!(
-                    "swapfile is {}, smaller than this machine's {} of memory: hibernating \
-                     fails when more than {} of it is dirty",
-                    size_text(file),
-                    size_text(ram),
-                    size_text(file)
+                    "The swap file is {}, smaller than this computer's {} of memory, so \
+                     hibernating fails when more than {} of memory is in use",
+                    size_words(file),
+                    size_words(ram),
+                    size_words(file)
                 )),
                 (Some(file), _) => Verdict::Ready(format!(
-                    "{} swapfile, active, and resume points at it",
-                    size_text(file)
+                    "Hibernation is ready, with a {} swap file",
+                    size_words(file)
                 )),
-                _ => Verdict::Ready("swapfile active, and resume points at it".to_string()),
+                _ => Verdict::Ready("Hibernation is ready".to_string()),
             }
         }
     }
@@ -1104,16 +1110,14 @@ pub fn lid_verdict(hibernate: &Verdict, lid_dropin: bool) -> LidVerdict {
         // when the battery says so, and either way the session comes
         // back locked.
         (Verdict::Ready(_), true) => LidVerdict::Ok(
-            "closing the lid suspends, then hibernates before the battery runs out".into(),
+            "Closing the lid suspends, then hibernates before the battery runs out".into(),
         ),
         (Verdict::Ready(_), false) => LidVerdict::Missing(
-            "hibernate is set up but closing the lid only suspends, so a machine left \
-             asleep in a bag drains and dies instead of hibernating"
+            "Hibernation is set up, but closing the lid only suspends, so a laptop left asleep in a bag runs flat instead of hibernating"
                 .into(),
         ),
         (Verdict::NotSet, true) => LidVerdict::Stale(
-            "the lid is set to suspend-then-hibernate but there is no swapfile to \
-             hibernate into, so it silently falls back to plain suspend"
+            "Closing the lid is set to suspend and then hibernate, but there's no swap file to hibernate into, so it only suspends"
                 .into(),
         ),
         // Every other hibernate verdict already says something is wrong
@@ -1771,22 +1775,20 @@ mod tests {
         assert_eq!(
             lid_verdict(&ready, true),
             LidVerdict::Ok(
-                "closing the lid suspends, then hibernates before the battery runs out".into()
+                "Closing the lid suspends, then hibernates before the battery runs out".into()
             )
         );
         assert_eq!(
             lid_verdict(&ready, false),
             LidVerdict::Missing(
-                "hibernate is set up but closing the lid only suspends, so a machine left \
-             asleep in a bag drains and dies instead of hibernating"
+                "Hibernation is set up, but closing the lid only suspends, so a laptop left asleep in a bag runs flat instead of hibernating"
                     .into()
             )
         );
         assert_eq!(
             lid_verdict(&Verdict::NotSet, true),
             LidVerdict::Stale(
-                "the lid is set to suspend-then-hibernate but there is no swapfile to \
-             hibernate into, so it silently falls back to plain suspend"
+                "Closing the lid is set to suspend and then hibernate, but there's no swap file to hibernate into, so it only suspends"
                     .into()
             )
         );
