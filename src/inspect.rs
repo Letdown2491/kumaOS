@@ -6288,7 +6288,7 @@ mod tests {
 
     #[test]
     fn diff_does_not_say_matches_over_a_list_of_kept_apps() {
-        let path = Path::new("/home/user/.config/kuma/kuma.toml");
+        let path = Path::new("/home/me/.config/kuma/kuma.toml");
         assert!(diff_summary(path, 0).contains("kuma has nothing to change"));
         let kept = diff_summary(path, 26);
         assert!(!kept.contains("matches"), "{kept}");
