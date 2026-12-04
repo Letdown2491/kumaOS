@@ -283,7 +283,7 @@ lists filenames, not folders, so cleaning up can't remove anything
 outside `~/.local/bin`.
 
 Once your image has reached the version the test build was made for, the
-next `kuma upgrade` or `kuma update` removes the test build. `kuma doctor`
+next `kuma upgrade --yes` or `kuma update --yes` removes the test build. A preview or a `--check` leaves it alone. `kuma doctor`
 tells you if the record doesn't match what's on the computer.
 
 ## Nostr

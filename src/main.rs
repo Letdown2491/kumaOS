@@ -541,8 +541,8 @@ enum Cmd {
     ///
     /// Copies a checkout's release programs to ~/.local/bin and records
     /// them in ~/.local/share/kuma/dev-install.json. If kuma itself was
-    /// one of them, the first `kuma update` or `kuma upgrade` once the
-    /// system reaches that version removes them.
+    /// one of them, the first `kuma update --yes` or `kuma upgrade --yes`
+    /// once the system reaches that version removes them.
     /// kuma runs each program with `--version` to check it, so it only
     /// takes builds your own account made.
     Dev {
@@ -2290,12 +2290,14 @@ fn update(config_path: &Path, tag: &str, yes: bool, json: bool) -> Result<()> {
     if yes {
         require_bootc()?;
     }
-    // A dev install is a lease, and the machine just committed to moving
-    // its image: the moment before that move is when the lease's own
+    // A dev install is a lease, and `--yes` is the machine committing to
+    // move its image: the moment before that move is when the lease's own
     // terms (retire when the image reaches you) say the retirement runs.
-    // An image that catches up makes the receipt's side-by-side pointless
-    // and the receipt's story false.
-    dev::retire_if_lapsed();
+    // A preview commits to nothing, so it must not delete anything: it
+    // once did, and running `kuma update` to look removed the dev install.
+    if yes {
+        dev::retire_if_lapsed();
+    }
     let config = Config::load(config_path)?;
     // The before-release is the RUNNING system's own answer, read
     // before anything moves: what the machine boots is what an update
@@ -2489,12 +2491,12 @@ fn release_move_json(
 
 fn upgrade(config_path: &Path, check: bool, yes: bool, json: bool) -> Result<()> {
     require_bootc()?;
-    // Same lease logic as update's, but a check measures and does not
-    // touch: the retirement runs only on the apply lanes. An image that
-    // just moved past the dev install is the moment the lease ends, and
-    // the machines where it matters most are the ones whose next
+    // Same lease logic as update's: only `--yes` retires. A check
+    // measures and a preview shows; neither may delete anything. An image
+    // that just moved past the dev install is the moment the lease ends,
+    // and the machines where it matters most are the ones whose next
     // command is the upgrade that ends it.
-    if !check {
+    if yes {
         dev::retire_if_lapsed();
     }
     // The verb never edits a declaration, but its routing reads the
@@ -6048,6 +6050,21 @@ fn path_str(path: &Path) -> Result<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_yes_retires_a_dev_install() {
+        // A preview or a check must change nothing, so every call that
+        // can delete a dev install sits directly inside `if yes {`.
+        let source = include_str!("main.rs");
+        let body = &source[..source.rfind("#[cfg(test)]\nmod tests {").unwrap()];
+        let calls: Vec<usize> =
+            body.match_indices("dev::retire_if_lapsed();").map(|(at, _)| at).collect();
+        assert_eq!(calls.len(), 2, "update and upgrade each retire once");
+        for at in calls {
+            let before = body[..at].trim_end().lines().last().unwrap_or("").trim();
+            assert_eq!(before, "if yes {", "a retirement outside `if yes`: {before}");
+        }
+    }
+
     use super::*;
 
     /// kuma's disks boot from UEFI only, and qemu starts a BIOS unless it

@@ -711,8 +711,9 @@ fn dotted(version: &str) -> Option<Vec<u64>> {
     core.iter().map(|n| n.parse::<u64>().ok()).collect()
 }
 
-/// Retire the lease when it has lapsed. The upgrade and update paths
-/// call this before their own work: an image that just moved past the
+/// Retire the lease when it has lapsed. `kuma update --yes` and
+/// `kuma upgrade --yes` call this before their own work (never a preview
+/// or a check, which change nothing): an image that just moved past the
 /// dev install is the moment the lease ends, and the machines where it
 /// matters most are the ones whose next command is the upgrade that
 /// ends it.
@@ -735,14 +736,10 @@ pub fn retire_if_lapsed() {
     let daemon = receipt.binaries.iter().any(|b| b.name == "kuma-nostrd");
     let retired = receipt.retire_in(&home, &receipt_file);
     note(&format!(
-        "Removed the dev install, because this system now has version {}: {}.{}",
+        "Removed the developer install, because this system now has version {}: {}.{}",
         receipt.version(),
         if retired.is_empty() { "nothing left to remove".to_string() } else { retired.join(", ") },
-        if daemon {
-            " The nostr daemon's override is gone: it runs the image's binary again."
-        } else {
-            ""
-        }
+        if daemon { " The Nostr signer runs the system's own copy again." } else { "" }
     ));
 }
 
