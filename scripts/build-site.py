@@ -277,6 +277,13 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.11.0: December 4, 2026
+
+- kuma's messages are in plain words. They say what happens to your computer, and what to run next. If you have scripts that read kuma's messages, read [the release notes]({GH}/blob/main/CHANGELOG.md) before you update.
+- `kuma doctor` is easier to read. It also checks that your drives are healthy, and tells you when a firmware update is waiting.
+- Thunderbolt docks and devices work without a terminal, and Steam can use the gyro, touchpads and remapping on more game controllers.
+- kumaUI is now version 0.14.0. Every panel works from the keyboard, and Kamuy shows your battery on laptops.
+
 ## 45.10.0: December 3, 2026
 
 - If you use COSMIC, move to niri before you update. COSMIC is no longer supported, and [the release notes]({GH}/blob/main/CHANGELOG.md) have the steps.
