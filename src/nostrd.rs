@@ -56,6 +56,15 @@ fn main() -> anyhow::Result<()> {
     // first TLS connect panicked and the pool's retries hit the same
     // wall: a bunker deaf on every wss relay it advertises. Installing
     // one by name is the whole fix; ring is already the tree's own.
+    //
+    // rustls 0.23.48 deprecates ring because it has no post-quantum key
+    // exchange. That buys little here: what crosses these connections is
+    // already NIP-44 ciphertext, whose own key agreement is classical, so
+    // a recording a quantum computer could open would show it NIP-44
+    // ciphertext it could open anyway. aws-lc-rs would put a C library in
+    // a static musl binary for that. Revisit if ring stops being
+    // maintained or Nostr's encryption becomes post-quantum.
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("installing the crypto provider");
