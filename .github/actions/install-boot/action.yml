@@ -74,7 +74,7 @@ runs:
         sudo docker image prune -af 2>/dev/null || true
         echo "free after:  $(df -BG / | awk 'NR==2{print $4}')"
 
-    - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       if: inputs.siblings == 'build'
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       if: inputs.siblings == 'build'
