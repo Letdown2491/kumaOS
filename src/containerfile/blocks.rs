@@ -3718,7 +3718,7 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// need the CLI to clone or push.
 ///
 /// Fetched while the image builds, not vendored like ngit. The archive
-/// is 54 MB, which would more than double the repository and make every
+/// is 24 MB, which would make the repository two thirds bigger and every
 /// kuma binary that much bigger. The digest is checked before anything
 /// is unpacked, so a changed file fails the build either way. What this
 /// gives up is building the image when GitHub cannot be reached.
@@ -3730,9 +3730,9 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// version at most once a day. It installs one only if its own
 /// `auto_install` setting is on, which is off by default, and /usr is
 /// read-only.
-pub(crate) const HTREE_PIN_VERSION: &str = "0.5.2";
+pub(crate) const HTREE_PIN_VERSION: &str = "0.5.5";
 pub(crate) const HTREE_TARBALL_SHA256: &str =
-    "fbcfd3cf656235e16b3e823d79b935e0c1d7f98123b860e0e159a2d644aac636";
+    "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68";
 
 /// Rebrand the OS identity: kumaOS, not Fedora. ID_LIKE=fedora keeps tools
 /// that sniff os-release (toolbox, distrobox, dnf COPR, …) working. Runs

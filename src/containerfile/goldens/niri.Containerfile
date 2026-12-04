@@ -231,12 +231,12 @@ RUN --mount=type=bind,source=ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz,target
     && HOME=/tmp/ngit-home /usr/bin/ngit --version \
     && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
     && rm -r /tmp/ngit-home
-RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v0.5.2/hashtree-x86_64-unknown-linux-musl.tar.gz \
-    && echo "fbcfd3cf656235e16b3e823d79b935e0c1d7f98123b860e0e159a2d644aac636  /tmp/htree.tar.gz" | sha256sum -c - \
+RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v0.5.5/hashtree-x86_64-unknown-linux-musl.tar.gz \
+    && echo "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68  /tmp/htree.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/htree.tar.gz -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
     && rm /tmp/htree.tar.gz \
     && [ -x /usr/bin/git-remote-htree ] \
-    && /usr/bin/htree --version | grep -qxF "htree 0.5.2"
+    && /usr/bin/htree --version | grep -qxF "htree 0.5.5"
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 desktop-file-utils
 COPY kuma-nostr-panel.desktop /usr/share/applications/kuma-nostr-panel.desktop
