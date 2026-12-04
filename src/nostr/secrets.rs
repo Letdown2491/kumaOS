@@ -315,7 +315,7 @@ pub async fn save(label: &str, attributes: &HashMap<String, String>, payload: &[
     let (item, _prompt): (OwnedObjectPath, OwnedObjectPath) = collection_proxy
         .call("CreateItem", &(properties, secret, true))
         .await
-        .context("the keyring refused the vault item")?;
+        .context("the keyring refused to store the key")?;
     if wants_prompt(item.as_str()) {
         // A prompt path where the item was expected means the collection
         // would have to be unlocked first. The gate expects PAM to have
@@ -343,7 +343,7 @@ pub async fn remove(attributes: &HashMap<String, String>) -> Result<()> {
             .await
             .with_context(|| anyhow!("the keyring refused the delete ({item})"))?;
         if !wants_prompt(prompt.as_str()) {
-            bail!("deleting the vault item would need a prompt; the gate expects PAM to have unlocked the collection at greetd");
+            bail!("deleting the key would need a keyring password prompt, but the keyring should already be unlocked from logging in");
         }
     }
     Ok(())

@@ -367,7 +367,7 @@ impl<S: SecretStore> Vault<S> {
     /// remembers choosing.
     pub async fn setup(&mut self, key: &SecretKey) -> Result<()> {
         if self.store.load().await?.is_some() {
-            bail!("a vault already exists; destroy it first");
+            bail!("there's already a key; back it up with kuma-nostr export, then delete it with kuma-nostr destroy --yes first");
         }
         self.store_and_unlock(key).await
     }

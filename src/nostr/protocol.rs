@@ -737,7 +737,7 @@ impl<S: super::vault::SecretStore> Daemon<S> {
                             pairings_unreadable,
                         })
                     }
-                    Err(e) => err_response(anyhow!("cannot read the vault: {e}")),
+                    Err(e) => err_response(anyhow!("couldn't read your key from the keyring: {e}")),
                 }
             }
             Request::Setup { mode } => self.setup(mode).await,
@@ -2920,7 +2920,7 @@ mod tests {
         let response = daemon.handle(decode(r#"{"cmd":"status"}"#).unwrap()).await;
         let line = encode(&response);
         assert!(line.contains("\"ok\":false"), "{line}");
-        assert!(line.contains("cannot read the vault"), "{line}");
+        assert!(line.contains("couldn't read your key"), "{line}");
     }
 
     #[tokio::test]
