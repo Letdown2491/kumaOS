@@ -5,6 +5,7 @@
 ### Changed
 
 - **`kuma doctor` is easier to read.** It opens with how your computer is doing ("Everything looks good." or "1 thing needs attention."), shows each problem with the command that fixes it, then gives one line for each group of checks that's fine: System, Apps, Desktop, Security, Storage and Nostr. `kuma doctor --all` lists every check under its group. On a terminal, grades and fix commands are coloured; set `NO_COLOR` to turn that off.
+- **Bare `kuma` speaks plainly too.** It opens with a sentence such as "This computer matches kuma.toml. Nothing is waiting.", labels its facts kuma.toml, System and Computer, and lists what to run next with what each command does. `kuma --json` keeps its `state`, keys and actions; only the sentences in it changed.
 - **Every doctor message is rewritten in plain words.** "kuma-backup.timer active (daily)" now reads "Backups run daily". Scripts and agents that read `kuma doctor --json` should match on each check's `name` and `grade`, which haven't changed, not on its `detail` text, which has.
 
 ### Added

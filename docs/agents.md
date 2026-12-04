@@ -13,6 +13,8 @@ Each action has three fields: `rel` (what kind of action it is), `cmd`
 and `why`. The fields in `facts` are always `config`, `image` and
 `machine`. Every response has an `ok` field.
 
+Match on `state` and on each action's `rel` and `cmd`. The `headline`, the text of each fact and each action's `why` are written for people, and their wording can change in any release.
+
 **`kuma install` erases a disk, and you can't undo it.** Read
 [Installing](#installing) before you use it.
 

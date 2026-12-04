@@ -425,7 +425,7 @@ pub fn reboot_action() -> Action {
     Action::new(
         "reboot",
         "sudo systemctl reboot",
-        "boot the staged deployment; kuma rollback returns to the previous one",
+        "restarts into the new system; kuma rollback goes back to the previous one",
     )
 }
 
@@ -539,17 +539,32 @@ pub fn root(config_path: &Path, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&json_of(&snapshot))?);
         return Ok(());
     }
-    println!("state: {} - {}", snapshot.state, snapshot.headline);
-    println!();
-    for (name, detail) in &snapshot.facts {
-        println!("{name:<8} {detail}");
+    print!("{}", render_root(&snapshot, crate::say::Style::for_stdout()));
+    Ok(())
+}
+
+/// Bare `kuma` for people: the headline, the three facts under plain
+/// labels, then what to do next. The JSON keeps its own keys.
+fn render_root(snapshot: &Snapshot, style: crate::say::Style) -> String {
+    // Green when nothing is waiting, yellow when something is.
+    let calm = matches!(snapshot.state, "in-sync" | "live");
+    let mut out =
+        format!("{}\n\n", style.paint(if calm { "32" } else { "33" }, &snapshot.headline));
+    for (key, detail) in &snapshot.facts {
+        let label = match *key {
+            "config" => "kuma.toml",
+            "image" => "System",
+            "machine" => "Computer",
+            other => other,
+        };
+        out.push_str(&format!("{label:<11} {detail}\n"));
     }
     if !snapshot.actions.is_empty() {
-        println!();
-        print_actions(&snapshot.actions);
+        out.push('\n');
+        out.push_str(&crate::say::next("Next", &snapshot.actions, style));
     }
-    println!("\n(`kuma --help` lists every command)");
-    Ok(())
+    out.push_str(&format!("\n{}\n", style.paint("2", "Run kuma --help to see every command.")));
+    out
 }
 
 fn json_of(snapshot: &Snapshot) -> serde_json::Value {
@@ -761,8 +776,8 @@ fn observe_machine() -> MachineFact {
             &mut drift,
             declared.iter().filter(|app| !installed.contains(**app)).count(),
             match axis {
-                Axis::Flatpak => "flatpak(s) to install",
-                Axis::Brew => "brew formula(e) to install",
+                Axis::Flatpak => ("Flatpak app to install", "Flatpak apps to install"),
+                Axis::Brew => ("Homebrew tool to install", "Homebrew tools to install"),
             },
         );
         count(
@@ -778,8 +793,8 @@ fn observe_machine() -> MachineFact {
                 })
                 .count(),
             match axis {
-                Axis::Flatpak => "flatpak(s) to remove",
-                Axis::Brew => "brew formula(e) to remove",
+                Axis::Flatpak => ("Flatpak app to remove", "Flatpak apps to remove"),
+                Axis::Brew => ("Homebrew tool to remove", "Homebrew tools to remove"),
             },
         );
     }
@@ -790,9 +805,9 @@ fn observe_machine() -> MachineFact {
     MachineFact::Kuma { staged, drift, deployed_id }
 }
 
-fn count(drift: &mut Vec<String>, n: usize, what: &str) {
+fn count(drift: &mut Vec<String>, n: usize, (one, many): (&str, &str)) {
     if n > 0 {
-        drift.push(format!("{n} {what}"));
+        drift.push(crate::say::counted(n, one, many));
     }
 }
 
@@ -816,7 +831,7 @@ fn classify(obs: &Observed) -> Snapshot {
     if obs.live {
         return Snapshot {
             state: "live",
-            headline: "running from installer media; nothing here persists".into(),
+            headline: "You're running from installer media. Nothing here is kept.".into(),
             facts: live_facts(obs),
             // One edge, and it exists only because there is now a
             // published image to pull. While there was not, an empty
@@ -830,7 +845,7 @@ fn classify(obs: &Observed) -> Snapshot {
             actions: vec![Action::new(
                 "install",
                 "kuma install",
-                "install onto a disk (it asks a few questions, then checks before erasing)",
+                "installs kumaOS onto a disk; it asks a few questions, then checks with you before erasing anything",
             )],
         };
     }
@@ -843,27 +858,26 @@ fn classify(obs: &Observed) -> Snapshot {
     if let ConfigFact::Invalid(err) = &obs.config {
         claim(
             "config-invalid",
-            format!("{} is invalid; nothing can build from it", obs.config_path),
+            format!("{} has a mistake, so nothing can be built from it.", shown(&obs.config_path)),
         );
         actions.push(edit_action(Path::new(&obs.config_path), err.clone()));
     }
     if let MachineFact::Kuma { staged: true, .. } = &obs.machine {
-        claim("staged", "a new deployment is staged; reboot to apply".into());
+        claim("staged", "A new system is ready. Restart to start using it.".into());
         actions.push(reboot_action());
     }
     if let (ConfigFact::Loaded { .. }, None) = (&obs.config, &obs.image) {
-        claim("not-built", format!("{} has never been built here", obs.config_path));
-        actions.push(Action::new(
-            "build",
-            "kuma build",
-            "build the system image from the declaration",
-        ));
+        claim(
+            "not-built",
+            format!("{} hasn't been built on this computer yet.", shown(&obs.config_path)),
+        );
+        actions.push(Action::new("build", "kuma build", "builds a system from kuma.toml"));
     }
     if matches!(&obs.config, ConfigFact::Loaded { .. })
         && obs.image.as_ref().is_some_and(|i| i.edited_after)
     {
-        claim("edited", format!("{} changed after the last image build", obs.config_path));
-        actions.push(Action::new("build", "kuma build", "rebuild the image to pick up the edit"));
+        claim("edited", "You've changed kuma.toml since the last build.".into());
+        actions.push(Action::new("build", "kuma build", "builds a new system with your changes"));
     }
     // Below `edited` on purpose: when the declaration changed too, that is
     // the more familiar reason and both edges are the same `kuma build`.
@@ -895,8 +909,8 @@ fn classify(obs: &Observed) -> Snapshot {
                     claim(
                         "stale-build",
                         format!(
-                            "the delta-built image reports kumaOS {reports} while kuma \
-                             {} is running; reboot to run the release",
+                            "Your system says it's kumaOS {reports}, but kuma {} is running. \
+                             Restart to use the new release.",
                             crate::KUMA_VERSION
                         ),
                     );
@@ -905,16 +919,16 @@ fn classify(obs: &Observed) -> Snapshot {
             None => {
                 let built_by = match obs.image.as_ref().and_then(|i| i.builder.as_deref()) {
                     Some(other) => format!("kuma {other}"),
-                    None => "a kuma older than the label".into(),
+                    None => "an older kuma".into(),
                 };
                 claim(
                     "stale-build",
-                    format!("the image was built by {built_by}, not the one running"),
+                    format!("Your system was built with {built_by}, not the kuma that's running."),
                 );
                 actions.push(Action::new(
                     "build",
                     "kuma build",
-                    "rebuild with the kuma you are running",
+                    "builds it again with the kuma you're running",
                 ));
             }
         }
@@ -923,11 +937,11 @@ fn classify(obs: &Observed) -> Snapshot {
         (&obs.image, &obs.machine)
     {
         if *deployed != image.id {
-            claim("built-ahead", "the built image is newer than the deployment".into());
+            claim("built-ahead", "You've built a newer system than the one running.".into());
             actions.push(Action::new(
                 "switch",
                 "kuma switch",
-                "stage the newer build (applies on reboot)",
+                "sets it to start on the next restart",
             ));
         }
     }
@@ -937,22 +951,34 @@ fn classify(obs: &Observed) -> Snapshot {
     // of flatpaks reported drift for all of it and offered a sync that
     // was already running.
     if !obs.converging.is_empty() {
-        claim(
-            "converging",
-            format!(
-                "{} convergence is running now; this is what the machine is doing, not drift",
-                obs.converging.join(" and ")
-            ),
-        );
+        claim("converging", {
+            let syncing: Vec<&str> = obs
+                .converging
+                .iter()
+                .map(|name| match *name {
+                    "flatpak" => "Flatpak apps",
+                    "brew" => "Homebrew tools",
+                    "user" => "your account settings",
+                    other => other,
+                })
+                .collect();
+            format!("{} are syncing now.", crate::say::upper_first(&crate::say::and_list(&syncing)))
+        });
         actions.push(Action::new(
             "watch",
             "journalctl -fu kuma-flatpak-sync",
-            "follow it (brew and user sync have their own units)",
+            "shows the Flatpak sync as it happens",
         ));
     }
     if let MachineFact::Kuma { drift, .. } = &obs.machine {
         if !drift.is_empty() {
-            claim("drifted", format!("machine drifted from its declaration: {}", drift.join(", ")));
+            claim(
+                "drifted",
+                format!(
+                    "This computer doesn't match kuma.toml yet: {}.",
+                    crate::say::and_list(drift)
+                ),
+            );
             // No sync edge while one is running: it starts the same
             // units, and telling somebody to start what is already
             // started is how an interface loses their trust. diff still
@@ -961,68 +987,78 @@ fn classify(obs: &Observed) -> Snapshot {
                 actions.push(Action::new(
                     "sync",
                     "kuma sync",
-                    "converge now (also runs at boot and daily)",
+                    "installs and removes what's needed now; this also happens at startup and daily",
                 ));
             }
-            actions.push(Action::new("diff", "kuma diff", "see the drift in detail"));
+            actions.push(Action::new("diff", "kuma diff", "shows exactly what's different"));
         }
     }
     if obs.image.is_some() && actions.is_empty() {
         match &obs.machine {
             MachineFact::BootcForeign => {
-                claim("built", "image built; this bootc machine could switch to it".into());
+                claim(
+                    "built",
+                    "Your system is built, and this computer could switch to it.".into(),
+                );
                 actions.push(Action::new(
                     "switch",
                     "kuma switch",
-                    "adopt: point this machine at the kuma image (applies on reboot)",
+                    "sets this computer to start it on the next restart",
                 ));
                 actions.push(Action::new(
                     "vm",
                     "kuma vm",
-                    "boot the image in a disposable VM instead",
+                    "tries it in a throwaway virtual machine instead",
                 ));
             }
             MachineFact::NotBootc => {
-                claim("built", "image built; this machine can't run it directly".into());
-                actions.push(Action::new("vm", "kuma vm", "boot the image in a QEMU VM"));
+                claim(
+                    "built",
+                    "Your system is built, but this computer can't run it directly.".into(),
+                );
+                actions.push(Action::new("vm", "kuma vm", "tries it in a virtual machine"));
                 actions.push(Action::new(
                     "iso",
                     "kuma iso",
-                    "build an ISO that installs this image on real hardware",
+                    "makes installer media for a real computer",
                 ));
             }
             MachineFact::Kuma { .. } => {}
         }
     }
     if matches!(&obs.machine, MachineFact::Kuma { .. }) && actions.is_empty() {
-        claim("in-sync", "machine matches its declaration; nothing pending".into());
+        claim("in-sync", "This computer matches kuma.toml. Nothing is waiting.".into());
         actions.push(if obs.fetches_releases {
-            Action::new("upgrade", "kuma upgrade", "move to the newest published release")
+            Action::new("upgrade", "kuma upgrade", "moves to the newest kumaOS release")
         } else {
-            Action::new("update", "kuma update", "pull the latest base image and rebuild")
+            Action::new(
+                "update",
+                "kuma update",
+                "builds your system again with the latest Fedora packages",
+            )
         });
-        actions.push(Action::new("doctor", "kuma doctor", "deeper machine health checks"));
+        actions.push(Action::new(
+            "doctor",
+            "kuma doctor",
+            "checks this computer's health in detail",
+        ));
     }
     match &obs.config {
         ConfigFact::Missing => {
-            claim("no-config", format!("no {} here; nothing declared yet", obs.config_path));
-            actions.push(Action::new(
-                "init",
-                "kuma init",
-                "start a system definition in this directory",
-            ));
+            claim("no-config", "There's no kuma.toml yet.".into());
+            actions.push(Action::new("init", "kuma init", "writes a kuma.toml to start from"));
         }
         ConfigFact::Baked { .. } => {
             actions.push(Action::new(
                 "init",
                 "kuma init",
-                "copy the kuma.toml this system was built from, so you can edit it",
+                "copies the kuma.toml this system was built from, so you can edit it",
             ));
         }
         _ => {}
     }
 
-    let (state, headline) = state.unwrap_or(("in-sync", "nothing pending".into()));
+    let (state, headline) = state.unwrap_or(("in-sync", "Nothing is waiting.".into()));
     Snapshot { state, headline, facts: facts_of(obs), actions }
 }
 
@@ -1034,16 +1070,16 @@ fn classify(obs: &Observed) -> Snapshot {
 fn live_facts(obs: &Observed) -> [(&'static str, String); 3] {
     let config = match &obs.config {
         ConfigFact::Loaded { rpm, flatpak, brew } | ConfigFact::Baked { rpm, flatpak, brew } => {
-            format!("{rpm} rpm, {flatpak} flatpak, {brew} brew; what this media would install")
+            format!("{}; what this media would install", package_counts(*rpm, *flatpak, *brew))
         }
-        _ => "none carried".to_string(),
+        _ => "none on this media".to_string(),
     };
     // The same three names the other states use, because `json_of` maps
     // them by position and docs/agents.md promises those keys. Only what
     // they say changes.
     [
         ("config", config),
-        ("image", "this media's own filesystem, read-only; edits live in RAM".into()),
+        ("image", "this media's own system, read-only; changes last until you shut down".into()),
         // The image install would actually write, which on media built
         // from a registry reference is that reference rather than the
         // published one. Resolved by the same function install uses, so
@@ -1051,7 +1087,7 @@ fn live_facts(obs: &Observed) -> [(&'static str, String); 3] {
         (
             "machine",
             format!(
-                "none yet; `kuma install` writes one from {}",
+                "nothing installed yet; kuma install installs {}",
                 crate::install::image_for_media(obs.live_source.as_deref(), obs.carried).0
             ),
         ),
@@ -1060,60 +1096,112 @@ fn live_facts(obs: &Observed) -> [(&'static str, String); 3] {
 
 fn facts_of(obs: &Observed) -> [(&'static str, String); 3] {
     let config = match &obs.config {
-        ConfigFact::Missing => format!("none ({} not found)", obs.config_path),
-        ConfigFact::Invalid(_) => format!("{} (invalid)", obs.config_path),
+        ConfigFact::Missing => format!("none ({} doesn't exist)", shown(&obs.config_path)),
+        ConfigFact::Invalid(_) => format!("{} (has a mistake)", shown(&obs.config_path)),
         ConfigFact::Loaded { rpm, flatpak, brew } => {
-            format!("{}: {rpm} rpm, {flatpak} flatpak, {brew} brew declared", obs.config_path)
+            format!("{}: {}", shown(&obs.config_path), package_counts(*rpm, *flatpak, *brew))
         }
         ConfigFact::Baked { rpm, flatpak, brew } => format!(
-            "{BAKED_CONFIG} (built into this system): {rpm} rpm, {flatpak} flatpak, {brew} brew"
+            "{BAKED_CONFIG} (the copy built into this system): {}",
+            package_counts(*rpm, *flatpak, *brew)
         ),
     };
     let image = match &obs.image {
-        None => format!("none built ({} not in podman storage)", crate::DEFAULT_TAG),
+        None => format!("none built yet ({})", crate::DEFAULT_TAG),
         Some(image) => {
-            let edited = if image.edited_after { ", before the last config edit" } else { "" };
+            let edited =
+                if image.edited_after { ", before your last change to kuma.toml" } else { "" };
             // Named only when it is not this kuma. Stamping every line with
             // the version you are already running says nothing.
             let by = match image.builder.as_deref() {
                 Some(b) if b == crate::VERSION => String::new(),
-                Some(other) => format!(", by kuma {other}"),
-                None => ", by an unrecorded kuma".into(),
+                Some(other) => format!(" with kuma {other}"),
+                None => " with an older kuma".into(),
             };
-            format!("{}, built {} ago{edited}{by}", crate::DEFAULT_TAG, human_age(image.age_secs))
+            format!("{}, built {} ago{by}{edited}", crate::DEFAULT_TAG, human_age(image.age_secs))
         }
     };
     let machine = match &obs.machine {
-        MachineFact::NotBootc => "not a bootc machine (build/test workspace)".into(),
-        MachineFact::BootcForeign => "bootc machine, not running a kuma image".into(),
+        MachineFact::NotBootc => "not running kumaOS; this is a computer kuma builds on".into(),
+        MachineFact::BootcForeign => "a bootc system, but not running kumaOS".into(),
         MachineFact::Kuma { staged, drift, .. } => {
-            let mut parts = vec!["running a kuma image".to_string()];
+            let mut said = "running kumaOS".to_string();
             if *staged {
-                parts.push("staged deployment pending reboot".into());
+                said.push_str(", with a new system ready for the next restart");
             }
             if drift.is_empty() {
-                parts.push("converged".into());
+                said.push_str(", and up to date with kuma.toml");
             } else {
-                parts.push(format!("drifted ({})", drift.join(", ")));
+                said.push_str(&format!(", with {}", crate::say::and_list(drift)));
             }
-            parts.join("; ")
+            said
         }
     };
     [("config", config), ("image", image), ("machine", machine)]
 }
 
 fn human_age(secs: u64) -> String {
+    use crate::say::counted;
     match secs {
-        s if s < 60 => format!("{s}s"),
-        s if s < 3600 => format!("{}m", s / 60),
-        s if s < 86400 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
+        s if s < 60 => counted(s as usize, "second", "seconds"),
+        s if s < 3600 => counted((s / 60) as usize, "minute", "minutes"),
+        s if s < 86400 => counted((s / 3600) as usize, "hour", "hours"),
+        s => counted((s / 86400) as usize, "day", "days"),
     }
+}
+
+/// "5 system packages, 1 Flatpak app, 6 Homebrew tools".
+fn package_counts(rpm: usize, flatpak: usize, brew: usize) -> String {
+    use crate::say::counted;
+    format!(
+        "{}, {}, {}",
+        counted(rpm, "system package", "system packages"),
+        counted(flatpak, "Flatpak app", "Flatpak apps"),
+        counted(brew, "Homebrew tool", "Homebrew tools")
+    )
+}
+
+/// A path from the observation, as people read it.
+fn shown(path: &str) -> String {
+    crate::say::tilde(Path::new(path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_kuma_reads_as_plain_words() {
+        let snapshot = Snapshot {
+            state: "in-sync",
+            headline: "This computer matches kuma.toml. Nothing is waiting.".into(),
+            facts: [
+                (
+                    "config",
+                    "~/.config/kuma/kuma.toml: 1 system package, 2 Flatpak apps, 0 Homebrew tools"
+                        .into(),
+                ),
+                ("image", "localhost/kuma:latest, built 4 hours ago".into()),
+                ("machine", "running kumaOS, and up to date with kuma.toml".into()),
+            ],
+            actions: vec![Action::new(
+                "doctor",
+                "kuma doctor",
+                "checks this computer's health in detail",
+            )],
+        };
+        assert_eq!(
+            render_root(&snapshot, crate::say::Style { color: false }),
+            "This computer matches kuma.toml. Nothing is waiting.\n\n\
+             kuma.toml   ~/.config/kuma/kuma.toml: 1 system package, 2 Flatpak apps, 0 Homebrew tools\n\
+             System      localhost/kuma:latest, built 4 hours ago\n\
+             Computer    running kumaOS, and up to date with kuma.toml\n\n\
+             Next\n  kuma doctor   Checks this computer's health in detail.\n\n\
+             Run kuma --help to see every command.\n"
+        );
+        assert_eq!(human_age(4 * 3600 + 5), "4 hours");
+        assert_eq!(package_counts(1, 1, 2), "1 system package, 1 Flatpak app, 2 Homebrew tools");
+    }
 
     fn workspace(config: ConfigFact, image: Option<ImageFact>, machine: MachineFact) -> Observed {
         Observed {
@@ -1191,7 +1279,7 @@ mod tests {
         obs.live = true;
         let snap = classify(&obs);
         assert_eq!(snap.state, "live");
-        assert!(snap.headline.contains("nothing here persists"));
+        assert!(snap.headline.contains("Nothing here is kept"), "{}", snap.headline);
         // The one move a live session has. It was deliberately absent
         // while kuma published nothing to install; now that it does, the
         // medium whose whole purpose is that something is pending has to
@@ -1438,7 +1526,7 @@ mod tests {
             kuma_machine(false, vec![], Some("sha256:aaa")),
         ));
         assert_eq!(snap.state, "stale-build");
-        assert!(snap.headline.contains("delta-built"), "{}", snap.headline);
+        assert!(snap.headline.contains("Restart to use the new release"), "{}", snap.headline);
         assert!(snap.headline.contains("44.16.0"), "{}", snap.headline);
     }
 
@@ -1494,7 +1582,7 @@ mod tests {
         obs.converging = vec!["flatpak"];
         let snap = classify(&obs);
         assert_eq!(snap.state, "converging");
-        assert!(snap.headline.contains("flatpak"));
+        assert_eq!(snap.headline, "Flatpak apps are syncing now.");
         // No sync edge: it starts the unit that is already running.
         assert!(snap.actions.iter().all(|a| a.rel != "sync"));
         // Reading is still offered, because reading is always safe.

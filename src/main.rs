@@ -20,6 +20,7 @@ mod overrides;
 mod partition;
 mod response;
 mod sandbox;
+mod say;
 mod seam;
 mod snapshot;
 mod state;

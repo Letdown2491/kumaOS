@@ -50,6 +50,7 @@ use crate::hibernate;
 use crate::host::{host_output, host_output_any};
 use crate::inventory::{observe, to_set, List, Machine};
 use crate::response;
+use crate::say::{and_list, counted, human_size, sentence, upper_first, Style};
 use crate::snapshot;
 use crate::state::{action_json, print_actions, Action, BAKED_BREWS, BAKED_CONFIG, BAKED_FLATPAKS};
 use anyhow::{bail, Result};
@@ -720,7 +721,7 @@ fn unit_states(units: &[&str]) -> BTreeMap<String, String> {
 }
 
 #[derive(Debug, PartialEq)]
-enum Grade {
+pub(crate) enum Grade {
     Ok,
     Warn,
     Fail,
@@ -1408,24 +1409,6 @@ fn meta_or_default(name: &str) -> (Group, String, String) {
     }
 }
 
-fn upper_first(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
-/// A sentence for people: capitalized, ending in punctuation.
-fn sentence(text: &str) -> String {
-    let text = text.trim().to_string();
-    if text.ends_with(['.', '!', '?', ':']) {
-        text
-    } else {
-        format!("{text}.")
-    }
-}
-
 /// An OnCalendar value as words: "daily" stays "daily", and anything
 /// else is quoted as the schedule it is.
 fn schedule_words(interval: &str) -> String {
@@ -1440,70 +1423,6 @@ fn schedule_words(interval: &str) -> String {
 fn driver_words(drivers: &[String]) -> String {
     let noun = if drivers.len() == 1 { "driver" } else { "drivers" };
     format!("{} {noun}", and_list(drivers))
-}
-
-/// df's "299G" as "299 GB".
-fn human_size(df: &str) -> String {
-    match df.char_indices().last() {
-        Some((at, unit @ ('K' | 'M' | 'G' | 'T' | 'P'))) if at > 0 => {
-            format!("{} {unit}B", &df[..at])
-        }
-        _ => df.to_string(),
-    }
-}
-
-/// "a", "a and b", "a, b and c".
-fn and_list<S: AsRef<str>>(items: &[S]) -> String {
-    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
-    match items.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.to_string(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// "1 problem", "2 problems".
-fn counted(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
-}
-
-/// Terminal styling for doctor's prose: on only when stdout is a
-/// terminal, and off when NO_COLOR is set or TERM is dumb. The basic
-/// sixteen colours, so the terminal's own theme decides the shades.
-#[derive(Clone, Copy)]
-struct Style {
-    color: bool,
-}
-
-impl Style {
-    fn for_stdout() -> Self {
-        use std::io::IsTerminal;
-        let color = std::io::stdout().is_terminal()
-            && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
-            && std::env::var("TERM").is_ok_and(|t| t != "dumb")
-            || std::env::var_os("TERM").is_none();
-        Style { color }
-    }
-
-    fn paint(self, code: &str, text: &str) -> String {
-        if self.color {
-            format!("\x1b[{code}m{text}\x1b[0m")
-        } else {
-            text.to_string()
-        }
-    }
-
-    fn grade(self, grade: &Grade) -> String {
-        match grade {
-            Grade::Ok => format!("{}  ", self.paint("32", "ok")),
-            Grade::Warn => self.paint("33", "warn"),
-            Grade::Fail => self.paint("1;31", "fail"),
-        }
-    }
 }
 
 /// The line that says how the computer is doing, coloured by the worst
