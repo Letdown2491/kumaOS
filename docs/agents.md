@@ -45,6 +45,8 @@ what would be replaced or removed:
 If a check fails, `ok` is false. `summary` counts the results. You always
 get one JSON response, even when there's a problem.
 
+Each check's `name` and `grade` are what to match on. `detail` and the fix's `why` are sentences written for people, and their wording can change in any release.
+
 Some checks need administrator access. **If kuma can't run a check, it
 gives a `warn`, not a `fail`.** The message usually says what it couldn't
 check, but it might tell you what it guessed instead. For example, it

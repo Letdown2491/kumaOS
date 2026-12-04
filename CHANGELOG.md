@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- **`kuma doctor` is easier to read.** It opens with how your computer is doing ("Everything looks good." or "1 thing needs attention."), shows each problem with the command that fixes it, then gives one line for each group of checks that's fine: System, Apps, Desktop, Security, Storage and Nostr. `kuma doctor --all` lists every check under its group. On a terminal, grades and fix commands are coloured; set `NO_COLOR` to turn that off.
+- **Every doctor message is rewritten in plain words.** "kuma-backup.timer active (daily)" now reads "Backups run daily". Scripts and agents that read `kuma doctor --json` should match on each check's `name` and `grade`, which haven't changed, not on its `detail` text, which has.
+
 ### Added
 
 - **`kuma doctor` checks your drives' health** ([#157](https://github.com/Letdown2491/kumaOS/issues/157)). It reads what udisks2 already knows about NVMe and SATA drives. It fails when a drive says it's about to fail, fails a self-test or runs out of spare blocks, and suggests backing up now. It warns about bad sectors, heavy wear or a drive that's too hot. Drives that can't report their health, such as a VM's disk or most USB enclosures, are noted, not graded.

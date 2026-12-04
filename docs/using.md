@@ -21,7 +21,7 @@ For a full checkup, run:
 $ kuma doctor
 ```
 
-If it finds a problem, it usually suggests a fix. It also checks that your drives are healthy, and tells you to back up right away if one says it's about to fail.
+It shows anything that needs attention first, with a command that fixes it, then one line for each part of your computer that's fine. To see every check, run `kuma doctor --all`. Doctor also checks that your drives are healthy, and tells you to back up right away if one says it's about to fail.
 
 ## Install an app
 
