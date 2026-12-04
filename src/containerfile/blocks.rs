@@ -1267,9 +1267,9 @@ install -d -m 0700 /var/cache/restic
 # cannot reach its repository right now, and neither is broken. Freshness
 # is what escalates a machine that stays in either state.
 probe=$(timeout 30 restic cat config 2>&1) || {
-    if printf '%s' "$probe" | grep -qiE 'does not exist|is there a repository'; then
+    if grep -qiE 'does not exist|is there a repository' <<<"$probe"; then
         echo "no repository at $RESTIC_REPOSITORY yet; seed it once with 'kuma backup --init'"
-    elif printf '%s' "$probe" | grep -qiE 'wrong password|decrypt'; then
+    elif grep -qiE 'wrong password|decrypt' <<<"$probe"; then
         # A credential that does not open the repository is a
         # misconfiguration, not a transient: the freshness net would
         # call it "stale" only after days, which is discovery at
@@ -2370,7 +2370,7 @@ end='# <<< kuma boot-health <<<'
 # happily.
 restore=""
 remount_rw() {
-    if [ -z "$restore" ] && findmnt -n -o OPTIONS /boot 2>/dev/null | grep -qw ro; then
+    if [ -z "$restore" ] && grep -qw ro < <(findmnt -n -o OPTIONS /boot 2>/dev/null); then
         mount -o remount,rw /boot
         restore="ro"
     fi

@@ -37,8 +37,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # v0.11.0, by digest for the reason the actionlint step gives.
-  SHELLCHECK: koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+  # v0.12.0, by digest for the reason the actionlint step gives.
+  SHELLCHECK: koalaman/shellcheck@sha256:f619045892a01fc24fca1f0e496db18fc4f8db6f71bd691d3042ad33bfac6514
   # The 2026-09-30 fedora-bootc float (44.20260930.0) broke every boot
   # stage at once: the composed tree's bootloader-update.service died
   # parsing the .bootc-aleph.json its own install writes. While that

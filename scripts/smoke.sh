@@ -666,7 +666,7 @@ smoke_image() {
     [ -f "$lock" ] || bad "no lock written beside $file"
     grep -q '^digest = "sha256:' "$lock" || bad "lock records no base digest"
     if grep -q '^base *=' "$file"; then
-        "$KUMA" --config "$file" generate | grep -qE '^FROM .+@sha256:' \
+        grep -qE '^FROM .+@sha256:' < <("$KUMA" --config "$file" generate) \
             || bad "builds would ignore the locked digest"
         ok "lock pins the base by digest"
 
@@ -693,7 +693,7 @@ smoke_image() {
         # Builds FROM it (a localhost/ tag never touches a registry) and
         # the lock's reference must be that tag, so a manifest change
         # reads as a moved reference.
-        "$KUMA" --config "$file" generate | grep -qE '^FROM localhost/kuma-base:m' \
+        grep -qE '^FROM localhost/kuma-base:m' < <("$KUMA" --config "$file" generate) \
             || bad "builds don't FROM the composed content tag"
         grep -q '^ref = "localhost/kuma-base:m' "$lock" \
             || bad "lock doesn't reference the composed base tag"
@@ -2239,7 +2239,7 @@ EOF
     # it on. Nothing before this stage has booted a disk whose user came
     # from the install interview rather than from a declaration.
     guest id "$user" >/dev/null || bad "$user does not exist on the installed machine"
-    guest id -nG "$user" | tr ' ' '\n' | grep -qx wheel || bad "$user is not in wheel"
+    grep -qx wheel < <(guest id -nG "$user" | tr ' ' '\n') || bad "$user is not in wheel"
     [ "$(guest hostnamectl hostname)" = smoketest ] || bad "hostname did not converge"
     ok "the installed account and hostname converged"
 
@@ -3284,7 +3284,7 @@ for key in ("lane", "running", "release", "status"):
 
         # Staged, or there is nothing to reboot into and a green reboot
         # below would mean nothing at all.
-        gsudo bootc status | grep -qiE '^  Staged|staged image' \
+        grep -qiE '^  Staged|staged image' < <(gsudo bootc status) \
             || bad "nothing staged after bootc upgrade; the origin may not have moved"
         ok "the newer image staged"
 
@@ -3648,7 +3648,7 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
     # machine's and the release's, decided the compiler's way. rpm
     # -q rather than a file probe: the delta's dnf ran at build
     # time, and "the package is in the image" is the claim.
-    gsudo "rpm -q cowsay" | grep -q cowsay ||
+    grep -q cowsay < <(gsudo "rpm -q cowsay") ||
         bad "the delta's package is not in the booted deployment"
     ok "the delta's package is installed"
     # #53's contract, converged for real on every arm whose N-1 can
@@ -3665,7 +3665,7 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
         case " $delta_groups " in
             *" wheel "*) bad "the delta's additional account landed in wheel; groups = [] said not to" ;;
         esac
-        gsudo "cat /etc/kuma/keys/deltauser" | grep -q "delta@kuma" ||
+        grep -q "delta@kuma" < <(gsudo "cat /etc/kuma/keys/deltauser") ||
             bad "the delta's additional account carries no key file"
         ok "the delta's additional account converged at first boot"
     else
@@ -3673,12 +3673,12 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
     fi
     local rebaked
     rebaked=$(gsudo "cat /usr/lib/kuma/kuma.toml")
-    printf '%s\n' "$rebaked" | grep -q cowsay ||
+    grep -q cowsay <<<"$rebaked" ||
         bad "the booted deployment's baked declaration is not the machine's"
-    printf '%s\n' "$rebaked" | grep -A1 '^\[nostr\]' | grep -q "enable = false" ||
+    grep -q "enable = false" < <(grep -A1 '^\[nostr\]' <<<"$rebaked") ||
         bad "the booted deployment's declaration does not carry the nostr disable"
     if [ $n1_accounts_ride -eq 1 ]; then
-        printf '%s\n' "$rebaked" | grep -q '^\[other_users.deltauser\]' ||
+        grep -q '^\[other_users.deltauser\]' <<<"$rebaked" ||
             bad "the re-baked declaration lost the additional account"
     fi
     ok "the declaration was re-baked onto the deployment"
@@ -3689,19 +3689,19 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-yes.json" "$want" ||
     # booted machine, where nothing applied one since the build — so
     # the disable takes the enable link the old image merged into /etc
     # with it, and the global is-enabled read is the flip itself.
-    gsudo "cat /usr/lib/systemd/user-preset/50-kuma-nostr.preset" |
-        grep -qx "disable kuma-nostrd.service" ||
+    grep -qx "disable kuma-nostrd.service" \
+        < <(gsudo "cat /usr/lib/systemd/user-preset/50-kuma-nostr.preset") ||
         bad "the delta's preset does not stand the nostr layer down"
-    gsudo "systemctl --global is-enabled kuma-nostrd.service || true" |
-        grep -qx "disabled" ||
+    grep -qx "disabled" \
+        < <(gsudo "systemctl --global is-enabled kuma-nostrd.service || true") ||
         bad "the nostr enablement did not converge through the delta (the preset converger did not flip it)"
     if [ -z "$target_ref" ]; then
         # The fabricated release's both-ways divergence, asserted in the
         # re-baked declaration too: the machine's kept package survived
         # the compile, the release's extra did not.
-        printf '%s\n' "$rebaked" | grep -q distrobox ||
+        grep -q distrobox <<<"$rebaked" ||
             bad "the re-baked declaration lost the package the machine's declaration keeps"
-        printf '%s\n' "$rebaked" | grep -q '"sl"' &&
+        grep -q '"sl"' <<<"$rebaked" &&
             bad "the re-baked declaration names the release's extra; the declaration wins"
         gsudo "rpm -q distrobox" >/dev/null ||
             bad "the upgrade dropped a package the machine declared all along (#142)"
@@ -3983,7 +3983,7 @@ assert not naked, "%d layers lost their zstd-chunked annotations" % len(naked)' 
     # to it. The staged image is read directly, so this needs no reboot.
     gsudo "sed -i -e '/^hostname = /d' -e '/^keymap = /d' -e '/^timezone = /d' -e '/^desktop = /a hostname = \"delta-drifted\"\nkeymap = \"de\"\ntimezone = \"Pacific/Auckland\"' /root/kuma.toml" ||
         bad "cannot customize the machine's declaration"
-    gsudo "grep -c -e '^hostname = \"delta-drifted\"' -e '^keymap = \"de\"' -e '^timezone = ' /root/kuma.toml" | grep -qx 3 ||
+    grep -qx 3 < <(gsudo "grep -c -e '^hostname = \"delta-drifted\"' -e '^keymap = \"de\"' -e '^timezone = ' /root/kuma.toml") ||
         bad "the machine's declaration did not take the customized settings"
     gsudo "sh -c 'env KUMA_RELEASE_REPO=10.0.2.2:$DELTA_PORT/kuma kuma upgrade --yes --json --config /root/kuma.toml 2>/tmp/kuma-upgrade.err'" \
         >"$dir/upgrade-setup.json" \
@@ -3998,18 +3998,18 @@ assert d["digest"] == sys.argv[2], d' "$dir/upgrade-setup.json" "$want" \
     # --no-hostname: podman shows a container its own /etc/hostname.
     local staged
     staged=$(gsudo "podman run --rm --network none --no-hostname --entrypoint sh localhost/kuma:latest -c 'cat /etc/hostname /etc/vconsole.conf; readlink /etc/localtime; lsinitrd -f etc/vconsole.conf /usr/lib/modules/*/initramfs.img; rpm -q cowsay distrobox; cat /usr/lib/kuma/user'") || true
-    printf '%s\n' "$staged" | grep -qx delta-drifted ||
+    grep -qx delta-drifted <<<"$staged" ||
         bad "the staged image does not carry the hostname"
     [ "$(printf '%s\n' "$staged" | grep -cx 'KEYMAP=de')" -eq 2 ] ||
         bad "the staged image does not carry the keymap in both /etc and the initramfs"
-    printf '%s\n' "$staged" | grep -q 'zoneinfo/Pacific/Auckland$' ||
+    grep -q 'zoneinfo/Pacific/Auckland$' <<<"$staged" ||
         bad "the staged image does not carry the timezone"
-    printf '%s\n' "$staged" | grep -q '^cowsay-[0-9]' ||
+    grep -q '^cowsay-[0-9]' <<<"$staged" ||
         bad "the staged image does not carry the declared package"
     if [ -z "$target_ref" ]; then
-        printf '%s\n' "$staged" | grep -q '^distrobox-[0-9]' ||
+        grep -q '^distrobox-[0-9]' <<<"$staged" ||
             bad "the staged image dropped a package the machine declared all along (#142)"
-        printf '%s\n' "$staged" | grep -q "KUMA_USER='smoketest'" ||
+        grep -q "KUMA_USER='smoketest'" <<<"$staged" ||
             bad "the staged image dropped the account the machine declared all along (#142)"
     fi
     ok "the customized setup is all in the staged image"
@@ -4228,7 +4228,7 @@ ENV
         # A backup copies a snapshot, so there has to be one. The timer
         # would take it within the hour; this stage has minutes.
         sudoq "systemctl start kuma-snapshot.service" || bad "snapshot service failed"
-        guest "ls /var/home/.snapshots | head -1" | grep -q . \
+        grep -q . < <(guest "ls /var/home/.snapshots | head -1") \
             || bad "no snapshot was taken, so there is nothing to copy"
         ok "a snapshot exists to copy from"
 
@@ -4276,22 +4276,22 @@ print(" ".join(c["grade"] for c in d["checks"] if c["name"]=="backup") or "absen
         # run: a declared timezone produces exactly one file, by `ln
         # -sfn`, which is neither a COPY nor a shell redirect and so
         # fell outside every check until then.
-        guest "readlink -f /etc/localtime" | grep -q 'Pacific/Auckland' \
+        grep -q 'Pacific/Auckland' < <(guest "readlink -f /etc/localtime") \
             || bad "the declared timezone never reached the installed machine"
         ok "a declared timezone reaches an installed machine"
     else
-        guest "cat ~/Documents/marker.txt" | grep -q 'the thing that must survive' \
+        grep -q 'the thing that must survive' < <(guest "cat ~/Documents/marker.txt") \
             || bad "the marker did not come back; console at $log"
         guest "test -s ~/Documents/bulk.bin" || bad "the bulk file did not come back"
-        guest "stat -c %U ~/Documents/marker.txt" | grep -qx "$user" \
+        grep -qx "$user" < <(guest "stat -c %U ~/Documents/marker.txt") \
             || bad "the restored file belongs to the wrong account"
         ok "the files came back, owned by the account that lost them"
 
         # The whole reason network_connections is a knob. Everything
         # else can be rebuilt from the declaration; this cannot be
         # rebuilt from anything.
-        sudoq "cat /etc/NetworkManager/system-connections/smoke.nmconnection" \
-            | grep -q smoke-wifi-secret \
+        grep -q smoke-wifi-secret \
+            < <(sudoq "cat /etc/NetworkManager/system-connections/smoke.nmconnection") \
             || bad "the network connection did not come back; a restore would cost every wifi password"
         ok "the wifi password came back too"
 
@@ -4541,7 +4541,7 @@ INSTALL
     value=$(printf '%s\n' "$out" | grep -o 'KUMA_ISOI_ORIGIN=[^ ]*' | tail -1 | cut -d= -f2)
     [ -n "$value" ] || bad "the installed machine's origin is not local storage, so it would not update like a local build"
     ok "the installed machine updates like a local build ($value)"
-    printf '%s\n' "$out" | grep -q 'KUMA_ISOI_CONSOLE=added' \
+    grep -q 'KUMA_ISOI_CONSOLE=added' <<<"$out" \
         || bad "could not add a serial console to the installed boot entry"
 
     # The installed disk alone, still with no network: the restored image
@@ -4862,9 +4862,9 @@ smoke_boot() {
     local nts
     nts=$(guest 'grep -c " nts" /etc/chrony.conf')
     [ "${nts:-0}" -ge 2 ] || bad "chrony has $nts NTS server lines; expected two"
-    guest 'chronyc -N sources' | grep -q cloudflare \
+    grep -q cloudflare < <(guest 'chronyc -N sources') \
         || bad "chrony's sources do not include the NTS vendor; the pool may be back"
-    guest 'chronyc -N sources' | grep -q netnod \
+    grep -q netnod < <(guest 'chronyc -N sources') \
         || bad "chrony's second NTS vendor is missing; one vendor's bad day is the machine's"
     guest '! grep -Eq "^pool" /etc/chrony.conf' \
         || bad "a pool line came back to chrony.conf; it outweighs the NTS servers"
@@ -5117,7 +5117,7 @@ PROBE
     # redirect is for.
     if refusal=$(guest 'cd && kuma run no-home -- /bin/true 2>&1'); then
         bad "kuma run from the home directory succeeded; the empty home is not guaranteed"
-    elif ! printf '%s' "$refusal" | grep -q "refuses to sandbox"; then
+    elif ! grep -q "refuses to sandbox" <<<"$refusal"; then
         # A failure that is not the refusal — "cannot start", a shell
         # error — must not stand for the contract. (A verb that cannot
         # exec at all fails the first assertion above, but it fails
@@ -5199,13 +5199,12 @@ PROBE
         # perform it: the old COSMIC arm once wrote initial_session into
         # a file its greeter did not read, and asserting the config
         # alone would have called that a pass.
-        guest cat /etc/greetd/config.toml \
-            | grep -q "user = \"$want_user\"" \
+        grep -q "user = \"$want_user\"" < <(guest cat /etc/greetd/config.toml) \
             || bad "no greetd initial_session names $want_user"
         ok "greetd is configured to autologin $want_user"
 
-        guest loginctl list-sessions --no-legend | awk '{print $3}' \
-            | grep -qx "$want_user" \
+        grep -qx "$want_user" \
+            < <(guest loginctl list-sessions --no-legend | awk '{print $3}') \
             || bad "$want_user has no session, so autologin did not happen"
         ok "autologin put $want_user in a session"
     elif grep -q '^desktop' "$file"; then
@@ -5222,7 +5221,7 @@ PROBE
     # binary and the baked-declaration fallback a machine with no working
     # copy depends on, which is what docs/agents.md promises.
     guest kuma --version >/dev/null || bad "the image ships no runnable kuma"
-    guest kuma generate | grep -q '^FROM ' \
+    grep -q '^FROM ' < <(guest kuma generate) \
         || bad "kuma on the machine cannot read its baked declaration"
     ok "the machine can run its own kuma"
 
@@ -5377,7 +5376,7 @@ fi
 
 for file in examples/*.toml; do
     name=$(basename "$file" .toml)
-    if [ ${#SELECTED[@]} -gt 0 ] && ! printf '%s\n' "${SELECTED[@]}" | grep -qx "$name"; then
+    if [ ${#SELECTED[@]} -gt 0 ] && ! grep -qx "$name" < <(printf '%s\n' "${SELECTED[@]}"); then
         continue
     fi
     tag="localhost/kuma-smoke-$name:latest"
