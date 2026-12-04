@@ -88,13 +88,15 @@ pub(crate) const KUMA_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Parser)]
 #[command(name = "kuma", version = VERSION, about = "Your system is one file.")]
 struct Cli {
-    /// Path to the kuma config file [default: ~/.config/kuma/kuma.toml,
-    /// else ./kuma.toml; when both exist the home one wins and says so]
+    /// Which kuma.toml to use [default: ~/.config/kuma/kuma.toml, else
+    /// ./kuma.toml; when both exist, the one in your home wins and kuma
+    /// says so]
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
-    /// Report as JSON. Put it before the command, or after one that
-    /// lists it. Commands that make a file or a stream have no report
+    /// Report as JSON, for scripts and agents. Put it before the command,
+    /// or after one that lists it. Commands that make a file or a stream
+    /// have no report
     #[arg(long)]
     json: bool,
 
@@ -113,43 +115,43 @@ struct Cli {
 enum Cmd {
     /// Write a kuma.toml to start from
     ///
-    /// On a kuma machine this is a copy of the declaration its image was
-    /// built from. It goes in the current directory, or wherever
+    /// On a kumaOS computer this is a copy of the kuma.toml its system
+    /// was built from. It goes in the current directory, or wherever
     /// `--config` says.
     Init {
         /// Overwrite an existing kuma.toml
         #[arg(long)]
         force: bool,
-        /// Use the generic starter even on a kuma machine
+        /// Use the generic starter, even on a kumaOS computer
         #[arg(long)]
         starter: bool,
     },
-    /// Print the Containerfile compiled from kuma.toml
+    /// Print the Containerfile kuma makes from kuma.toml
     Generate,
-    /// Build the system image locally with podman
+    /// Build your system from kuma.toml, on this computer
     Build {
-        /// Image tag to build
+        /// Name to give the built system
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Stage the built image for the next boot (a preview without --yes)
+    /// Start the system you built on the next restart (a preview without --yes)
     Switch {
-        /// Image tag to switch to
+        /// Name of the built system to switch to
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
-        /// Stage it. Asks for sudo, and applies when you reboot
+        /// Do it. Asks for sudo, and starts on the next restart
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Build a bootable disk from the image and boot it in QEMU
+    /// Try the system you built in a virtual machine
     Vm {
-        /// Image tag to make a disk from
+        /// Name of the built system to try
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
         /// Directory for the generated disk image
@@ -161,79 +163,77 @@ enum Cmd {
         /// Rebuild the disk image even if one already exists
         #[arg(long)]
         rebuild: bool,
-        /// Apply the built image to the RUNNING VM (bootc switch inside,
-        /// then reboot); /var (flatpaks, brew, homes) persists
+        /// Put a newer build on the virtual machine that's already running,
+        /// and restart it. Apps, Homebrew tools and home folders are kept
         #[arg(long, conflicts_with_all = ["no_run", "rebuild"])]
         apply: bool,
     },
-    /// Install kuma onto a disk, destroying everything on it
+    /// Install kumaOS onto a disk, erasing everything on it
     Install {
-        /// Disk to install onto. Everything on it is destroyed.
-        /// Omit it and kuma lists what it found and asks.
+        /// Disk to install onto. Everything on it is erased. Leave it out
+        /// and kuma lists the disks it found and asks.
         #[arg(long)]
         disk: Option<PathBuf>,
-        /// Image to install, and to fetch updates from afterwards.
-        /// Defaults to the image this installer media was built from when
-        /// that can be pulled, and to kuma's published image otherwise.
+        /// System image to install, and to get updates from afterwards.
+        /// Defaults to the one this installer was made from when it can be
+        /// downloaded, and to kumaOS's published one otherwise.
         #[arg(long)]
         image: Option<String>,
-        /// Where the installed machine fetches updates from, if that is
-        /// not the image being installed. For installing a local build
-        /// while tracking a published tag.
+        /// Where the installed computer gets updates from, if not from the
+        /// image being installed. Use it to install your own build but get
+        /// published releases afterwards.
         #[arg(long)]
         update_from: Option<String>,
-        /// Account to create on the installed machine's first boot
+        /// Account to create the first time the installed computer starts
         #[arg(long)]
         user: Option<String>,
         /// Groups for that account
         #[arg(long, default_value = "wheel")]
         groups: String,
-        /// Login shell for that account, e.g. fish. Must be a shell the
-        /// image installs; without it the account gets the system default.
+        /// Login shell for that account, such as fish. It has to be a shell
+        /// the system includes; without it, the account gets the default.
         #[arg(long)]
         shell: Option<String>,
-        /// Hostname for the installed machine
+        /// Name for the installed computer on the network
         #[arg(long)]
         hostname: Option<String>,
-        /// Encrypt the root partition. Asked for on a terminal when this
-        /// is left off; off when it is left off and nobody is there to
-        /// ask. The passphrase is read from stdin, before the account
-        /// password, never from a flag.
+        /// Encrypt the disk. Left off, kuma asks in a terminal, and doesn't
+        /// encrypt when nobody is there to ask. The passphrase is read from
+        /// standard input, before the account password, never from a flag.
         #[arg(long)]
         encrypt: bool,
-        /// Create a swapfile of this size so the machine can hibernate,
-        /// e.g. 16G. Asked for on a terminal when this is left off; no
-        /// swapfile when it is left off and nobody is there to ask.
-        /// `--swap none` declines without being asked.
+        /// Make a swap file of this size, such as 16G, so the computer can
+        /// hibernate. Left off, kuma asks in a terminal, and makes none
+        /// when nobody is there to ask. `--swap none` says no without asking.
         #[arg(long, value_name = "SIZE")]
         swap: Option<String>,
-        /// Size for the EFI system partition the firmware reads, e.g. 1G.
-        /// 600M when this is left off. Refused below 256M.
+        /// Size of the EFI system partition the firmware reads, such as 1G.
+        /// 600M when left off, and at least 256M.
         #[arg(long, value_name = "SIZE")]
         esp: Option<String>,
-        /// Size for /boot, which holds a kernel per deployment, e.g. 4G.
-        /// 2G when this is left off. Refused below 1G.
+        /// Size of /boot, which holds a kernel for each system kept, such
+        /// as 4G. 2G when left off, and at least 1G.
         #[arg(long, value_name = "SIZE")]
         boot: Option<String>,
-        /// Keyboard layout, e.g. us or de, for the disk passphrase, the
-        /// login screen and the desktop. Asked for on a terminal when
-        /// this is left off; the image's own when nobody is there to ask.
+        /// Keyboard layout, such as us or de, for the disk passphrase, the
+        /// login screen and the desktop. Left off, kuma asks in a terminal,
+        /// and uses the system's own when nobody is there to ask.
         #[arg(long, value_name = "LAYOUT")]
         keymap: Option<String>,
-        /// Time zone, e.g. Europe/Berlin. Asked for on a terminal when
-        /// this is left off; the image's own when nobody is there to ask.
+        /// Time zone, such as Europe/Berlin. Left off, kuma asks in a
+        /// terminal, and uses the system's own when nobody is there to ask.
         #[arg(long, value_name = "ZONE")]
         timezone: Option<String>,
-        /// Put this machine's home directory back from an offsite backup
-        /// on its first boot. Takes a file setting RESTIC_REPOSITORY and
-        /// the repository's credentials: the machine has no declaration
-        /// of its own yet, so the address comes from the file.
+        /// Bring your home folder back from an offsite backup the first time
+        /// the computer starts. Takes a file that sets RESTIC_REPOSITORY
+        /// and the repository's keys, because the new computer has no
+        /// kuma.toml of its own yet to say where the backup is.
         #[arg(long, value_name = "FILE")]
         restore: Option<PathBuf>,
-        /// Which computer's backup to restore, by its name, when more than
-        /// one backs up to that repository. Asked for on a terminal when
-        /// this is left off. Otherwise first boot uses the only one there,
-        /// or the one named like the new machine, or stops and says so.
+        /// Which computer's backup to restore, by name, when more than one
+        /// backs up to that repository. Left off, kuma asks in a terminal;
+        /// otherwise it uses the only one there, or the one with the new
+        /// computer's name, or stops and says so.
         #[arg(long, value_name = "NAME", requires = "restore")]
         restore_host: Option<String>,
         /// Install without a terminal to ask on. Without this, a script or
@@ -245,14 +245,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Build live installer media from the image
+    /// Make installer media (an ISO) from the system you built
     ///
-    /// The ISO boots to a session you can try, and `kuma install` there
-    /// installs the system, with no network if need be. A machine
-    /// installed from your own build updates like one built from its own
-    /// declaration.
+    /// The ISO starts a desktop you can try, and `kuma install` there
+    /// installs the system, even with no network. A computer installed
+    /// from your own build updates from its own kuma.toml.
     Iso {
-        /// Image tag to build the installer from
+        /// Name of the built system to make the installer from
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
         /// Directory for the generated ISO
@@ -263,23 +262,24 @@ enum Cmd {
         #[arg(long, hide = true)]
         live: bool,
     },
-    /// Rebuild your declaration on current Fedora packages
+    /// Build your system again with Fedora's newest packages
     ///
-    /// Without `--yes` this still builds, shows what changed, and stages
-    /// nothing. To move to a newer kumaOS release, use `kuma upgrade`.
+    /// Without `--yes` this still builds and shows what changed, but
+    /// keeps running the system you have. To move to a newer kumaOS
+    /// release, use `kuma upgrade`.
     Update {
-        /// Image tag to build and stage
+        /// Name to give the built system
         #[arg(long, default_value = DEFAULT_TAG)]
         tag: String,
-        /// Ask whether the locked base has moved, and change nothing.
-        /// One round-trip to the registry, or to Fedora's repos for a
-        /// composed base's kernel; no pull, no build.
+        /// Check whether there are newer packages, and change nothing.
+        /// Nothing is downloaded or built.
         // --tag too: a check builds nothing, so there is no image for a
         // tag to name, and silently ignoring one is how a flag comes to
         // mean nothing.
         #[arg(long, conflicts_with_all = ["yes", "tag"])]
         check: bool,
-        /// Stage the result. Asks for sudo, and applies when you reboot
+        /// Switch to the new build. Asks for sudo, and starts on the next
+        /// restart
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
@@ -288,57 +288,56 @@ enum Cmd {
     },
     /// Move to the newest kumaOS release (a preview without --yes)
     ///
-    /// A machine running the published image downloads the new one. A
-    /// machine running its own build adds its declaration to the new
-    /// release instead. To rebuild on current Fedora packages, use
+    /// A computer running the published system downloads the new one. A
+    /// computer running its own build builds its kuma.toml on the new
+    /// release instead. To build again with Fedora's newest packages, use
     /// `kuma update`.
     Upgrade {
-        /// Ask whether a newer release exists, and change nothing. One
-        /// registry metadata read via bootc; no pull, no build, no staging.
+        /// Check whether there's a newer release, and change nothing.
+        /// Nothing is downloaded or built.
         #[arg(long, conflicts_with_all = ["yes"])]
         check: bool,
-        /// Stage the release. Asks for sudo, and applies when you reboot
+        /// Do it. Asks for sudo, and starts on the next restart
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Go back to the previous deployment (a preview without --yes)
+    /// Go back to the previous system (a preview without --yes)
     Rollback {
-        /// Do it. Asks for sudo, and applies when you reboot
+        /// Do it. Asks for sudo, and starts on the next restart
         #[arg(long)]
         yes: bool,
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
-    /// Apply and update the declared flatpaks and brews now
+    /// Install and update kuma.toml's Flatpak apps and Homebrew tools now
     ///
-    /// This also runs at boot and once a day. It removes apps it
-    /// installed that are no longer declared. `kuma capture` keeps them.
+    /// This also runs at startup and once a day. It removes apps it
+    /// installed that kuma.toml no longer lists; `kuma capture` keeps them.
     Sync {
         /// Report the result as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
-        /// Print the brew formulae kuma applies, one per line, and
-        /// change nothing
+        /// Print the Homebrew tools kuma installs, one per line, and change
+        /// nothing
         #[arg(long, conflicts_with = "print_flatpaks")]
         print_brews: bool,
-        /// Print the flatpak app IDs kuma applies, one per line, and
-        /// change nothing
+        /// Print the Flatpak app IDs kuma installs, one per line, and change
+        /// nothing
         #[arg(long, conflicts_with = "print_brews")]
         print_flatpaks: bool,
     },
     /// Delete what builds leave behind
     ///
-    /// Removes untagged images, abandoned build containers, old composed
-    /// bases and the image left from building live media. It removes
-    /// every untagged image podman has, including ones kuma did not
-    /// build. On a kuma machine that includes root's images. It does not
-    /// ask first.
+    /// Removes unused images, abandoned build containers, old system
+    /// bases and the image left from making installer media. It removes
+    /// every unused (untagged) image podman has, including ones kuma
+    /// didn't build, and on kumaOS also root's. It doesn't ask first.
     Clean {
-        /// Report what was reclaimed as JSON (progress moves to stderr)
+        /// Report what was removed as JSON (progress moves to stderr)
         #[arg(long)]
         json: bool,
     },
@@ -353,8 +352,8 @@ enum Cmd {
     // per-invocation state, so there is no declaration key and nothing
     // for the state map to offer.
     Run {
-        /// How much the child can reach: `no-home` (empty home, network
-        /// up) or `airlock` (empty home, no network)
+        /// How much the command can reach: `no-home` (an empty home, with
+        /// network) or `airlock` (an empty home, no network)
         #[arg(value_enum)]
         mode: RunMode,
         /// The command and its arguments, after a `--`
@@ -381,13 +380,13 @@ enum Cmd {
         /// Package names, Flathub app IDs, or brew formulae
         #[arg(required = true)]
         names: Vec<String>,
-        /// Add to [packages].rpm (baked into the image)
+        /// Add to [packages].rpm (system packages, built into the system)
         #[arg(long)]
         rpm: bool,
-        /// Add to [packages].flatpak (Flathub system apps)
+        /// Add to [packages].flatpak (Flatpak apps from Flathub)
         #[arg(long)]
         flatpak: bool,
-        /// Add to [packages].brew (Homebrew formulae)
+        /// Add to [packages].brew (Homebrew tools)
         #[arg(long)]
         brew: bool,
         /// Report the result as JSON
@@ -396,14 +395,14 @@ enum Cmd {
     },
     /// Add what is already installed to kuma.toml (a preview without --yes)
     ///
-    /// Covers flatpaks, their permissions, and brew formulae. It changes
-    /// the file and never the machine.
+    /// Covers Flatpak apps, their permissions, and Homebrew tools. It
+    /// changes the file, never the computer.
     Capture {
-        /// Add only these. Without names it adds what the next sync
-        /// would remove, brews you installed yourself, and changed
-        /// permissions. A flatpak installed for one user must be named.
+        /// Add only these. Without names, it adds what the next sync would
+        /// remove, Homebrew tools you installed yourself, and changed
+        /// permissions. A Flatpak app installed for one user must be named.
         names: Vec<String>,
-        /// Actually write them into kuma.toml
+        /// Write them into kuma.toml
         #[arg(long)]
         yes: bool,
         /// Report the proposal or the result as JSON
@@ -419,60 +418,60 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Show how this machine differs from kuma.toml
+    /// Show how this computer differs from kuma.toml
     Diff {
-        /// Emit the drift as JSON
+        /// Report the differences as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Check this machine's health and suggest fixes
+    /// Check this computer's health and suggest fixes
     ///
     /// Run it with sudo for a full answer. Some checks need root, and
-    /// warn when they cannot look.
+    /// warn when they can't look.
     Doctor {
-        /// Emit the findings as JSON
+        /// Report the checks as JSON
         #[arg(long)]
         json: bool,
-        /// Emit a support report: the findings plus which kuma, which
-        /// image, and the declaration this machine was built from,
-        /// without password hashes or the values of apps' environment
-        /// variables. What to attach to a bug report. Read it first,
-        /// because it can still have private details.
+        /// Print a report to attach to a bug report: the checks, plus which
+        /// kuma, which system, and the kuma.toml this computer was built
+        /// from, without password hashes or apps' environment variables.
+        /// Read it first, because it can still have private details.
         #[arg(long)]
         report: bool,
-        /// List every check, grouped, instead of problems first and one
-        /// line for each group that is fine
+        /// List every check by group, instead of problems first and one
+        /// line for each group that's fine
         #[arg(long, conflicts_with_all = ["json", "report"])]
         all: bool,
     },
     /// Check kuma.toml for mistakes
     ///
-    /// Also says which declaration decides this machine's flatpaks and
-    /// brews.
+    /// Also says which kuma.toml decides this computer's Flatpak apps and
+    /// Homebrew tools.
     Check {
-        /// Emit the verdict as JSON
+        /// Report the result as JSON
         #[arg(long)]
         json: bool,
     },
-    /// List local snapshots, or restore a file or folder from one
+    /// List snapshots on this computer, or restore a file or folder from one
     Snapshot {
-        /// Restore this path (absolute, inside the snapshot target)
+        /// Restore this file or folder (its full path, inside the folder
+        /// snapshots are taken of)
         #[arg(long, value_name = "PATH")]
         restore: Option<String>,
-        /// Take it from this snapshot rather than the newest one holding it
+        /// Take it from this snapshot, not the newest one that has it
         #[arg(long, value_name = "ID", requires = "restore")]
         from: Option<String>,
-        /// Actually write the restore (default is a dry run)
+        /// Do the restore. Without this, kuma only shows what it would do
         #[arg(long, requires = "restore")]
         yes: bool,
-        /// Emit as JSON
+        /// Report as JSON
         #[arg(long)]
         json: bool,
     },
     /// Show the offsite backup, start it, or restore from it
     ///
-    /// Without options this shows the setup and the last backup, and
-    /// does not use the network. `--init`, `--list` and `--restore` need
+    /// Without options, this shows the setup and the last backup, and
+    /// doesn't use the network. `--init`, `--list` and `--restore` need
     /// sudo.
     Backup {
         /// Create the repository and make the first backup
@@ -481,36 +480,37 @@ enum Cmd {
         /// List the backups in the repository
         #[arg(long)]
         list: bool,
-        /// Restore this path (absolute, as it lives on the machine)
+        /// Restore this file or folder (its full path on this computer)
         #[arg(long, value_name = "PATH")]
         restore: Option<String>,
-        /// Take it from this backup rather than the newest one
+        /// Take it from this backup, not the newest one
         #[arg(long, value_name = "ID", requires = "restore")]
         from: Option<String>,
-        /// Actually write the restore (default is a dry run)
+        /// Do the restore. Without this, kuma only shows what it would do
         #[arg(long, requires = "restore")]
         yes: bool,
-        /// Emit as JSON
+        /// Report as JSON
         #[arg(long)]
         json: bool,
     },
     /// Set up hibernation, or repair it (a preview without --yes)
     ///
-    /// This makes a swapfile, sets the kernel arguments that resume from
-    /// it, and makes closing the lid suspend, then hibernate.
-    /// The installer asks the same question. This is for a machine that
-    /// is already running, and for repairing one whose swapfile and
-    /// kernel arguments have fallen out of step.
+    /// This makes a swap file, sets the kernel arguments that resume from
+    /// it, and makes closing the lid suspend, then hibernate. The
+    /// installer offers the same thing; this is for a computer that's
+    /// already installed, and for repairing one whose swap file and
+    /// kernel arguments no longer match.
     Hibernate {
-        /// Size of the swapfile, e.g. 16G. Defaults to the size of this
-        /// machine's memory, which is the most it can ever have to save.
+        /// Size of the swap file, such as 16G. Defaults to this computer's
+        /// memory, which is the most it can ever have to save.
         #[arg(long, value_name = "SIZE", conflicts_with = "off")]
         size: Option<String>,
-        /// Take it away again: swap off, the file deleted, the kernel
-        /// arguments removed
+        /// Remove hibernation: swap turned off, the file deleted, and the
+        /// kernel arguments removed
         #[arg(long)]
         off: bool,
-        /// Do it. Without this, print what would happen and change nothing.
+        /// Do it. Without this, kuma shows what it would do and changes
+        /// nothing.
         #[arg(long)]
         yes: bool,
         #[arg(long)]
@@ -523,33 +523,33 @@ enum Cmd {
     /// The hash is used only when the account is first created. It does
     /// not change the password of an account that exists.
     Passwd {
-        /// An account in [other_users]. Without it, the hash is for
-        /// [user].
+        /// An account in [other_users]. Without it, the hash is for the
+        /// [user] account.
         #[arg(value_name = "ACCOUNT")]
         account: Option<String>,
     },
     /// Set or show the keyboard layout
     ///
-    /// The disk passphrase prompt is part of the image, so this cannot
-    /// change its layout. For that, set `keymap` under [system] and run
-    /// `kuma update --yes`.
+    /// The disk passphrase prompt is part of the system itself, so this
+    /// can't change its layout. For that, set `keymap` under [system] in
+    /// kuma.toml and run `kuma update --yes`.
     Keymap {
         #[command(subcommand)]
         cmd: KeymapCmd,
     },
-    /// Install a development build of kuma on this machine
+    /// Install a development build of kuma on this computer
     ///
-    /// Copies a checkout's release binaries to ~/.local/bin and records
+    /// Copies a checkout's release programs to ~/.local/bin and records
     /// them in ~/.local/share/kuma/dev-install.json. If kuma itself was
-    /// one of them, the next `kuma update` or `kuma upgrade` after the
-    /// image reaches that version removes them. To check each program
-    /// kuma runs it with `--version`, so it takes only builds your
-    /// account made.
+    /// one of them, the first `kuma update` or `kuma upgrade` once the
+    /// system reaches that version removes them.
+    /// kuma runs each program with `--version` to check it, so it only
+    /// takes builds your own account made.
     Dev {
         #[command(subcommand)]
         cmd: DevCmd,
     },
-    /// Print shell completions (e.g. `kuma completions fish | source`)
+    /// Print shell completions (such as `kuma completions fish | source`)
     Completions {
         /// Shell to generate for
         shell: clap_complete::Shell,
@@ -606,7 +606,7 @@ enum RunMode {
 
 #[derive(Debug, Subcommand)]
 enum KeymapCmd {
-    /// Set the layout for niri, the login screen and the text consoles
+    /// Set the layout for the desktop, the login screen and text consoles
     ///
     /// Run it with sudo.
     Apply {
@@ -617,7 +617,7 @@ enum KeymapCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Show the layout each part of the machine uses
+    /// Show the layout each part of the computer uses
     Status {
         /// Report as JSON
         #[arg(long)]
@@ -627,11 +627,10 @@ enum KeymapCmd {
 
 #[derive(Debug, Subcommand)]
 enum DevCmd {
-    /// Copy a checkout's release binaries to ~/.local/bin
+    /// Copy a checkout's release programs to ~/.local/bin
     Install {
-        /// The checkouts to use (default: the current directory). Each
-        /// must have nothing uncommitted and be built from its latest
-        /// commit.
+        /// The checkouts to use (default: the current directory). Each must
+        /// have everything committed and be built from its latest commit.
         checkouts: Vec<std::path::PathBuf>,
         /// Report the result as JSON
         #[arg(long)]
