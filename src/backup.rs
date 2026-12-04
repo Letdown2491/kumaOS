@@ -15,7 +15,8 @@
 use crate::config::Config;
 use crate::host::{host_output, run_host, run_host_heard};
 use crate::response;
-use crate::state::{edit_action, print_actions, shell_quote, Action};
+use crate::say;
+use crate::state::{edit_action, shell_quote, Action};
 use anyhow::{bail, Result};
 use std::path::Path;
 
@@ -245,8 +246,8 @@ pub fn ambiguous_values(text: &str) -> Vec<String> {
 fn ready(config: &Config) -> Result<(String, String)> {
     if !config.backup.enable {
         bail!(
-            "[backup] is not enabled in this declaration. Add it, then \
-             `kuma build` and `kuma switch`."
+            "backups are off in kuma.toml. Add a [backup] section, then run \
+             kuma build and kuma switch."
         );
     }
     let secret = secret_path(config);
@@ -267,37 +268,34 @@ fn ready(config: &Config) -> Result<(String, String)> {
         // itself — so that case says run sudo instead of saying fix a
         // mode that is already right.
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => bail!(
-            "cannot read {secret}: {e}. The credential is 0600 root, which is \
-             correct — this verb is simply not running as root. Run it under \
-             `sudo kuma backup`, as the docs have it."
+            "couldn't read {secret}: {e}. Only root can read the backup password file, \
+             which is correct, so run this as sudo kuma backup."
         ),
         Err(e) => bail!(
-            "cannot read {secret}: {e}. A credential that exists but cannot be read \
-             is an authority error, not an absence — check the ownership and mode \
-             (0600 root) so this verb can vet what the timer and the sudo helper \
-             will export."
+            "couldn't read {secret}: {e}. The file exists, so check that root owns it \
+             with mode 0600; kuma has to read it to check what the backup timer will use."
         ),
     };
     if let Some(text) = text {
         let ambiguous = ambiguous_values(&text);
         if !ambiguous.is_empty() {
             bail!(
-                "{secret} sets {} with a value carrying a quote, a backslash, `$` or a \
-                 backtick. Three things read this file and they do not agree about such a \
-                 value: this verb, the backup timer, and the first-boot restore, so the \
-                 password one of them uses is not the password another one uses. Rewrite \
-                 the value as plain text. If the repository was created before kuma 0.17 \
-                 it was encrypted with the EXPANDED value, so change the password with \
-                 `restic passwd` first or the repository will not open.",
+                "{secret} sets {} to a value with a quote, a backslash, `$` or a backtick. \
+                 kuma backup, the backup timer and the first-boot restore read such values \
+                 differently, so they wouldn't agree on the password. Write the value as \
+                 plain text. If the repository was made before kuma 0.17, it was encrypted \
+                 with the expanded value, so change the password with restic passwd first, \
+                 or the repository won't open.",
                 ambiguous.join(", ")
             );
         }
     }
     if !Path::new(&secret).exists() {
         bail!(
-            "no credential at {secret}. The declaration names it; this machine has \
-             not been given it. Create it 0600 root with the repository's keys in \
-             it (RESTIC_PASSWORD, and the backend's own variables), then try again."
+            "there's no backup password file at {secret}. kuma.toml names it, but this \
+             computer doesn't have it yet. Create it, owned by root with mode 0600, with \
+             the repository's keys in it (RESTIC_PASSWORD and your storage's own \
+             variables), then try again."
         );
     }
     Ok((secret, config.backup.repo.clone()))
@@ -358,13 +356,13 @@ fn seed(config: &Config, json: bool) -> Result<()> {
     // asked for, and this is the verb that runs longest, so an agent
     // driving it is exactly who notices. Same bargain the mutating verbs
     // make: one document, or none of it.
-    let say = |line: &str| {
+    let tell = |line: &str| {
         if !json {
             println!("{line}");
         }
     };
 
-    say(&format!("Creating a repository at {repo}"));
+    tell(&format!("Creating a backup repository at {repo}..."));
     let mut said = String::new();
     if let Err(e) = run_host_heard(&restic_argv(&secret, &repo, &["init"]), &mut said) {
         if already_a_repository(&said) {
@@ -375,17 +373,20 @@ fn seed(config: &Config, json: bool) -> Result<()> {
                     .field("why", "the repository already exists")
                     .print(true, "");
             } else {
-                say(&format!("{repo} already holds a repository; nothing to seed."));
-                say("The timer copies the difference from here on. \
-                     `kuma backup --list` shows what is in it.");
+                tell(&format!(
+                    "{repo} already holds a backup repository, so there's no first copy to make."
+                ));
+                tell(
+                    "Each scheduled backup copies what changed. \
+                     kuma backup --list shows what's in it.",
+                );
             }
             return Ok(());
         }
         return Err(e);
     }
-    say("");
-    say("Now making the first copy. This is the whole of your data rather than");
-    say("the difference since yesterday, so it takes as long as it takes.");
+    tell("");
+    tell("Making the first copy. It copies all of your files, not just what changed, so it can take a while.");
     // The stamp is the verdict, not the exit status: the service unit
     // exits 0 on three not-ready states (no credential loaded, no
     // snapshot yet, repository unreachable — the probe's own
@@ -398,9 +399,9 @@ fn seed(config: &Config, json: bool) -> Result<()> {
     let seeded = std::fs::metadata(STAMP).ok().map(|m| m.modified().ok()) != stamp_before;
     if !seeded {
         bail!(
-            "the backup service started but completed no copy — no credential loaded, \
-             no snapshot yet, or the repository is unreachable. `kuma backup --list` \
-             and `kuma doctor` name which."
+            "the backup service ran but made no copy. The password file may not have \
+             loaded, there may be no snapshot yet, or the repository may be unreachable; \
+             kuma backup --list and kuma doctor say which."
         );
     }
     if json {
@@ -410,8 +411,8 @@ fn seed(config: &Config, json: bool) -> Result<()> {
             .field("stamp", STAMP)
             .print(true, "");
     } else {
-        say("");
-        say("Done. `kuma doctor` grades how fresh it stays from here.");
+        tell("");
+        tell("Done. kuma doctor warns you if backups stop happening.");
     }
     Ok(())
 }
@@ -437,25 +438,25 @@ fn status(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     if !config.backup.enable {
         actions.push(edit_action(
             config_path,
-            "add [backup] with a repo and a secret name, then kuma build and kuma switch",
+            "turn on backups with a [backup] section, then run kuma build and kuma switch",
         ));
     } else if !provisioned {
         actions.push(Action::new(
             "provision",
             provision_command(&secret),
-            "make the credential the declaration names, then put the repository's keys in it",
+            "makes the password file kuma.toml names; then put the repository's keys in it",
         ));
     } else if last.is_none() {
         actions.push(Action::new(
             "seed",
             "sudo kuma backup --init",
-            "make the first copy, deliberately, while plugged in",
+            "makes the first copy; best done while plugged in",
         ));
     } else {
         actions.push(Action::new(
             "list",
             "kuma backup --list",
-            "ask the repository what it is holding",
+            "shows the backups in the repository",
         ));
     }
 
@@ -476,26 +477,28 @@ fn status(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     }
 
     if !config.backup.enable {
-        println!("[backup] is not enabled in this declaration.");
-        print_actions(&actions);
+        println!("Backups are off in kuma.toml.");
+        println!();
+        print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
         return Ok(());
     }
-    println!("Repository  {}", config.backup.repo);
-    println!("Credential  {secret}{}", if provisioned { "" } else { "   (absent)" });
-    println!("Covers      {}", config.snapshots.target);
+    println!("Repository   {}", config.backup.repo);
+    println!("Password     {secret}{}", if provisioned { "" } else { " (missing)" });
     println!(
-        "            network connections {}",
+        "Backs up     {}, {}",
+        config.snapshots.target,
         if config.backup.network_connections {
-            "included"
+            "and network connections"
         } else {
-            "NOT included; a restore needs those passwords retyped"
+            "but not network connections, so their passwords need typing again after a restore"
         }
     );
     match &last {
-        Some(when) => println!("Last copy   {when}"),
-        None => println!("Last copy   never"),
+        Some(when) => println!("Last copy    {when}"),
+        None => println!("Last copy    never"),
     }
-    print_actions(&actions);
+    println!();
+    print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
     Ok(())
 }
 
@@ -519,17 +522,17 @@ fn list_snapshots(config: &Config, json: bool) -> Result<()> {
     let parsed: serde_json::Value = serde_json::from_str(&raw)?;
     let items = kept(&parsed);
     if items.is_empty() {
-        println!("{repo} holds no backups this declaration made.");
+        println!("{repo} has no backups from kuma yet.");
         return Ok(());
     }
-    println!("{} backups in {repo}", items.len());
+    println!("{} in {repo}:", say::counted(items.len(), "backup", "backups"));
     for copy in &items {
         println!("  {}  {}  {}", copy.id, copy.when, copy.host);
     }
     // Not an action: those run as they are, and this needs a path.
     println!(
-        "\n`sudo kuma backup --restore PATH` previews bringing a file or folder back \
-         from this computer's newest one."
+        "\nsudo kuma backup --restore PATH shows how a file or folder would come back \
+         from this computer's newest backup."
     );
     Ok(())
 }
@@ -581,8 +584,8 @@ fn newest_from(kept: Vec<Kept>, host: &str) -> Result<Kept> {
     let others: Vec<String> =
         newest.values().map(|k| format!("  {}  {}  {}", k.id, k.when, k.host)).collect();
     bail!(
-        "there is no backup from this computer ({host}). The newest from each other one:\n{}\n\
-         To restore from one of those, add --from and its ID. `sudo kuma backup --list` shows \
+        "there's no backup from this computer ({host}). The newest from each other computer:\n{}\n\
+         To restore from one of those, add --from and its ID. sudo kuma backup --list shows \
          them all.",
         others.join("\n")
     )
@@ -629,10 +632,10 @@ fn restore_path(
     // "provision a secret first" to somebody who typed a relative path
     // sends them to fix the wrong thing.
     if !Path::new(path).is_absolute() {
-        bail!("{path} is not an absolute path; name the file as it lives on the machine");
+        bail!("{path} isn't an absolute path; give the file's full path on this computer");
     }
     if Path::new(path).components().any(|c| c.as_os_str() == "..") {
-        bail!("{path} contains `..`; name the path without it");
+        bail!("{path} contains `..`; give the path without it");
     }
     // restic's `--include` value is a glob pattern, not a literal: a
     // path carrying `*`, `?` or `[` would match whatever the pattern
@@ -642,9 +645,8 @@ fn restore_path(
     // is refused the way the `..` walk is.
     if path.contains(['*', '?', '[']) {
         bail!(
-            "{path} carries a glob character (`*`, `?` or `[`); restic reads \
-               --include as a pattern and would restore whatever matches. \
-               Name the one path to restore."
+            "{path} has a glob character (`*`, `?` or `[`), and restic would restore \
+               everything that matches it. Give the one path to restore."
         );
     }
     let (secret, repo) = ready(config)?;
@@ -679,7 +681,7 @@ fn restore_path(
     } else {
         restic_argv_within(&secret, &repo, Some(60), &args)
     };
-    let write = || Action::new("write", restore_command(path, snapshot), "actually write it back");
+    let write = || Action::new("write", restore_command(path, snapshot), "restores it for real");
 
     if json {
         let mut document = response::Response::new()
@@ -701,19 +703,19 @@ fn restore_path(
         // "would" because it means it; saying "would" while writing is
         // how somebody reads a finished restore as a preview.
         println!(
-            "Restoring {path} from {described}{}",
-            if live { ", replacing the copy that is there" } else { "" }
+            "Restoring {path} from {described}{}...",
+            if live { ", replacing the copy that's there" } else { "" }
         );
     } else if live {
-        println!("{path} exists and would be replaced by the copy in {described} (dry run)");
+        println!("kuma would replace {path} with the copy in backup {described}. Here's what restic would do:");
     } else {
-        println!("{path} would be restored from {described} (dry run)");
+        println!("kuma would restore {path} from backup {described}. Here's what restic would do:");
     }
 
     run_host(&argv)?;
     if !yes {
         println!();
-        print_actions(&[write()]);
+        print!("{}", say::next("Next", &[write()], say::Style::for_stdout()));
     }
     Ok(())
 }
@@ -985,7 +987,7 @@ mod tests {
     fn an_unprovisioned_machine_is_told_what_is_missing() {
         let off = config("schema_version = 1\n");
         let err = ready(&off).unwrap_err().to_string();
-        assert!(err.contains("[backup] is not enabled"), "{err}");
+        assert!(err.contains("backups are off"), "{err}");
 
         let on = config(
             "schema_version = 1\n[snapshots]\nenable = true\n\

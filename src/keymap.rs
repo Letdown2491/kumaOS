@@ -34,7 +34,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::host::{note, run_host};
-use crate::state::{action_json, print_actions, Action, BAKED_CONFIG};
+use crate::say;
+use crate::state::{action_json, Action, BAKED_CONFIG};
 
 /// The stanza file: the session include and the greeter wrapper's
 /// append both read it, so one write moves both layers.
@@ -418,8 +419,8 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
     // next start to assemble a broken config from.
     write_stanza_file(Path::new(KEYMAP_KDL), layout)?;
     note(&format!(
-        "{KEYMAP_KDL}: the session and greeter layer written; the session reloads as \
-         niri notices the file, the greeter on its next start"
+        "Set the desktop to {layout:?} in {KEYMAP_KDL}; the desktop picks it up right away, \
+         and the login screen the next time it starts"
     ));
 
     // The TTY layer: systemd validates the name and applies it to the
@@ -427,11 +428,11 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
     // rather than shipping a keyboard nobody can type on.
     run_host(&["localectl", "set-keymap", layout]).with_context(|| {
         format!(
-            "localectl set-keymap {layout} failed: the TTY layer did not move (needs \
-             root, and the name has to be in `localectl list-keymaps`)"
+            "localectl set-keymap {layout} failed, so text consoles didn't change (it \
+             needs root, and the name has to be in localectl list-keymaps)"
         )
     })?;
-    note(&format!("localectl set-keymap: text consoles now use {layout:?}"));
+    note(&format!("Text consoles now use {layout:?}"));
 
     // The boot layer, read back now that the write landed: the include
     // tells the caller whether this image's session could follow at
@@ -441,18 +442,17 @@ pub(crate) fn apply(layout: &str, json: bool) -> Result<()> {
     let layers = Layers::read();
     if !layers.wired {
         note(
-            "this system is too old to change the desktop and login screen's keyboard layout \
+            "This system is too old to change the desktop and login screen's keyboard layout \
              right away. A newer system will use the layout you chose",
         );
     }
     match &layers.boot {
         Some(boot) => note(&format!(
-            "the disk passphrase prompt stays on {boot:?}, set when this machine was installed"
+            "The disk passphrase prompt stays on {boot:?}, set when this computer was installed"
         )),
         None => note(
-            "the initramfs (the LUKS passphrase prompt) is image content: set \
-             [system].keymap in kuma.toml and run `kuma update` to move it. A runtime \
-             apply never can",
+            "The disk passphrase prompt is part of the system itself, so this can't change it. \
+             Set [system].keymap in kuma.toml and run kuma update to change it",
         ),
     }
 
@@ -497,24 +497,27 @@ pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
         );
         return Ok(());
     }
-    let say = |label: &str, value: &Option<String>| match value {
-        Some(km) => println!("{label}: {km}"),
-        None => println!("{label}: (default)"),
-    };
-    say(&format!("session and greeter ({KEYMAP_KDL})"), &layers.chosen);
-    say(&format!("TTYs ({VCONSOLE_CONF})"), &layers.vconsole);
-    say("image's baked [system].keymap", &layers.baked);
+    let shown = |value: &Option<String>| value.clone().unwrap_or_else(|| "the default".into());
+    println!("Desktop and login screen   {}", shown(&layers.chosen));
+    println!("Text consoles              {}", shown(&layers.vconsole));
+    println!("Disk passphrase prompt     {}", prompt_line(&layers));
+    println!("kuma.toml's choice         {}", shown(&layers.baked));
     if !layers.wired {
         println!(
-            "this image's session config predates the keymap include: the stanza reaches \
-             only the TTYs"
+            "\nThis system is too old for the desktop to follow {KEYMAP_KDL}, so changing \
+             the layout only reaches text consoles."
         );
     }
-    println!("{}", prompt_line(&layers));
-    for drift in &drifts {
-        println!("drift: {}", drift.detail);
+    if !drifts.is_empty() {
+        println!();
+        for drift in &drifts {
+            println!("{}.", drift.detail);
+        }
     }
-    print_actions(&actions);
+    if !actions.is_empty() {
+        println!();
+        print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
+    }
     Ok(())
 }
 
@@ -525,9 +528,9 @@ pub(crate) fn status(config_path: &Path, json: bool) -> Result<()> {
 /// this line only reports.
 fn prompt_line(layers: &Layers) -> String {
     match (&layers.boot, &layers.baked) {
-        (Some(boot), _) => format!("disk passphrase prompt: {boot} (set when this was installed)"),
-        (None, Some(baked)) => format!("disk passphrase prompt: {baked} (from the image)"),
-        (None, None) => "disk passphrase prompt: (default)".to_string(),
+        (Some(boot), _) => format!("{boot} (set when this computer was installed)"),
+        (None, Some(baked)) => format!("{baked} (from kuma.toml)"),
+        (None, None) => "the default".to_string(),
     }
 }
 
@@ -547,14 +550,11 @@ mod tests {
         // The common case: no boot override, so the image's layout. It
         // once said "still uses the old layout" here, on machines where
         // every layer agreed.
-        assert_eq!(
-            prompt_line(&layers(None, Some("us"))),
-            "disk passphrase prompt: us (from the image)"
-        );
-        assert_eq!(prompt_line(&layers(None, None)), "disk passphrase prompt: (default)");
+        assert_eq!(prompt_line(&layers(None, Some("us"))), "us (from kuma.toml)");
+        assert_eq!(prompt_line(&layers(None, None)), "the default");
         assert_eq!(
             prompt_line(&layers(Some("de"), Some("us"))),
-            "disk passphrase prompt: de (set when this was installed)"
+            "de (set when this computer was installed)"
         );
         assert!(layers(None, Some("us")).drifts().is_empty());
     }

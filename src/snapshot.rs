@@ -16,7 +16,8 @@
 use crate::config::Config;
 use crate::host::run_host;
 use crate::response;
-use crate::state::{edit_action, print_actions, Action};
+use crate::say;
+use crate::state::{edit_action, Action};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
@@ -87,25 +88,25 @@ fn relative_to_target(config: &Config, path: &str) -> Result<PathBuf> {
     let path = Path::new(path);
     if !path.is_absolute() {
         bail!(
-            "{} is not an absolute path; name the file as it lives on the machine, \
-             e.g. {}/you/notes.md",
+            "{} isn't an absolute path; give the file's full path on this computer, \
+             such as {}/you/notes.md",
             path.display(),
             target.display()
         );
     }
     if path.components().any(|c| c.as_os_str() == "..") {
-        bail!("{} contains `..`; name the path without it", path.display());
+        bail!("{} contains `..`; give the path without it", path.display());
     }
     let relative = path.strip_prefix(target).map_err(|_| {
         anyhow::anyhow!(
-            "{} is outside {}, which is the only subvolume this declaration snapshots",
+            "{} is outside {}, which is the only folder kuma.toml takes snapshots of",
             path.display(),
             target.display()
         )
     })?;
     if relative.as_os_str().is_empty() {
         bail!(
-            "{} is the subvolume itself; restore a path inside it, not the whole thing",
+            "{} is the whole snapshotted folder; restore a file or folder inside it",
             target.display()
         );
     }
@@ -140,13 +141,13 @@ fn list(
         // No verb writes this table, so it is an edit by hand.
         actions.push(edit_action(
             config_path,
-            "add [snapshots] enable = true, then kuma build and kuma switch",
+            "turn on snapshots with [snapshots] enable = true, then run kuma build and kuma switch",
         ));
     } else {
         actions.push(Action::new(
             "take",
             "sudo systemctl start kuma-snapshot.service",
-            "take one now instead of waiting for the timer",
+            "takes one now instead of waiting for the next scheduled one",
         ));
     }
 
@@ -169,7 +170,7 @@ fn list(
     }
 
     if !config.snapshots.enable {
-        println!("[snapshots] is not enabled in this declaration.");
+        println!("Snapshots are off in kuma.toml.");
     } else if ids.is_empty() {
         // An enabled declaration with an empty store is the normal state
         // between switching and the first timer tick, and it is also what
@@ -179,27 +180,30 @@ fn list(
         // like the first: `kuma doctor` grades the target directly.
         println!("No snapshots yet in {}.", store.display());
         println!(
-            "The timer takes the first one on its next run. If it does not, ask \
-             `kuma doctor`: a {} that isn't a btrfs subvolume is skipped entirely, \
-             and doctor is what checks.",
+            "The first one is taken on the next scheduled run. If it isn't, kuma doctor \
+             says why: snapshots are skipped when {} isn't a btrfs subvolume.",
             config.snapshots.target
         );
     } else {
-        println!("{} snapshots of {}", ids.len(), config.snapshots.target);
+        println!(
+            "{} of {}:",
+            say::counted(ids.len(), "snapshot", "snapshots"),
+            config.snapshots.target
+        );
         for (i, id) in ids.iter().enumerate() {
             let tag = if i == 0 { "  (newest)" } else { "" };
             println!("  {}  {}{tag}", id, humanize(id));
         }
         println!(
-            "\nKeeping the newest {} plus one a day for {} further days.",
+            "\nkuma keeps the newest {}, plus one a day for {} more days.",
             config.snapshots.keep_recent, config.snapshots.keep_daily
         );
         // Not an action: those run as they are, and this needs a path.
-        println!("`kuma snapshot --restore PATH` previews bringing a file or folder back.");
+        println!("kuma snapshot --restore PATH shows how a file or folder would come back.");
     }
     if !actions.is_empty() {
         println!();
-        print_actions(&actions);
+        print!("{}", say::next("Next", &actions, say::Style::for_stdout()));
     }
     Ok(())
 }
@@ -216,11 +220,14 @@ fn restore_path(
 ) -> Result<()> {
     let relative = relative_to_target(config, path)?;
     if ids.is_empty() {
-        bail!("no snapshots in {} to restore from (run `kuma snapshot` for why)", store.display());
+        bail!(
+            "there are no snapshots in {} to restore from; kuma snapshot says why",
+            store.display()
+        );
     }
     if let Some(id) = from {
         if !ids.iter().any(|known| known == id) {
-            bail!("no snapshot {id:?}; `kuma snapshot` lists the ones this machine has");
+            bail!("there's no snapshot {id:?}; kuma snapshot lists the ones this computer has");
         }
     }
 
@@ -236,8 +243,11 @@ fn restore_path(
         .find_map(|id| source_in(store, id, &relative).map(|source| ((*id).clone(), source)));
     let Some((id, source)) = found else {
         match from {
-            Some(id) => bail!("{path} is not in snapshot {id}"),
-            None => bail!("{path} is in none of the {} snapshots on this machine", ids.len()),
+            Some(id) => bail!("{path} isn't in snapshot {id}"),
+            None => bail!(
+                "{path} isn't in any of the {} on this computer",
+                say::counted(ids.len(), "snapshot", "snapshots")
+            ),
         }
     };
 
@@ -248,9 +258,9 @@ fn restore_path(
             "restore",
             restore_command(path, &id),
             if overwrites {
-                "do it: the copy on the machine now is replaced and not kept"
+                "restores it; the current copy is replaced and not kept"
             } else {
-                "do it: write the file back where it was"
+                "puts it back where it was"
             },
         )
     });
@@ -278,21 +288,24 @@ fn restore_path(
         document.print(true, "");
         return Ok(());
     } else {
-        println!("{path}");
-        println!("  from  {} ({})", id, humanize(&id));
+        let verb = if yes { "Restoring" } else { "kuma would restore" };
+        println!("{verb} {path} from the snapshot taken {} ({id}).", humanize(&id));
         if overwrites {
-            println!("  note  a copy exists on the machine now and this replaces it");
+            println!("It replaces the copy that's on this computer now.");
         }
     }
 
     if !yes {
         println!();
-        print_actions(&action.into_iter().collect::<Vec<_>>());
+        print!(
+            "{}",
+            say::next("Next", &action.into_iter().collect::<Vec<_>>(), say::Style::for_stdout())
+        );
         return Ok(());
     }
 
     copy_back(&source, &destination)?;
-    println!("\nRestored {path}.");
+    println!("Done.");
     Ok(())
 }
 
