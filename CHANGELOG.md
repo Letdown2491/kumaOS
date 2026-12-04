@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v45.11.0 (2026-12-04)
+
+kuma speaks in plain words, `kuma doctor` checks your drives and firmware, and the desktop's Kuma Updates panel reads kuma's JSON instead of its sentences.
+
+**Before you update:**
+
+- **Scripts that read kuma's sentences should read its JSON instead.** Every message is reworded. With `--json`, match on keys, `state`, each action's `rel` and `cmd`, and each doctor check's `name` and `grade`. Progress messages on stderr are now `{"progress": "..."}` lines. The image's kumaUI 0.14.0 already reads kuma this way.
+
 ### Changed
 
 - **With `--json`, kuma's progress messages on stderr are JSON lines.** Each one reads `{"progress": "..."}`, so a program can tell kuma's steps from podman's and bootc's output without matching sentences, which changed in this release ([#158](https://github.com/Letdown2491/kumaOS/issues/158)). Without `--json`, nothing changes.
