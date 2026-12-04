@@ -328,8 +328,11 @@ fn adopt_daemon(receipt: &Receipt) -> Result<Option<String>> {
     if !receipt.binaries.iter().any(|b| b.name == "kuma-nostrd") {
         return Ok(None);
     }
+    // Only the exit code is the answer; the unit's text would print
+    // in the middle of dev install's report.
     let unit = Command::new("systemctl")
         .args(["--user", "cat", DAEMON_UNIT])
+        .stdout(std::process::Stdio::null())
         .status()
         .with_context(|| format!("cannot ask systemd about {DAEMON_UNIT}"))?;
     if !unit.success() {

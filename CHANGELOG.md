@@ -26,6 +26,7 @@ kuma speaks in plain words, `kuma doctor` checks your drives and firmware, and t
 
 ### Fixed
 
+- **`kuma dev install` no longer prints the Nostr signer's unit file** before its report.
 - **Previewing an upgrade no longer removes a developer install.** `kuma upgrade` without `--yes`, and `kuma update` without `--yes`, deleted a developer install once the system had reached its version. Only `--yes` removes it now.
 - **`kuma diff` no longer says "No drift" under a list of apps kuma.toml doesn't have.** When apps or tools are installed outside kuma.toml, it now says everything in kuma.toml is in place and that another computer built from it won't have the ones listed.
 - **`kuma keymap status` no longer says the disk password prompt "still uses the old layout"** on computers where every layout matches. It now says which layout the prompt uses.
