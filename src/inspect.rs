@@ -838,7 +838,7 @@ fn booted_kuma_machine() -> bool {
     Path::new("/usr/lib/kuma").is_dir() && Path::new("/run/ostree-booted").exists()
 }
 
-pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
+pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Result<()> {
     // Started first and collected last. These two podman calls were
     // ~60% of a doctor run and nothing else here waits on them, so they
     // run alongside everything that follows instead of after it.
@@ -1092,27 +1092,11 @@ pub fn doctor(json: bool, as_report: bool, config_path: &Path) -> Result<()> {
             );
         }
     } else {
-        for f in &findings {
-            let mark = match f.grade {
-                Grade::Ok => "ok  ",
-                Grade::Warn => "warn",
-                Grade::Fail => "FAIL",
-            };
-            println!("{mark}  {}: {}", f.name, f.detail);
-            if let Some(fix) = &f.fix {
-                println!("      → {}   {}", fix.cmd, fix.why);
-            }
-        }
-        println!();
-        match (fails, warns) {
-            (0, 0) => println!("All checks passed."),
-            (0, _) => println!("{warns} warning(s)."),
-            _ => {}
-        }
+        print!("{}", render_doctor(&findings, all, Style::for_stdout()));
         // Non-zero exit on failed checks either way; in prose the
         // summary rides the error, because stdout here is for people.
         if fails > 0 {
-            bail!("{fails} check(s) failed, {warns} warning(s)");
+            bail!("{}", counted(fails, "check failed", "checks failed"));
         }
     }
     Ok(())
@@ -1288,6 +1272,261 @@ fn os_release_fields() -> BTreeMap<String, String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The groups doctor's prose output sorts its checks into, in the order
+/// it prints them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    System,
+    Apps,
+    Desktop,
+    Security,
+    Storage,
+    Nostr,
+    Developer,
+}
+
+impl Group {
+    const ALL: [Group; 7] = [
+        Group::System,
+        Group::Apps,
+        Group::Desktop,
+        Group::Security,
+        Group::Storage,
+        Group::Nostr,
+        Group::Developer,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Group::System => "System",
+            Group::Apps => "Apps",
+            Group::Desktop => "Desktop",
+            Group::Security => "Security",
+            Group::Storage => "Storage",
+            Group::Nostr => "Nostr",
+            Group::Developer => "Developer",
+        }
+    }
+}
+
+/// Where a check goes in the prose output: its group, the title a
+/// problem is shown under, and the word its group's summary line uses
+/// for it. Keyed by the check's name, which `--json` and `--report`
+/// carry unchanged: agents and the smoke read those names, so this is
+/// the only place a check's wording for people is chosen.
+fn check_meta(name: &str) -> Option<(Group, &'static str, &'static str)> {
+    use Group::*;
+    Some(match name {
+        "deployment" => (System, "Your system", "rollback"),
+        "release" => (System, "kumaOS release", "updates"),
+        "units" => (System, "System services", "services"),
+        "user units" => (System, "Your services", "services"),
+        "enablement" => (System, "Enabled services", "services"),
+        "user" => (System, "Your account", "accounts"),
+        "accounts" => (System, "Accounts", "accounts"),
+        "etc" => (System, "Settings in /etc", "/etc"),
+        "install" => (System, "Install record", "install record"),
+        "boot health" => (System, "Boot health", "boot checks"),
+        "boot menu" => (System, "Boot menu", "boot checks"),
+        "hibernate" => (System, "Hibernation", "power"),
+        "lid" => (System, "Lid", "power"),
+        "kuma" => (System, "kumaOS", "kumaOS"),
+        "live media" => (System, "Live media", "live media"),
+        "flatpak sync" => (Apps, "Flatpak apps", "Flatpak"),
+        "flathub" => (Apps, "Flathub", "Flatpak"),
+        "flatpak overrides" => (Apps, "Flatpak permissions", "Flatpak"),
+        "brew sync" => (Apps, "Homebrew tools", "Homebrew"),
+        "convergence" => (Apps, "App syncing", "syncing"),
+        "defaults" => (Apps, "Default apps", "default apps"),
+        "shell" => (Desktop, "Desktop shell", "shell"),
+        "idle lock" => (Desktop, "Screen lock", "screen lock"),
+        "niri config" => (Desktop, "niri settings", "niri"),
+        "keymap" => (Desktop, "Keyboard layout", "keyboard"),
+        "gpu" => (Desktop, "Graphics", "graphics"),
+        "encryption" => (Security, "Disk encryption", "encryption"),
+        "signatures" => (Security, "Update signatures", "update signatures"),
+        "faillock" => (Security, "Password limits", "passwords"),
+        "oo7" => (Security, "Password storage", "passwords"),
+        "drive health" => (Storage, "Drive health", "drive health"),
+        "disk" => (Storage, "Free space", "free space"),
+        "storage" => (Storage, "Build leftovers", "build leftovers"),
+        "snapshots" => (Storage, "Snapshots", "snapshots"),
+        "backup" => (Storage, "Backups", "backups"),
+        "nostr" => (Nostr, "Nostr", "signer and relays"),
+        "dev install" => (Developer, "Developer install", "developer install"),
+        "cargo bin" => (Developer, "Programs in ~/.cargo/bin", "~/.cargo/bin"),
+        _ => return None,
+    })
+}
+
+/// A check doctor has no entry for still prints, under System with its
+/// own name, so a new check can't vanish from the output.
+fn meta_or_default(name: &str) -> (Group, String, String) {
+    match check_meta(name) {
+        Some((group, title, topic)) => (group, title.to_string(), topic.to_string()),
+        None => (Group::System, upper_first(name), name.to_string()),
+    }
+}
+
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A sentence for people: capitalized, ending in punctuation.
+fn sentence(text: &str) -> String {
+    let text = upper_first(text.trim());
+    if text.ends_with(['.', '!', '?', ':']) {
+        text
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// "1 problem", "2 problems".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// Terminal styling for doctor's prose: on only when stdout is a
+/// terminal, and off when NO_COLOR is set or TERM is dumb. The basic
+/// sixteen colours, so the terminal's own theme decides the shades.
+#[derive(Clone, Copy)]
+struct Style {
+    color: bool,
+}
+
+impl Style {
+    fn for_stdout() -> Self {
+        use std::io::IsTerminal;
+        let color = std::io::stdout().is_terminal()
+            && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+            && std::env::var("TERM").is_ok_and(|t| t != "dumb")
+            || std::env::var_os("TERM").is_none();
+        Style { color }
+    }
+
+    fn paint(self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+
+    fn grade(self, grade: &Grade) -> String {
+        match grade {
+            Grade::Ok => format!("{}  ", self.paint("32", "ok")),
+            Grade::Warn => self.paint("33", "warn"),
+            Grade::Fail => self.paint("1;31", "fail"),
+        }
+    }
+}
+
+/// The line that says how the computer is doing, coloured by the worst
+/// grade.
+fn doctor_headline(fails: usize, warns: usize, style: Style) -> String {
+    let needs = |n: usize| {
+        if n == 1 {
+            "1 thing that needs attention".to_string()
+        } else {
+            format!("{n} things that need attention")
+        }
+    };
+    match (fails, warns) {
+        (0, 0) => style.paint("32", "Everything looks good."),
+        (0, 1) => style.paint("33", "1 thing needs attention."),
+        (0, w) => style.paint("33", &format!("{w} things need attention.")),
+        (f, 0) => style.paint("1;31", &format!("{}.", counted(f, "problem", "problems"))),
+        (f, w) => {
+            style.paint("1;31", &format!("{} and {}.", counted(f, "problem", "problems"), needs(w)))
+        }
+    }
+}
+
+/// A fix, as two lines under a problem: the command, then why.
+fn render_fix(out: &mut String, fix: &Action, indent: &str, style: Style) {
+    out.push_str(&format!("{indent}Fix: {}\n", style.paint("1", &fix.cmd)));
+    out.push_str(&format!("{indent}     {}\n", sentence(&fix.why)));
+}
+
+/// doctor's prose. By default problems come first, each in full, then
+/// one line for each group with nothing wrong. `all` lists every check
+/// under its group instead.
+fn render_doctor(findings: &[Finding], all: bool, style: Style) -> String {
+    let fails = findings.iter().filter(|f| matches!(f.grade, Grade::Fail)).count();
+    let warns = findings.iter().filter(|f| matches!(f.grade, Grade::Warn)).count();
+    let mut out = format!("{}\n\n", doctor_headline(fails, warns, style));
+    let grouped =
+        |group: Group| findings.iter().filter(move |f| meta_or_default(&f.name).0 == group);
+    if all {
+        for group in Group::ALL {
+            if grouped(group).next().is_none() {
+                continue;
+            }
+            out.push_str(&format!("{}\n", style.paint("1", group.title())));
+            for f in grouped(group) {
+                out.push_str(&format!("  {}  {}\n", style.grade(&f.grade), upper_first(&f.detail)));
+                if let Some(fix) = &f.fix {
+                    render_fix(&mut out, fix, "        ", style);
+                }
+            }
+            out.push('\n');
+        }
+        return out;
+    }
+    // Problems first, worst first, then in group order.
+    let mut problems: Vec<&Finding> =
+        findings.iter().filter(|f| !matches!(f.grade, Grade::Ok)).collect();
+    problems.sort_by_key(|f| (!matches!(f.grade, Grade::Fail), meta_or_default(&f.name).0));
+    for f in &problems {
+        let (_, title, _) = meta_or_default(&f.name);
+        out.push_str(&format!("{}  {title}\n", style.grade(&f.grade)));
+        out.push_str(&format!("      {}\n", sentence(&f.detail)));
+        if let Some(fix) = &f.fix {
+            render_fix(&mut out, fix, "      ", style);
+        }
+        out.push('\n');
+    }
+    // A group with a problem is shown by its problem; the rest get one
+    // line naming what was checked.
+    let width = Group::ALL.iter().map(|g| g.title().len()).max().unwrap_or(0);
+    let mut any = false;
+    for group in Group::ALL {
+        let checks: Vec<&Finding> = grouped(group).collect();
+        if checks.is_empty() || checks.iter().any(|f| !matches!(f.grade, Grade::Ok)) {
+            continue;
+        }
+        let mut topics: Vec<String> = Vec::new();
+        for f in &checks {
+            let topic = meta_or_default(&f.name).2;
+            if !topics.contains(&topic) {
+                topics.push(topic);
+            }
+        }
+        out.push_str(&format!(
+            "{}  {:<width$}  {}\n",
+            style.grade(&Grade::Ok),
+            group.title(),
+            topics.join(", ")
+        ));
+        any = true;
+    }
+    if any {
+        out.push('\n');
+    }
+    out.push_str(&style.paint("2", "Run kuma doctor --all to see every check."));
+    out.push('\n');
+    out
 }
 
 fn doctor_json(findings: &[Finding]) -> serde_json::Value {
@@ -5593,6 +5832,93 @@ fn check_drive_health(report: &mut impl FnMut(Grade, &str, String, Option<Action
 
 #[cfg(test)]
 mod tests {
+
+    fn finding(grade: Grade, name: &str, detail: &str, fix: Option<Action>) -> Finding {
+        Finding { grade, name: name.into(), detail: detail.into(), fix }
+    }
+
+    const PLAIN: Style = Style { color: false };
+
+    #[test]
+    fn doctor_leads_with_problems_and_sums_up_the_rest() {
+        let findings = vec![
+            finding(Grade::Ok, "deployment", "rollback available", None),
+            finding(Grade::Ok, "disk", "36% used", None),
+            finding(Grade::Warn, "drive health", "Example SSD has 3 bad sectors", None),
+            finding(
+                Grade::Fail,
+                "signatures",
+                "unsigned images are accepted",
+                Some(Action::new("repair", "kuma upgrade", "put the policy back")),
+            ),
+            finding(Grade::Ok, "nostr", "signer unlocked", None),
+        ];
+        let out = render_doctor(&findings, false, PLAIN);
+        assert_eq!(
+            out,
+            "1 problem and 1 thing that needs attention.\n\n\
+             fail  Update signatures\n      Unsigned images are accepted.\n      \
+             Fix: kuma upgrade\n           Put the policy back.\n\n\
+             warn  Drive health\n      Example SSD has 3 bad sectors.\n\n\
+             ok    System     rollback\n\
+             ok    Nostr      signer and relays\n\n\
+             Run kuma doctor --all to see every check.\n"
+        );
+    }
+
+    #[test]
+    fn doctor_all_lists_every_check_under_its_group() {
+        let findings = vec![
+            finding(Grade::Ok, "disk", "36% used", None),
+            finding(Grade::Ok, "deployment", "rollback available", None),
+            finding(Grade::Ok, "a check nobody filed", "still shown", None),
+        ];
+        let out = render_doctor(&findings, true, PLAIN);
+        assert_eq!(
+            out,
+            "Everything looks good.\n\nSystem\n  ok    Rollback available\n  ok    Still shown\n\n\
+             Storage\n  ok    36% used\n\n"
+        );
+    }
+
+    #[test]
+    fn every_check_doctor_reports_has_a_group() {
+        // A check missing from check_meta prints under System with its
+        // raw name; this keeps new checks from landing there unnoticed.
+        let source = include_str!("inspect.rs");
+        let body = &source[..source.find("#[cfg(test)]\nmod tests {").unwrap()];
+        let mut names: Vec<&str> = Vec::new();
+        for (at, _) in body.match_indices("report(") {
+            let rest = &body[at + "report(".len()..];
+            let Some(comma) = rest.find(',') else { continue };
+            let grade = rest[..comma].trim();
+            if !grade.starts_with("Grade::") && grade != "grade" {
+                continue;
+            }
+            let after = rest[comma + 1..].trim_start();
+            if let Some(quoted) = after.strip_prefix('"') {
+                names.push(&quoted[..quoted.find('"').unwrap()]);
+            }
+        }
+        for sync in &SYNCS {
+            names.push(sync.name);
+        }
+        names.push("user");
+        assert!(names.len() > 30, "found {names:?}");
+        for name in names {
+            assert!(check_meta(name).is_some(), "doctor check {name:?} has no group");
+        }
+    }
+
+    #[test]
+    fn headlines_count_in_words() {
+        assert_eq!(doctor_headline(0, 0, PLAIN), "Everything looks good.");
+        assert_eq!(doctor_headline(0, 2, PLAIN), "2 things need attention.");
+        assert_eq!(doctor_headline(2, 0, PLAIN), "2 problems.");
+        assert_eq!(doctor_headline(1, 2, PLAIN), "1 problem and 2 things that need attention.");
+        let red = doctor_headline(1, 0, Style { color: true });
+        assert_eq!(red, "\x1b[1;31m1 problem.\x1b[0m");
+    }
 
     /// udisks2's GetManagedObjects answer as busctl prints it, for one
     /// drive with these interfaces.

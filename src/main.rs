@@ -439,6 +439,10 @@ enum Cmd {
         /// because it can still have private details.
         #[arg(long)]
         report: bool,
+        /// List every check, grouped, instead of problems first and one
+        /// line for each group that is fine
+        #[arg(long, conflicts_with_all = ["json", "report"])]
+        all: bool,
     },
     /// Check kuma.toml for mistakes
     ///
@@ -925,7 +929,7 @@ fn run(
             let config = Config::load(&path)?;
             inspect::diff(&config, &path, json)
         }
-        Cmd::Doctor { json, report } => {
+        Cmd::Doctor { json, report, all } => {
             let json = json || root_json;
             // The announce that names the baked fallback is a stdout
             // feature, and a JSON document is not stdout's: one prose
@@ -933,7 +937,7 @@ fn run(
             // probe on the smoke's guests into an empty grade (the
             // publish road's red lap, 2026-11-24). The check arm's
             // `!json` is the rule; doctor matches it.
-            inspect::doctor(json, report, &read_config_path(config_path, explicit, !json))
+            inspect::doctor(json, report, all, &read_config_path(config_path, explicit, !json))
         }
         Cmd::Check { json } => {
             let json = json || root_json;
