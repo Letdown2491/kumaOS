@@ -61,6 +61,7 @@
 <a href="#nostr-wont-unlock">Nostr won’t unlock</a>
 <a href="#the-computer-doesnt-answer-ping">The computer doesn’t answer ping</a>
 <a href="#an-appimage-wont-open">An AppImage won’t open</a>
+<a href="#a-thunderbolt-dock-or-device-doesnt-work">A Thunderbolt dock or device doesn’t work</a>
 <a href="#nvidia-graphics">NVIDIA graphics</a>
 <a href="#report-a-problem">Report a problem</a>
 </nav>
@@ -164,6 +165,11 @@ it’s online. SSH works if you’ve
 <p>Make sure it’s allowed to run:</p>
 <pre tabindex="0">chmod +x ./app.AppImage</pre>
 <p>kumaOS already includes FUSE 2, which many AppImages need.</p>
+<h2 id="a-thunderbolt-dock-or-device-doesnt-work">A Thunderbolt dock or device doesn’t work</h2>
+<p>On most computers from the last few years, kumaOS approves a new Thunderbolt device as soon as you plug it in. Some older computers need you to approve it once. With the device plugged in, list it, then approve it with the ID that <code>boltctl list</code> shows:</p>
+<pre tabindex="0">boltctl list
+boltctl enroll &lt;ID&gt;</pre>
+<p>kumaOS remembers the device after that, including after updates.</p>
 <h2 id="nvidia-graphics">NVIDIA graphics</h2>
 <p>kumaOS uses nouveau, the open source driver. NVIDIA’s own driver isn’t
 available yet. Don’t add <code>akmod-nvidia</code> to your <code>kuma.toml</code>. kuma’s

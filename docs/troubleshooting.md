@@ -154,6 +154,17 @@ $ chmod +x ./app.AppImage
 
 kumaOS already includes FUSE 2, which many AppImages need.
 
+## A Thunderbolt dock or device doesn't work
+
+On most computers from the last few years, kumaOS approves a new Thunderbolt device as soon as you plug it in. Some older computers need you to approve it once. With the device plugged in, list it, then approve it with the ID that `boltctl list` shows:
+
+```console
+$ boltctl list
+$ boltctl enroll <ID>
+```
+
+kumaOS remembers the device after that, including after updates.
+
 ## NVIDIA graphics
 
 kumaOS uses nouveau, the open source driver. NVIDIA's own driver isn't

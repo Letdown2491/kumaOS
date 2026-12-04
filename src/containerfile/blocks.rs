@@ -110,6 +110,22 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
     // power-profiles-daemon reads the battery from upower, but doesn't
     // require it: see DESKTOP_EXCLUDES.
     "upower",
+    // Thunderbolt approval. A controller at security level "user" leaves
+    // every new device unauthorized until something approves it, and
+    // without boltd nothing does: a dock's displays, Ethernet and storage
+    // stay off with no word why. boltd approves new devices by itself
+    // where the controller has IOMMU DMA protection (boltd's
+    // manager_auto_enroll); older controllers need `boltctl enroll` once.
+    // udev starts it when a Thunderbolt device appears, so machines
+    // without one never run it.
+    "bolt",
+    // Valve's udev rules: hidraw access for PlayStation, Switch, Xbox
+    // Elite, 8BitDo, HORI, Thrustmaster and other controllers and VR
+    // headsets, which Steam Input needs from inside the Steam flatpak
+    // (basic joystick use works without them). They also give the active
+    // seat's user /dev/uinput, so a program the user runs can create a
+    // virtual keyboard or mouse: SECURITY.md names that trade.
+    "steam-devices",
     // device-level settings: the config file covers system definition,
     // but wifi picking, pairing, mixers, and mounts are machine state
     "pavucontrol",

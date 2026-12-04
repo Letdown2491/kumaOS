@@ -131,6 +131,8 @@ software. Some of it is always included. The rest depends on your
   from its GitHub releases, with a set version and checksum. If Zen is in
   your installed system, it comes from Flathub instead.
 
+- **Game controllers:** Valve's device rules, from Fedora's `steam-devices` package, let the person signed in use controllers and VR headsets directly, which Steam needs. They also let any program that person runs create a virtual keyboard or mouse. Programs normally can't type into other apps' windows, but one using a virtual keyboard can, because it looks like real hardware.
+
 kuma also includes its own emoji font. Images without a desktop don't use
 anything in this list.
 

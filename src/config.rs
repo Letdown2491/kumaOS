@@ -2110,6 +2110,8 @@ pub(crate) mod tests {
         ("kuma remove org.gnome.Calculator", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma sync", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma diff", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
+        ("boltctl list", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("boltctl enroll <ID>", Proof::Unexecuted("needs a Thunderbolt device; nothing here runs it")),
         ("kuma capture", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma capture --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma capture io.github.kolunmi.Bazaar --yes", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
