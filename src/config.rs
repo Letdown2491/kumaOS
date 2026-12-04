@@ -2089,6 +2089,8 @@ pub(crate) mod tests {
     const WALKTHROUGH: &[(&str, Proof)] = &[
         ("curl -LO https://github.com/Letdown2491/kumaos/releases/latest/download/kuma-x86_64.iso", Proof::Unexecuted("a sibling test checks the asset name; nothing runs the download")),
         ("lsblk", Proof::Unexecuted("not a kuma command; nothing here runs it")),
+        ("fwupdmgr get-updates", Proof::Unexecuted("fwupd's own command; doctor reads the same answer, and its parsing is unit-tested")),
+        ("fwupdmgr update", Proof::Unexecuted("writes firmware; nothing here installs firmware")),
         ("sudo dd if=kuma-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync", Proof::Unexecuted("writes a physical disk; CI boots the ISO file directly")),
         ("kuma install", Proof::Unexecuted("smoke.sh always passes --disk; the interactive live-media form is not run")),
         ("kuma", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
