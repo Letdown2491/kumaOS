@@ -109,3 +109,11 @@ repository.
 - License: [MIT](https://opensource.org/license/mit), full text in
   `htree/LICENSE`.
 - GitHub has build provenance for that digest, and `gh attestation verify` accepts it. It names hashtree's `release.yml` run on `master` at commit `6b3521ee8b6c72336ad822cc9a1d755e24c6f254`, which is the commit tag `v0.5.5` points to. Before moving the pin, run `gh attestation verify <archive> --repo mmalmi/hashtree`, check that the commit it names is the tag's, and check that both binaries are still under `hashtree/`. Use a `vX.Y.Z` tag: "latest" can be a different package.
+
+## flathub/ (Flathub remote)
+
+`flathub.flatpakrepo`, Flathub's remote description with its signing key, from <https://dl.flathub.org/repo/flathub.flatpakrepo>.
+
+- Kept here, unmodified, so building an image doesn't download it. On 2026-12-04 that address redirected to itself and every image build failed.
+- Its `GPGKey` is byte for byte the key at <https://dl.flathub.org/repo/flathub.gpg>, checked 2026-12-04: "Flathub Repo Signing Key", fingerprint `6E5C05D979C76DAF93C081354184DD4D907A7CAE`, which expires on 2027-06-14. A test fails 120 days before that. To refresh it, download the file again, check its key against `flathub.gpg` with `gpg --show-keys`, and move `FLATHUB_KEY_EXPIRES` in `src/containerfile/blocks.rs` to the new date.
+- It's a description of a service, not software, and carries no license of its own.

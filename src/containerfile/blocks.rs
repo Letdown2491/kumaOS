@@ -2002,6 +2002,21 @@ fi
 /// must not leave it sending people somewhere the image disagrees with.
 pub const FLATHUB_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 
+/// Flathub's remote file, kept in the repository rather than downloaded
+/// at build time. On 2026-12-04 dl.flathub.org answered this one file
+/// with a redirect to itself, and every image build failed while the
+/// rest of Flathub worked. It is a 4 KB file that changes when Flathub's
+/// signing key does. The key expires on [`FLATHUB_KEY_EXPIRES`]; a test
+/// starts failing well before then, which is the cue to fetch the file
+/// again from [`FLATHUB_URL`] and check its key against flathub.gpg.
+pub(crate) const FLATHUB_REPO: &str = include_str!("../../assets/flathub/flathub.flatpakrepo");
+
+/// When the signing key in [`FLATHUB_REPO`] expires, as `gpg --show-keys`
+/// prints it. Move it with the file. Only the test that watches the
+/// date reads it.
+#[cfg(test)]
+pub(crate) const FLATHUB_KEY_EXPIRES: &str = "2027-06-14";
+
 /// `kuma vm` passes the host's timezone over qemu's fw_cfg channel
 /// (bootc-image-builder silently ignores [customizations.timezone] for
 /// qcow2 builds). This service adopts it at boot; on real hardware the
@@ -4446,9 +4461,9 @@ fn flatpak_remote(e: &mut Emitter<'_>) {
     // Kuma's only app source — mask the unit that injects Fedora's
     // registry remote at boot, or non-interactive installs become
     // ambiguous between the two.
-    e.raw(&format!(
-        "RUN curl --fail -Lo /etc/flatpak/remotes.d/flathub.flatpakrepo {FLATHUB_URL} \\\n    && systemctl mask flatpak-add-fedora-repos.service\n"
-    ));
+    let flathub = e.stage("flathub.flatpakrepo", FLATHUB_REPO);
+    e.copy(&flathub, "/etc/flatpak/remotes.d/flathub.flatpakrepo");
+    e.raw("RUN systemctl mask flatpak-add-fedora-repos.service\n");
 }
 
 fn flatpak_sync(e: &mut Emitter<'_>) {

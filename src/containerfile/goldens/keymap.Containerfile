@@ -122,8 +122,8 @@ RUN sed -i 's/^    systemctl --user import-environment$/    systemctl --user imp
 RUN systemctl set-default graphical.target && systemctl enable greetd.service firewalld.service power-profiles-daemon.service bluetooth.service cups.service avahi-daemon.service chronyd.service
 RUN systemctl enable polkit-agent-helper.socket \
     && chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1
-RUN curl --fail -Lo /etc/flatpak/remotes.d/flathub.flatpakrepo https://dl.flathub.org/repo/flathub.flatpakrepo \
-    && systemctl mask flatpak-add-fedora-repos.service
+COPY flathub.flatpakrepo /etc/flatpak/remotes.d/flathub.flatpakrepo
+RUN systemctl mask flatpak-add-fedora-repos.service
 COPY flatpaks /usr/lib/kuma/flatpaks
 COPY --chmod=755 kuma-flatpak-sync /usr/libexec/kuma-flatpak-sync
 COPY kuma-flatpak-sync.service /usr/lib/systemd/system/kuma-flatpak-sync.service

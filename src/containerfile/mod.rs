@@ -2838,6 +2838,47 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(out.contains("systemctl enable kuma-flatpak-sync.service"));
     }
 
+    /// Flathub's remote file ships from the repository, so a build needs
+    /// no network for it (see `FLATHUB_REPO`). Its signing key expires,
+    /// and a copy kept here doesn't renew itself: this fails 120 days
+    /// before the expiry date, so a release refreshes the file first.
+    #[test]
+    fn flathub_remote_is_in_the_image_and_its_key_is_current() {
+        let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
+        assert!(out.contains("COPY flathub.flatpakrepo /etc/flatpak/remotes.d/flathub.flatpakrepo"));
+        assert!(!out.contains("dl.flathub.org"), "the build downloads from Flathub again");
+        assert!(blocks::FLATHUB_REPO.starts_with("[Flatpak Repo]\n"));
+        assert!(blocks::FLATHUB_REPO.contains("\nUrl=https://dl.flathub.org/repo/\n"));
+        assert!(blocks::FLATHUB_REPO.contains("\nGPGKey=mQINBFlD2sABEADsiUZUOYBg1UdDaWkEdJYkTSZD"));
+
+        // Days since 1970-01-01 for a proleptic Gregorian date.
+        fn days(y: i64, m: i64, d: i64) -> i64 {
+            let y = if m <= 2 { y - 1 } else { y };
+            let era = y.div_euclid(400);
+            let yoe = y - era * 400;
+            let mp = (m + 9) % 12;
+            let doy = (153 * mp + 2) / 5 + d - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            era * 146097 + doe - 719468
+        }
+        let parts: Vec<i64> =
+            blocks::FLATHUB_KEY_EXPIRES.split('-').map(|n| n.parse().unwrap()).collect();
+        let expires = days(parts[0], parts[1], parts[2]);
+        let today =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+                as i64
+                / 86400;
+        assert!(
+            expires - today > 120,
+            "Flathub's signing key in assets/flathub/flathub.flatpakrepo expires on {}; fetch the \
+             file again from {} and move FLATHUB_KEY_EXPIRES",
+            blocks::FLATHUB_KEY_EXPIRES,
+            blocks::FLATHUB_URL
+        );
+        assert_eq!(days(1970, 1, 1), 0);
+        assert_eq!(days(2026, 12, 4), 20791);
+    }
+
     #[test]
     fn niri_ships_sync_even_without_declared_apps() {
         let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
