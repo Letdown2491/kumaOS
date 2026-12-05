@@ -1359,6 +1359,19 @@ mod tests {
             "the LUKS prompt stopped using the system-provided message"
         );
         assert!(script.contains("\"Enter disk passphrase\""), "the prompt's fallback is gone");
+        // A name a plymouth script function assigns is local to it unless
+        // it already exists globally, so a sprite kept in one is freed
+        // when the callback returns. The first headless boot of this
+        // theme drew the password field with no message and no dots for
+        // exactly that reason, so each such name is declared before the
+        // first function.
+        let top = &script[..script.find("\nfun ").unwrap()];
+        for name in ["prompt", "dots", "answer", "message"] {
+            assert!(
+                top.contains(&format!("\n{name} = null;")),
+                "{name} is not declared at the top, so what a callback draws in it vanishes"
+            );
+        }
     }
 
     /// rhgb is what hands the console to plymouth for the graphical
