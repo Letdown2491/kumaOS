@@ -159,9 +159,9 @@ RUN --mount=type=cache,target=/var/cache/libdnf5 \
 
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 plymouth plymouth-plugin-script plymouth-plugin-label dejavu-sans-fonts
-COPY plymouth /usr/share/plymouth/themes/spinner_alt/
-RUN printf '%s\n' '[Daemon]' 'Theme=spinner_alt' > /etc/plymouth/plymouthd.conf \
-    && ln -sfn spinner_alt/spinner_alt.plymouth /usr/share/plymouth/themes/default.plymouth
+COPY plymouth /usr/share/plymouth/themes/kuma/
+RUN printf '%s\n' '[Daemon]' 'Theme=kuma' > /etc/plymouth/plymouthd.conf \
+    && ln -sfn kuma/kuma.plymouth /usr/share/plymouth/themes/default.plymouth
 RUN printf '%s\n' 'add_dracutmodules+=" plymouth "' > /etc/dracut.conf.d/kuma-plymouth.conf
 RUN set -eux; \
     kver="$(ls /usr/lib/modules)"; \

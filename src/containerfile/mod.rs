@@ -1285,20 +1285,18 @@ mod tests {
     /// module named explicitly, and in ORDER, because the dracut drop-in
     /// after the theme changes nothing but reads better in review.
     #[test]
-    fn the_spinner_theme_is_installed_and_made_default() {
+    fn the_kuma_theme_is_installed_and_made_default() {
         let out = generate(&config("schema_version = 1"));
         assert!(
-            out.contains("COPY plymouth /usr/share/plymouth/themes/spinner_alt/"),
+            out.contains("COPY plymouth /usr/share/plymouth/themes/kuma/"),
             "theme never copied into the image"
         );
         assert!(
-            out.contains(
-                "ln -sfn spinner_alt/spinner_alt.plymouth /usr/share/plymouth/themes/default.plymouth"
-            ),
-            "spinner_alt not made the default theme"
+            out.contains("ln -sfn kuma/kuma.plymouth /usr/share/plymouth/themes/default.plymouth"),
+            "kuma's theme not made the default"
         );
         assert!(
-            out.contains("'Theme=spinner_alt' > /etc/plymouth/plymouthd.conf"),
+            out.contains("'Theme=kuma' > /etc/plymouth/plymouthd.conf"),
             "plymouthd.conf must name the theme: the packaged plymouthd.defaults (Theme=bgrt) \
              outranks the symlink, and populate-initrd resolves in that order"
         );
@@ -1327,33 +1325,40 @@ mod tests {
             "without it, every build prints a fatal-looking no-syslog error"
         );
 
-        // Staging: build.rs embeds 63 files (60 frames + .plymouth +
-        // .script + LICENSE); write_context writes all of them under
-        // plymouth/. Counted exactly so a truncated vendoring (half the
-        // frames synced) fails loudly instead of shipping a spinner that
-        // spins three quarters of a turn.
+        // Staging: build.rs embeds the theme's five files and
+        // write_context writes each of them under plymouth/. Named
+        // exactly, because the script loads its pictures by name and a
+        // missing one draws nothing at boot while every build stays green.
         let dir = tempfile::tempdir().unwrap();
         context("schema_version = 1", dir.path());
         let staged = dir.path().join("plymouth");
-        let count = std::fs::read_dir(&staged).unwrap().count();
-        assert_eq!(count, plymouth_theme::FILES.len(), "staged count drifted from embedded");
-        assert_eq!(count, 63, "the vendored theme is not what upstream ships");
-        assert!(staged.join("LICENSE").is_file(), "GPL terms must travel with the installed copy");
-        // The animation loops mod 60; the script literally names it. And
-        // the modification CREDITS.md records: the password prompt must
-        // render the system-provided message (it names the disk being
-        // unlocked) rather than upstream's hardcoded "Enter Password",
-        // which tells nobody what the passphrase opens.
-        let script = std::fs::read_to_string(staged.join("spinner_alt.script")).unwrap();
-        assert!(script.contains("% 60"), "this is not the theme the .plymouth file promises");
+        let mut names: Vec<String> = std::fs::read_dir(&staged)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), plymouth_theme::FILES.len(), "staged count drifted from embedded");
+        assert_eq!(names, ["dot.png", "field.png", "kuma.plymouth", "kuma.script", "logo.png"]);
+        let script = std::fs::read_to_string(staged.join("kuma.script")).unwrap();
+        for picture in ["logo.png", "field.png", "dot.png"] {
+            assert!(
+                script.contains(&format!("Image(\"{picture}\")")),
+                "the script no longer loads {picture}, or loads it under another name"
+            );
+        }
+        // The .plymouth file points plymouth at the directory the COPY
+        // fills; a mismatch loads no script and falls back to text.
+        let theme = std::fs::read_to_string(staged.join("kuma.plymouth")).unwrap();
+        assert!(theme.contains("ScriptFile=/usr/share/plymouth/themes/kuma/kuma.script"));
+        assert!(theme.contains("ImageDir=/usr/share/plymouth/themes/kuma\n"));
+        // The LUKS prompt shows the system's own message, which names
+        // the disk being unlocked, and falls back to words that still say
+        // what the passphrase is for.
         assert!(
-            script.contains("Image.Text(prompt_text"),
+            script.contains("Image.Text(text,") && script.contains("show_prompt(prompt_text)"),
             "the LUKS prompt stopped using the system-provided message"
         );
-        assert!(
-            !script.contains("Image.Text(\"Enter Password\""),
-            "the hardcoded prompt text came back with a theme refresh"
-        );
+        assert!(script.contains("\"Enter disk passphrase\""), "the prompt's fallback is gone");
     }
 
     /// rhgb is what hands the console to plymouth for the graphical

@@ -50,13 +50,13 @@ fn main() {
     kumaui_pin();
 }
 
-/// Embed the vendored plymouth theme into the binary.
+/// Embed kuma's plymouth theme into the binary.
 ///
 /// The theme ships inside every kuma binary (house style: WALLPAPER and
 /// friends are include_bytes!/include_str! in containerfile.rs), because a
 /// released musl binary runs from ~/.cargo/bin with no checkout around it,
 /// so runtime reads of `assets/` would only work for a developer. The
-/// build script walks `assets/spinner_alt/` and emits one `(name, bytes)`
+/// build script walks `assets/kuma-plymouth/` and emits one `(name, bytes)`
 /// pair per file as an OUT_DIR module; containerfile.rs includes it and
 /// stages the files into the build context verbatim.
 ///
@@ -65,10 +65,10 @@ fn main() {
 /// no order guarantee; a per-build coin flip here would churn every
 /// downstream image digest).
 fn plymouth_theme() {
-    let dir = Path::new("assets/spinner_alt");
+    let dir = Path::new("assets/kuma-plymouth");
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
-        .map(|entry| entry.expect("spinner_alt entry").path())
+        .map(|entry| entry.expect("kuma-plymouth entry").path())
         .filter(|path| path.is_file())
         .collect();
     files.sort();
@@ -87,7 +87,7 @@ fn plymouth_theme() {
         // Debug-escaped, the odd name becomes a compile error about a
         // missing file — loud, and the generated table stays
         // byte-identical for the honest names.
-        let literal = format!("{}/assets/spinner_alt/{}", manifest, name);
+        let literal = format!("{}/assets/kuma-plymouth/{}", manifest, name);
         table.push_str(&format!("    ({name:?}, include_bytes!({literal:?})),\n"));
     }
     table.push_str("];\n");

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The boot screen shows the kumaOS logo.** While the computer starts, the logo pulses gently on deep green. On an encrypted computer, the disk unlock prompt shows the logo above a larger message and a password field. It replaces the spinner animation kumaOS borrowed from another project.
+
 ## v45.11.0 (2026-12-04)
 
 kuma speaks in plain words, `kuma doctor` checks your drives and firmware, and the desktop's Kuma Updates panel reads kuma's JSON instead of its sentences.

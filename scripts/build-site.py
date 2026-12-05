@@ -266,7 +266,6 @@ kuma's code uses the MIT license. Other software and artwork in kumaOS have thei
 
 ## Included in kumaOS
 
-- **Startup animation:** spinner_alt by [Aditya Shakya](https://github.com/adi1090x/plymouth-themes), under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). We changed it to show the system's own password message.
 - **Color emoji:** [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) by Google, under the [SIL Open Font License](https://openfontlicense.org).
 - **Nostr tools for Git:** [ngit](https://github.com/DanConwayDev/ngit-cli) by Dan Conway, under the [MIT license](https://opensource.org/license/mit).
 

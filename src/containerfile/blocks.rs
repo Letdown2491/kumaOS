@@ -3657,16 +3657,17 @@ esac
 /// account. User dotfiles still win everywhere.
 pub(crate) const WALLPAPER: &[u8] = include_bytes!("../../assets/kuma-wallpaper.jpg");
 
-/// The vendored plymouth theme (see assets/CREDITS.md), embedded by
-/// build.rs as `(filename, bytes)` pairs. Staged into the build context
-/// verbatim, installed to /usr/share/plymouth/themes/spinner_alt/, and set
+/// kuma's plymouth theme (assets/kuma-plymouth/, its pictures drawn by
+/// scripts/render-art.py), embedded by build.rs as `(filename, bytes)`
+/// pairs. Staged into the build context verbatim, installed to
+/// /usr/share/plymouth/themes/kuma/, and set
 /// as plymouth's default so it draws early boot and the LUKS prompt.
 pub(crate) mod plymouth_theme {
     include!(concat!(env!("OUT_DIR"), "/plymouth_theme.rs"));
 }
 
 /// The install root every theme file COPY lands under.
-pub(crate) const PLYMOUTH_THEME_DIR: &str = "spinner_alt";
+pub(crate) const PLYMOUTH_THEME_DIR: &str = "kuma";
 
 /// The color emoji face, vendored because no Fedora package ships it in
 /// a form kuma's renderers can paint. The GPUI renderers (shell, greeter,
@@ -4940,7 +4941,7 @@ fn greenboot(e: &mut Emitter<'_>) {
 ///
 /// Four packages and what each is for:
 /// - plymouth: the daemon, the theme loader, the dracut module.
-/// - plymouth-plugin-script: runs .script themes like spinner_alt.
+/// - plymouth-plugin-script: runs .script themes like kuma's.
 ///   Nothing pulls it in; without it the default theme fails to load
 ///   and plymouth falls back to its text plugin at boot. Invisible in
 ///   a build, obvious on tty0.
@@ -4968,8 +4969,7 @@ fn plymouth(e: &mut Emitter<'_>) {
 
     e.raw("\n");
     e.raw(&dnf_install("plymouth plymouth-plugin-script plymouth-plugin-label dejavu-sans-fonts"));
-    // The theme itself, staged above from build.rs's embedded table;
-    // LICENSE travels so the installed copy carries its GPL terms.
+    // The theme itself, staged above from build.rs's embedded table.
     // COPY copies a directory's contents, so the destination names the
     // theme directory plymouth expects to find the files under.
     e.copy(&theme, &format!("/usr/share/plymouth/themes/{PLYMOUTH_THEME_DIR}/"));

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=kuma
+Description=The kuma logo while the machine starts, and the disk unlock prompt
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/kuma
+ScriptFile=/usr/share/plymouth/themes/kuma/kuma.script
