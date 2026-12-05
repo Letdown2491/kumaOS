@@ -158,12 +158,12 @@ packages:
   # plymouth draws the LUKS prompt on encrypted machines (dracut renders it
   # through plymouth when the module is present), so base layer, not desktop:
   # - plymouth: daemon, theme loader, dracut module
-  # - plymouth-plugin-script: runs spinner_alt's .script; nothing pulls it in
+  # - plymouth-plugin-script: runs kuma's .script theme; nothing pulls it in
   # - plymouth-plugin-label: renders Image.Text(); a runtime-dlopened plugin
   #   in its own package, absent it draws nothing while the machine waits
   # - dejavu-sans-fonts: Image.Text() needs a font; the base carries none,
   #   and a missing one means a BLANK password prompt
-  # The theme files themselves are baked by the Containerfile (assets/CREDITS.md).
+  # The theme files themselves are baked by the Containerfile (assets/kuma-plymouth/).
   - plymouth plymouth-plugin-script plymouth-plugin-label dejavu-sans-fonts
   - fwupd           # LVFS firmware updates; security maintenance on real
                     # hardware, and nothing else in the image can do it
