@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v45.12.0 (2026-12-09)
+
+The boot screen and disk unlock prompt show the kumaOS logo, kumaUI 0.15.0 brings a better terminal and working tray menus, and `kuma update` only needs GitHub when htree's version changes.
+
 ### Changed
 
 - **The boot screen shows the kumaOS logo.** While the computer starts, the logo pulses gently on deep green. On an encrypted computer, the disk unlock prompt shows the logo above a larger message and a password field. It replaces the spinner animation kumaOS borrowed from another project.
