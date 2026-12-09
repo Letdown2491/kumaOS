@@ -111,9 +111,7 @@ software. Some of it is always included. The rest depends on your
   scripts in the image.
 - **ngit** is included in kuma, so it doesn't need to be downloaded when
   you build.
-- **htree** is downloaded from its GitHub releases when you build. We set
-  which version to use. The build stops if the file's checksum isn't what
-  we expect.
+- **htree** is downloaded from its GitHub releases the first time you build with a new version of it, then kept for later builds. We set which version to use. Every build checks the file's checksum, including a kept copy, and stops if it isn't what we expect.
 
 ### With a desktop
 
