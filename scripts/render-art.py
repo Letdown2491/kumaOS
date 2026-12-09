@@ -14,6 +14,8 @@ size the theme shows them on a 1280x800 screen, so they stay sharp when it
 scales them up for a bigger one.
 """
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,26 +35,28 @@ def svg(source, size, out, extra=()):
            *extra, '-strip', f'PNG32:{out}')
 
 
+@contextmanager
+def scratch():
+    # Files drawn on the way to a final picture go in a temporary folder,
+    # never in assets/kuma-plymouth/: build.rs embeds every file there,
+    # so one left behind by a failed run would ship in the image.
+    with tempfile.TemporaryDirectory() as folder:
+        yield Path(folder)
+
+
 def main():
     svg(LOGO, 576, THEME / 'logo.png')
     svg(LOGO, 96, ROOT / 'site/images/icon.png')
-    square = LOGO.read_text().replace(' rx="30" ry="30"', '')
-    flat = THEME / 'square.svg.tmp'
-    flat.write_text(square)
-    try:
+    with scratch() as folder:
+        flat = folder / 'square.svg'
+        flat.write_text(LOGO.read_text().replace(' rx="30" ry="30"', ''))
         svg(flat, 180, ROOT / 'site/images/apple-touch-icon.png')
-    finally:
-        flat.unlink()
-    sizes = []
-    for size in (48, 32, 16):
-        out = THEME / f'icon-{size}.png.tmp'
-        svg(LOGO, size, out)
-        sizes.append(out)
-    try:
+        sizes = []
+        for size in (48, 32, 16):
+            out = folder / f'icon-{size}.png'
+            svg(LOGO, size, out)
+            sizes.append(out)
         magick(*[f'PNG32:{p}' for p in sizes], ROOT / 'site/favicon.ico')
-    finally:
-        for p in sizes:
-            p.unlink()
 
     # The password field: a 360x44 pill with a thin cream outline at half
     # strength, and the 12 px dot shown for each typed character.
@@ -61,13 +65,12 @@ def main():
              f'stroke="{CREAM}" stroke-opacity="0.5" stroke-width="4.5"/></svg>')
     dot = (f'<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36">'
            f'<circle cx="18" cy="18" r="18" fill="{CREAM}"/></svg>')
-    for name, text, size in (('field', field, None), ('dot', dot, 36)):
-        tmp = THEME / f'{name}.svg.tmp'
-        tmp.write_text(text)
-        try:
-            magick('-background', 'none', '-density', 96, tmp, '-strip', f'PNG32:{THEME / name}.png')
-        finally:
-            tmp.unlink()
+    for name, text in (('field', field), ('dot', dot)):
+        with scratch() as folder:
+            source = folder / f'{name}.svg'
+            source.write_text(text)
+            magick('-background', 'none', '-density', 96, source, '-strip', f'PNG32:{THEME / name}.png')
 
 
-main()
+if __name__ == '__main__':
+    main()
