@@ -1233,7 +1233,9 @@ mod tests {
             .split("\nRUN ")
             .find(|s| s.contains("/hashtree/releases/download/"))
             .expect("no htree step");
-        assert!(step.starts_with(&format!("--mount=type=cache,target={HTREE_CACHE} ")));
+        assert!(
+            step.starts_with(&format!("--mount=type=cache,target={HTREE_CACHE},sharing=locked "))
+        );
         let file = format!(
             "f={HTREE_CACHE}/hashtree-v{HTREE_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
         );

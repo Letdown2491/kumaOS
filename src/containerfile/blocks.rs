@@ -5915,9 +5915,11 @@ fn nostr(e: &mut Emitter<'_>) {
     // The cached archive is named for its version, and any other file
     // in the cache is deleted, so old versions don't pile up. A file
     // whose digest doesn't match is downloaded again; the check before
-    // tar is the gate either way.
+    // tar is the gate either way. The mount is locked so two builds
+    // take turns: shared, one could rewrite the file while another
+    // unpacks the copy it had already checked.
     e.raw(&format!(
-        "RUN --mount=type=cache,target={HTREE_CACHE} \
+        "RUN --mount=type=cache,target={HTREE_CACHE},sharing=locked \
         \\\n    f={HTREE_CACHE}/hashtree-v{HTREE_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz \
         \\\n    && find {HTREE_CACHE} -mindepth 1 ! -path \"$f\" -delete \
         \\\n    && {{ echo \"{HTREE_TARBALL_SHA256}  $f\" | sha256sum -c --status - \
