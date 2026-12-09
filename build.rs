@@ -53,12 +53,12 @@ fn main() {
 /// Embed kuma's plymouth theme into the binary.
 ///
 /// The theme ships inside every kuma binary (house style: WALLPAPER and
-/// friends are include_bytes!/include_str! in containerfile.rs), because a
-/// released musl binary runs from ~/.cargo/bin with no checkout around it,
-/// so runtime reads of `assets/` would only work for a developer. The
-/// build script walks `assets/kuma-plymouth/` and emits one `(name, bytes)`
-/// pair per file as an OUT_DIR module; containerfile.rs includes it and
-/// stages the files into the build context verbatim.
+/// friends are include_bytes!/include_str! in src/containerfile/blocks.rs),
+/// because a released binary runs from /usr/bin or ~/.local/bin with no
+/// checkout around it, so runtime reads of `assets/` would only work for a
+/// developer. The build script walks `assets/kuma-plymouth/` and emits one
+/// `(name, bytes)` pair per file as an OUT_DIR module; blocks.rs includes
+/// it and stages the files into the build context verbatim.
 ///
 /// The listing is sorted byte-wise, not os_read_dir order, so two builds
 /// of the same directory produce byte-identical source (os_read_dir makes
