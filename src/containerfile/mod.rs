@@ -1210,14 +1210,37 @@ mod tests {
     fn the_image_checks_the_htree_download_before_it_unpacks_it() {
         let out = generate(&config("schema_version = 1"));
         let at = |what: &str| out.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+        let digest = format!("echo \"{HTREE_TARBALL_SHA256}  $f\" | sha256sum -c");
+        let reuse = at(&format!("{digest} --status - \\\n    || curl"));
         let fetch = at(&format!("/hashtree/releases/download/v{HTREE_PIN_VERSION}/"));
-        let check = at(&format!("{HTREE_TARBALL_SHA256}  /tmp/htree.tar.gz\" | sha256sum -c -"));
-        let unpack = at("tar -xzf /tmp/htree.tar.gz");
-        assert!(fetch < check && check < unpack);
+        let check = at(&format!("{digest} - \\\n    && tar"));
+        let unpack = at("tar -xzf \"$f\"");
+        assert!(reuse < fetch && fetch < check && check < unpack);
         assert!(at("hashtree/htree hashtree/git-remote-htree") > unpack);
         assert!(!out.contains("htree-cashu"), "only the git tools ship");
         assert!(out.contains("[ -x /usr/bin/git-remote-htree ]"));
         assert!(out.contains(&format!("grep -qxF \"htree {HTREE_PIN_VERSION}\"")));
+    }
+
+    /// The htree step reruns on nearly every update, because it comes
+    /// after the package installs. The archive waits in a build cache,
+    /// named for its version, so only a version bump needs GitHub; any
+    /// other version's file is cleared so the cache holds one archive.
+    #[test]
+    fn the_htree_download_is_kept_between_builds() {
+        let out = generate(&config("schema_version = 1"));
+        let step = out
+            .split("\nRUN ")
+            .find(|s| s.contains("/hashtree/releases/download/"))
+            .expect("no htree step");
+        assert!(step.starts_with(&format!("--mount=type=cache,target={HTREE_CACHE} ")));
+        let file = format!(
+            "f={HTREE_CACHE}/hashtree-v{HTREE_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+        );
+        assert!(step.contains(&file));
+        assert!(step.contains(&format!("find {HTREE_CACHE} -mindepth 1 ! -path \"$f\" -delete")));
+        assert!(!step.contains("/tmp/htree.tar.gz"), "the archive lives in the cache");
+        assert!(!step.contains("rm \"$f\""), "deleting it would empty the cache");
     }
 
     /// The declaration, the units, and the helpers all shipped while the

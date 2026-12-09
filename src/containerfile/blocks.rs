@@ -3736,8 +3736,15 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// Fetched while the image builds, not vendored like ngit. The archive
 /// is 24 MB, which would make the repository two thirds bigger and every
 /// kuma binary that much bigger. The digest is checked before anything
-/// is unpacked, so a changed file fails the build either way. What this
-/// gives up is building the image when GitHub cannot be reached.
+/// is unpacked, so a changed file fails the build either way.
+///
+/// The archive is kept in a build cache (`HTREE_CACHE`) between builds.
+/// The step comes after the package installs, so nearly every update
+/// reruns it, and without the cache each rerun downloaded it again: an
+/// update needed GitHub even when htree had not changed. Now only a
+/// version bump, or an emptied cache, does. A cached file is used only
+/// if its digest matches; anything else is downloaded again. A second
+/// download server was considered and turned down (#140).
 ///
 /// Only these two are unpacked. The archive also holds `htree-cashu`, a
 /// wallet helper, and an installer. x86_64 only, as ngit is.
@@ -3749,6 +3756,11 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 pub(crate) const HTREE_PIN_VERSION: &str = "0.5.5";
 pub(crate) const HTREE_TARBALL_SHA256: &str =
     "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68";
+
+/// Where the htree step keeps its download between builds. A cache
+/// mount is never part of the image, and podman leaves no empty folder
+/// behind (measured 2026-12-08).
+pub(crate) const HTREE_CACHE: &str = "/var/cache/kuma-htree";
 
 /// Rebrand the OS identity: kumaOS, not Fedora. ID_LIKE=fedora keeps tools
 /// that sniff os-release (toolbox, distrobox, dnf COPR, …) working. Runs
@@ -5900,11 +5912,18 @@ fn nostr(e: &mut Emitter<'_>) {
     // The htree:// transport. The version is in the URL because this
     // repository's "latest" release can be a different package. Only
     // htree is asked its version: the helper has no flag for it.
+    // The cached archive is named for its version, and any other file
+    // in the cache is deleted, so old versions don't pile up. A file
+    // whose digest doesn't match is downloaded again; the check before
+    // tar is the gate either way.
     e.raw(&format!(
-        "RUN curl -fsSL --retry 3 -o /tmp/htree.tar.gz https://github.com/mmalmi/hashtree/releases/download/v{HTREE_PIN_VERSION}/hashtree-x86_64-unknown-linux-musl.tar.gz \
-        \\\n    && echo \"{HTREE_TARBALL_SHA256}  /tmp/htree.tar.gz\" | sha256sum -c - \
-        \\\n    && tar -xzf /tmp/htree.tar.gz -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
-        \\\n    && rm /tmp/htree.tar.gz \
+        "RUN --mount=type=cache,target={HTREE_CACHE} \
+        \\\n    f={HTREE_CACHE}/hashtree-v{HTREE_PIN_VERSION}-x86_64-unknown-linux-musl.tar.gz \
+        \\\n    && find {HTREE_CACHE} -mindepth 1 ! -path \"$f\" -delete \
+        \\\n    && {{ echo \"{HTREE_TARBALL_SHA256}  $f\" | sha256sum -c --status - \
+        \\\n    || curl -fsSL --retry 3 -o \"$f\" https://github.com/mmalmi/hashtree/releases/download/v{HTREE_PIN_VERSION}/hashtree-x86_64-unknown-linux-musl.tar.gz; }} \
+        \\\n    && echo \"{HTREE_TARBALL_SHA256}  $f\" | sha256sum -c - \
+        \\\n    && tar -xzf \"$f\" -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
         \\\n    && [ -x /usr/bin/git-remote-htree ] \
         \\\n    && /usr/bin/htree --version | grep -qxF \"htree {HTREE_PIN_VERSION}\"\n"
     ));

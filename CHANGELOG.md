@@ -5,6 +5,7 @@
 ### Changed
 
 - **The boot screen shows the kumaOS logo.** While the computer starts, the logo pulses gently on deep green. On an encrypted computer, the disk unlock prompt shows the logo above a larger message and a password field. It replaces the spinner animation kumaOS borrowed from another project.
+- **`kuma update` downloads htree once per version.** Building an image used to download htree, the `htree://` git helper, from GitHub almost every time. The download is now kept between builds and reused while its checksum matches, so an update only needs GitHub when htree's version changes.
 
 ## v45.11.0 (2026-12-04)
 
