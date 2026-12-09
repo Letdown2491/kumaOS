@@ -5,6 +5,7 @@
 ### Changed
 
 - **The boot screen shows the kumaOS logo.** While the computer starts, the logo pulses gently on deep green. On an encrypted computer, the disk unlock prompt shows the logo above a larger message and a password field. It replaces the spinner animation kumaOS borrowed from another project.
+- **kumaUI is now 0.15.0.** Higuma opens file and folder links, asks before closing a tab with a program running, takes dropped files as paths, and marks a tab whose bell rang. Tray menus show their entries again, the notification bell goes dark once you've dealt with everything, and the shell keeps your settings when you go back to an older kumaOS (from this version on). Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.15.0
 - **`kuma update` downloads htree once per version.** Building an image used to download htree, the `htree://` git helper, from GitHub almost every time. The download is now kept between builds and reused while its checksum matches, so an update only needs GitHub when htree's version changes.
 
 ## v45.11.0 (2026-12-04)

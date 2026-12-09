@@ -36,7 +36,7 @@ inputs:
     description: >-
       kumaui commit to build the shell from.
     required: false
-    default: 1de07989b9023ad00378b802fca270a0145e7509 # v0.14.0
+    default: e92de906341296c7335f14de4fe0e5f73ea6ffef # v0.15.0
 
 runs:
   using: composite
