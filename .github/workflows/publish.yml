@@ -383,7 +383,7 @@ jobs:
       # pinned: it signs blobs keylessly, which has no attachment path.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v2.6.5
+          cosign-release: v2.6.6
 
       # Twice, because they do not share a credential store. podman writes
       # its auth file under XDG_RUNTIME_DIR; cosign reads Docker's
@@ -560,7 +560,7 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v2.6.5
+          cosign-release: v2.6.6
 
       # crane reads Docker's keychain, so the docker login is what it
       # finds (the publish job's podman login wrote a different file in
