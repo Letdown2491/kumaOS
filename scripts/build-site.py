@@ -276,6 +276,12 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.12.0: December 9, 2026
+
+- The boot screen shows the kumaOS logo. On an encrypted computer, the disk unlock prompt shows it too, with larger text and a password field.
+- kumaUI is now version 0.15.0. Higuma opens links to files and folders, asks before closing a tab with a program running, and marks a tab when its bell rings. Tray menus show their entries.
+- `kuma update` keeps htree between builds, so it only needs GitHub when htree's version changes.
+
 ## 45.11.0: December 4, 2026
 
 - kuma's messages are in plain words. They say what happens to your computer, and what to run next. If you have scripts that read kuma's messages, read [the release notes]({GH}/blob/main/CHANGELOG.md) before you update.
