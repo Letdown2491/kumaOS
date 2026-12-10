@@ -108,6 +108,7 @@ program that can read the output from 44.0 can read it from later
 releases too. This doesn’t cover
 <a href="https://github.com/Letdown2491/kumaOS/blob/main/docs/agents.md#commands-without-json-output">commands that don’t have JSON output</a>.
 That list is part of this promise.</li>
+<li><strong>Exit codes with <code>--json</code>:</strong> the exit code is zero when <code>ok</code> is true, and isn’t zero when <code>ok</code> is false. This is true of <code>kuma</code> and <code>kuma-nostr</code>.</li>
 <li><strong>Published images:</strong> once we publish an image with a version tag, we
 never delete, move or change that tag. People’s computers and our
 upgrade tests use them.</li>
@@ -129,16 +130,15 @@ of guessing.</p>
 <p>We don’t make promises about these:</p>
 <ul>
 <li><strong><code>kuma.lock</code>:</strong> kuma creates this file. Any release can replace it.</li>
-<li><strong>Exit codes:</strong> scripts should read the <code>--json</code> output instead.</li>
+<li><strong>Exit codes without <code>--json</code>:</strong> scripts should read the <code>--json</code> output instead.</li>
 <li><strong>Messages:</strong> the wording of anything outside <code>--json</code> can change.</li>
 <li><strong>The installer’s files and volume label:</strong> each release’s installer
 works on its own.</li>
 <li><strong><code>kuma generate</code>:</strong> what it prints can change.</li>
 <li><strong><code>KUMA_TRACE</code> names:</strong> we try not to change them, so you can compare
 runs. We may add more detail.</li>
-<li><strong><code>~/.config/niri/local.kdl</code>:</strong> this is your file. Your settings in it
-can override newer kumaOS defaults. kuma can’t check for that, because
-niri can’t show the combined settings.</li>
+<li><strong><code>~/.config/niri/user.kdl</code>:</strong> this is your file. Your settings in it can override newer kumaOS defaults. kuma can’t check for that, because niri can’t show the combined settings.</li>
+<li><strong><code>~/.config/niri/local.kdl</code>:</strong> the desktop keeps your display settings and its own keys here, and rewrites it. It stops saving display settings if it finds anything else in the file, so put your own settings in <code>user.kdl</code>.</li>
 <li><strong>Your own dconf settings:</strong> kumaOS only sets the system’s defaults. It
 never reads or changes your settings. If you’ve changed one, yours is
 used even if our default changes. This includes settings that Flatpak
