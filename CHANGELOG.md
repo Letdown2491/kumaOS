@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v45.13.0 (2026-12-10)
+
+kumaUI 0.16.1 brings the shell's own Alt+Tab app switcher and firmware updates in Kuma Updates, your own niri settings get a file of their own, and `kuma clean` stops touching other programs' Podman images.
+
 ### Changed
 
 - **kumaUI is now 0.16.1.** The shell has its own Alt+Tab app switcher, which shows your apps from every workspace and screen, most recently used first, and Alt+` steps through one app's windows. Kuma Updates lists firmware updates from fwupd and says when a package check failed, instead of calling your packages up to date. Koguma gains filters by type, size and date, checksums, a list of recent operations, and clearer cut, hidden and trash states. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.16.0 and https://github.com/Letdown2491/kumaUI/releases/tag/v0.16.1
@@ -9,6 +13,8 @@
 - **`kuma clean` only deletes kuma's own leftovers.** It used to delete every unnamed Podman image and every abandoned build container, including other programs', such as another project's build cache. It now picks out kuma's by the label every kuma build carries, and `kuma doctor` counts the same set. Leftovers from builds made before 45.13.0 aren't labeled the same way, so `kuma clean` leaves them; `podman image prune` removes them, along with every other unnamed image. The label now sits at the start of the image, so the first build after updating reruns every step instead of reusing earlier ones ([#161](https://github.com/Letdown2491/kumaOS/issues/161)).
 - **With `--json`, the exit code is now a promise.** It's zero when `ok` is true and isn't zero when `ok` is false, for both `kuma` and `kuma-nostr`. [Scripts and AI agents](docs/agents.md) now also lists the fields inside the update documents, such as each package's `severity`, and says that a failed package check has no `moved` list ([#166](https://github.com/Letdown2491/kumaOS/issues/166)).
 - **`kuma rollback` says what going back past the new app switcher needs.** When `~/.config/niri/local.kdl` holds the switcher's keys, it explains how to remove them before restarting into kumaOS 45.12.0 or older, whose desktop can't read them.
+- **The known limits list screen readers, screen rotation and computers with two graphics chips.** The desktop's own apps can't be read by a screen reader yet, 2-in-1 laptops and tablets don't turn the screen by themselves, and on a laptop with two graphics chips apps run on the built-in one unless you start them with `DRI_PRIME=1` ([#164](https://github.com/Letdown2491/kumaOS/issues/164)).
+- **kuma uses cpufeatures, hybrid-array and rand at their latest patch releases.**
 
 ### Fixed
 
