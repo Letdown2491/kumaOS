@@ -38,9 +38,11 @@ const DEFAULT_COLLECTION: &str = "default";
 pub(crate) const UNLOCK_BEAT: Duration = Duration::from_secs(5);
 const CONTENT_TYPE: &str = "application/octet-stream";
 
-/// The root path is how the API says "a prompt is needed" where an object
-/// path was expected. The gate expects PAM to have done the unlocking.
-fn wants_prompt(path: &str) -> bool {
+/// The spec's empty path, "/". What it means depends on what was asked
+/// for: where an object was expected (a collection, a new item) it means
+/// a prompt is needed first; where a prompt was expected (a delete) it
+/// means none is. The gate expects PAM to have done the unlocking.
+fn is_empty_path(path: &str) -> bool {
     path == "/"
 }
 
@@ -94,7 +96,7 @@ async fn default_collection(conn: &Connection) -> Result<OwnedObjectPath> {
         .call("ReadAlias", &DEFAULT_COLLECTION)
         .await
         .context("cannot read the default collection alias")?;
-    if wants_prompt(collection.as_str()) {
+    if is_empty_path(collection.as_str()) {
         bail!("the Secret Service names no default collection");
     }
     Ok(collection)
@@ -201,7 +203,7 @@ async fn delete_item(conn: &Connection, item: &OwnedObjectPath) -> Result<()> {
         .call("Delete", &())
         .await
         .with_context(|| anyhow!("the keyring refused the delete ({item})"))?;
-    if !wants_prompt(prompt.as_str()) {
+    if !is_empty_path(prompt.as_str()) {
         bail!("deleting the key would need a keyring password prompt, but the keyring should already be unlocked from logging in");
     }
     Ok(())
@@ -388,7 +390,7 @@ pub async fn save(label: &str, attributes: &HashMap<String, String>, payload: &[
         .call("CreateItem", &(properties, secret, true))
         .await
         .context("the keyring refused to store the key")?;
-    if wants_prompt(item.as_str()) {
+    if is_empty_path(item.as_str()) {
         // A prompt path where the item was expected means the collection
         // would have to be unlocked first. The gate expects PAM to have
         // done it.
