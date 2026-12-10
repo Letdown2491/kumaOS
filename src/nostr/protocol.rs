@@ -1443,6 +1443,145 @@ mod tests {
     use crate::nostr::vault::{MemoryStore, SecretStore, Vault};
     use nostr::prelude::*;
 
+    /// The keys of one JSON object, sorted: the set is the promise.
+    fn keys(value: &serde_json::Value) -> Vec<String> {
+        let mut keys: Vec<String> =
+            value.as_object().expect("a JSON object").keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn sorted(want: &[&str]) -> Vec<String> {
+        let mut want: Vec<String> = want.iter().map(|k| k.to_string()).collect();
+        want.sort_unstable();
+        want
+    }
+
+    /// #166: kuma-shell's signer panel deserializes these documents by
+    /// field name (kumaUI's nostr.rs and nostr_panel.rs), and every one
+    /// of them comes from a struct here, so renaming a field would
+    /// change the wire without a word. Each optional field is filled,
+    /// so the whole set shows.
+    #[test]
+    fn the_documents_kuma_shell_reads_keep_their_field_names() {
+        let encoded = |response: OkResponse| -> serde_json::Value {
+            serde_json::from_str(&encode(&Response::Ok(response))).expect("one JSON line")
+        };
+
+        let prompt = super::super::policy::PromptView {
+            id: "1".into(),
+            app: "Notes".into(),
+            method: "sign_event".into(),
+            summary: "Sign a note".into(),
+            kind: Some(1),
+            kind_label: Some("note".into()),
+            content: Some("hello".into()),
+            sensitive: false,
+            retries: 0,
+            detail: Some("for npub1".into()),
+        };
+        let doc = encoded(OkResponse::Prompts { ok: true, prompts: vec![prompt] });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "prompts"]));
+        assert_eq!(
+            keys(&doc["prompts"][0]),
+            sorted(&[
+                "id",
+                "app",
+                "method",
+                "summary",
+                "kind",
+                "kind_label",
+                "content",
+                "sensitive",
+                "retries",
+                "detail",
+            ])
+        );
+
+        let app = super::super::policy::Paired {
+            pubkey: "ab".repeat(32),
+            level: super::super::policy::Level::Trust,
+            paired_at: 1,
+            name: Some("Notes".into()),
+            image: Some("https://example.com/i.png".into()),
+            perms: Some("sign_event:1".into()),
+            url: Some("https://example.com".into()),
+            revoked_at: Some(2),
+            needs_uri: true,
+            request_count: 3,
+            last_used_at: Some(4),
+        };
+        let doc = encoded(OkResponse::Apps { ok: true, apps: vec![app] });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "apps"]));
+        assert_eq!(
+            keys(&doc["apps"][0]),
+            sorted(&[
+                "pubkey",
+                "level",
+                "paired_at",
+                "name",
+                "image",
+                "perms",
+                "url",
+                "revoked_at",
+                "needs_uri",
+                "request_count",
+                "last_used_at",
+            ])
+        );
+        // the panel sends these words back to `kuma-nostr level`
+        assert_eq!(doc["apps"][0]["level"], "trust");
+
+        let entry = super::super::policy::LogEntry {
+            at: 1,
+            app: "Notes".into(),
+            method: "sign_event".into(),
+            summary: "Sign a note".into(),
+            verdict: "approved".into(),
+            note: false,
+        };
+        let doc = encoded(OkResponse::Log { ok: true, log: vec![entry] });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "log"]));
+        assert_eq!(
+            keys(&doc["log"][0]),
+            sorted(&["at", "app", "method", "summary", "verdict", "note"])
+        );
+
+        let vault = VaultFact {
+            exists: true,
+            unlocked: true,
+            pubkey: Some("npub1".into()),
+            relays: vec!["wss://relay.example".into()],
+            connected: vec!["wss://relay.example".into()],
+            uri: Some("bunker://x".into()),
+            inactivity: Some(InactivityFact { window_secs: 3600, remaining_secs: 60 }),
+            keyring_locked: Some(false),
+        };
+        let doc =
+            encoded(OkResponse::Status { ok: true, vault, shed: 0, pairings_unreadable: None });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "vault", "shed"]));
+        assert_eq!(
+            keys(&doc["vault"]),
+            sorted(&[
+                "exists",
+                "unlocked",
+                "pubkey",
+                "relays",
+                "connected",
+                "uri",
+                "inactivity",
+                "keyring_locked",
+            ])
+        );
+        assert_eq!(keys(&doc["vault"]["inactivity"]), sorted(&["window_secs", "remaining_secs"]));
+
+        // `bunker --json` and the destroy preview: one field each
+        let doc = encoded(OkResponse::Mint { ok: true, uri: "bunker://x".into() });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "uri"]));
+        let doc = encoded(OkResponse::DestroyDryRun { ok: true, would: "delete the key".into() });
+        assert_eq!(keys(&doc), sorted(&["ok", "verb", "would"]));
+    }
+
     async fn daemon() -> Daemon<MemoryStore> {
         Daemon::new(Vault::new(MemoryStore::default()), Vec::new(), None).0
     }

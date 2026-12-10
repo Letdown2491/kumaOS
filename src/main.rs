@@ -1991,6 +1991,21 @@ fn stage(tag: &str, built: Option<&str>) -> Result<bool> {
 /// no lock yet, and a declared base with a lock that may have moved.
 /// Assembled apart from the prints so the shape tests can hold their
 /// exact keys without a registry round trip.
+/// `update --check`'s `updates` object. kuma-shell reads `moved` (each
+/// entry's name, from, to and severity) and `security` (#166).
+fn updates_json(source: &str, moved: Result<&Vec<updates::Move>, String>) -> Value {
+    match moved {
+        Ok(moved) => serde_json::json!({
+            "checked": true, "source": source,
+            "moved": updates::moves_json(moved),
+            "security": updates::security_count(moved),
+        }),
+        Err(error) => serde_json::json!({
+            "checked": false, "source": source, "error": error,
+        }),
+    }
+}
+
 fn check_composed_response(
     base: &str,
     locked: bool,
@@ -2074,17 +2089,8 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
             _ => vec![update],
         };
         if json {
-            let updates = match &moved {
-                Ok(moved) => serde_json::json!({
-                    "checked": true, "source": source.name(),
-                    "moved": updates::moves_json(moved),
-                    "security": updates::security_count(moved),
-                }),
-                Err(err) => serde_json::json!({
-                    "checked": false, "source": source.name(),
-                    "error": err.to_string(),
-                }),
-            };
+            let updates =
+                updates_json(source.name(), moved.as_ref().map_err(|err| err.to_string()));
             check_composed_response(
                 base.as_str(),
                 lock.is_some(),
@@ -6760,6 +6766,68 @@ mod tests {
         shape(&doc, &["ok", "check", "lane", "actions"]);
         assert_eq!(doc.get("ok"), Some(&serde_json::Value::Bool(true)));
         assert_eq!(doc.get("lane"), Some(&"none".into()));
+    }
+
+    /// #166: kuma-shell reads inside the update documents, one level
+    /// below the keys the shape tests hold. Each name here is one its
+    /// Kuma Updates panel parses (kumaUI's updates.rs).
+    #[test]
+    fn what_kuma_shell_reads_inside_the_update_checks_holds() {
+        let moved = vec![updates::Move {
+            name: "openssl".into(),
+            from: "3.5.1-1.fc45".into(),
+            to: "3.5.1-2.fc45".into(),
+            severity: Some("Important"),
+        }];
+        let doc = updates_json("dnf", Ok(&moved));
+        shape(&doc, &["checked", "source", "moved", "security"]);
+        shape(&doc["moved"][0], &["name", "from", "to", "severity"]);
+        assert_eq!(doc["moved"][0]["name"], "openssl");
+        assert_eq!(doc["security"], 1);
+        let failed = updates_json("dnf", Err("no network".into()));
+        shape(&failed, &["checked", "source", "error"]);
+        assert_eq!(failed["checked"], false);
+
+        for (fetch, lane) in [(true, "fetch"), (false, "delta")] {
+            let doc = upgrade_check_response(
+                "ghcr.io/letdown2491/kuma:niri",
+                fetch,
+                (Some("45.12.0".to_string()), Some("sha256:aaa".to_string())),
+                (Some("45.13.0".to_string()), Some("sha256:bbb".to_string())),
+                &DeltaVerdict::Behind,
+                &[],
+            )
+            .document();
+            assert_eq!(doc["lane"], lane);
+            assert_eq!(doc["status"], "behind");
+            shape(&doc["running"], &["version", "digest"]);
+            shape(&doc["release"], &["version", "digest"]);
+            assert_eq!(doc["running"]["version"], "45.12.0");
+            assert_eq!(doc["release"]["version"], "45.13.0");
+        }
+        // the shell knows these three statuses and no others
+        assert_eq!(DeltaVerdict::Current.name(), "current");
+        assert_eq!(DeltaVerdict::Behind.name(), "behind");
+        assert_eq!(DeltaVerdict::Unknown.name(), "unknown");
+    }
+
+    /// #166: `upgrade --yes --json` closes with the document the panel
+    /// reads `staged` and `version` from, to offer a restart and name
+    /// the release.
+    #[test]
+    fn the_upgrade_documents_keep_their_shape() {
+        let doc = upgrade_staged_response(
+            Some("45.13.0".to_string()),
+            Some("sha256:bbb".to_string()),
+            reboot_action(),
+        )
+        .document();
+        shape(&doc, &["ok", "staged", "version", "digest", "actions"]);
+        assert_eq!(doc["staged"], true);
+        assert_eq!(doc["version"], "45.13.0");
+        let doc = upgrade_current_response("ghcr.io/letdown2491/kuma:niri").document();
+        shape(&doc, &["ok", "staged", "current", "origin", "actions"]);
+        assert_eq!(doc["staged"], false);
     }
 
     /// #67: the delta lane's verdict comes from the record the lane

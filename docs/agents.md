@@ -1,8 +1,7 @@
 # Scripts and AI agents
 
 This page is for scripts, AI agents, and other programs that run kuma.
-Use `--json`, which also tells you what you can do next. Don't read
-kuma's normal messages or rely on exit codes, because they can change.
+Use `--json`, which also tells you what you can do next. Don't read kuma's normal messages, because they can change. Without `--json`, don't rely on exit codes either.
 
 1. Run `kuma --json`. It returns the `state`, the `facts`, and a list of
    `actions`.
@@ -120,6 +119,12 @@ Its `lane` says how the upgrade would be installed:
 
 `lane` and these three values won't change.
 
+`running` and `release` each have the `version` and `digest` of the system that's running and of the newest release. Either can be null if kuma can't tell.
+
+`kuma upgrade --yes --json` has `staged`. When it's true, `version` is the release that starts after a restart. `kuma update --yes --json` also has `staged`, and `up_to_date`, which is true when nothing changed.
+
+When kuma builds the base itself, `kuma update --check --json` has `updates`. If `checked` is true, `moved` lists each package that would change, with `name`, `from`, `to` and `severity`, and `security` counts the ones with a security fix. `severity` is null when no security advisory covers the package. If `checked` is false, kuma couldn't check, `error` says why, and there's no `moved`, so don't show that as "no updates".
+
 `kuma update` and `kuma update --check` have a `fedora_release` field,
 with `current`, `changed`, `from` and `to`. **If `changed` is true, ask a
 person before you install it, even if you normally install updates
@@ -155,8 +160,7 @@ These commands can make changes, and support `--json`:
 
 With `--json`, each one gives you one JSON response:
 
-- **If it works,** `ok` is true. The response has the results and the
-  next `actions`.
+- **If it works,** `ok` is true and the exit code is zero. The response has the results and the next `actions`.
 - **If it fails,** `ok` is false and `error` says what went wrong. The
   exit code isn't zero. The commands in
   [Check the computer](#check-the-computer) also do this if they can't
@@ -302,7 +306,7 @@ These commands only read information:
 | Command | What you get |
 |---|---|
 | `kuma-nostr status --json` | whether there's a key and if it's unlocked, its public identity, the pairing link, and the automatic lock setting |
-| `kuma-nostr prompts --json` | waiting requests, with `id`, `app`, `method` and `summary`. If an app wants something signed, `detail` has the exact unsigned event. |
+| `kuma-nostr prompts --json` | waiting requests, with `id`, `app`, `method` and `summary`. If an app wants an event signed, `kind` and `kind_label` say what kind it is, `content` has its text, and `sensitive` is true when it touches identity, privacy or a wallet. `detail` has anything those don't cover, such as who a decryption is for. |
 | `kuma-nostr apps --json` | paired apps, with their access levels, names, requested permissions, and whether they've been revoked |
 | `kuma-nostr log --json` | the last 500 requests, answers and pairings, which are kept after a restart |
 

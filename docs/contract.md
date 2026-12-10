@@ -51,6 +51,7 @@ release in a virtual machine and upgrade it.
   releases too. This doesn't cover
   [commands that don't have JSON output](agents.md#commands-without-json-output).
   That list is part of this promise.
+- **Exit codes with `--json`:** the exit code is zero when `ok` is true, and isn't zero when `ok` is false. This is true of `kuma` and `kuma-nostr`.
 - **Published images:** once we publish an image with a version tag, we
   never delete, move or change that tag. People's computers and our
   upgrade tests use them.
@@ -79,7 +80,7 @@ of guessing.
 We don't make promises about these:
 
 - **`kuma.lock`:** kuma creates this file. Any release can replace it.
-- **Exit codes:** scripts should read the `--json` output instead.
+- **Exit codes without `--json`:** scripts should read the `--json` output instead.
 - **Messages:** the wording of anything outside `--json` can change.
 - **The installer's files and volume label:** each release's installer
   works on its own.

@@ -36,9 +36,15 @@ fn kuma(args: &[&str]) -> serde_json::Value {
         .output()
         .expect("the test binary runs kuma");
     let stdout = String::from_utf8(out.stdout).expect("stdout is utf-8");
-    serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+    let doc: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
         panic!("`kuma {args:?}` stdout was not one JSON document ({e}): {stdout:?}")
-    })
+    });
+    // The contract promises the exit code agrees with `ok` (#166):
+    // kuma-shell trusts a document only from a run that exited zero.
+    if let Some(ok) = doc.get("ok").and_then(serde_json::Value::as_bool) {
+        assert_eq!(out.status.success(), ok, "`kuma {args:?}` exit code disagrees with ok: {doc}");
+    }
+    doc
 }
 
 /// The exact keys a document carries. The map is a BTreeMap, so the
