@@ -305,10 +305,10 @@ These commands only read information:
 
 | Command | What you get |
 |---|---|
-| `kuma-nostr status --json` | whether there's a key and if it's unlocked, its public identity, the pairing link, and the automatic lock setting |
-| `kuma-nostr prompts --json` | waiting requests, with `id`, `app`, `method` and `summary`. If an app wants an event signed, `kind` and `kind_label` say what kind it is, `content` has its text, and `sensitive` is true when it touches identity, privacy or a wallet. `detail` has anything those don't cover, such as who a decryption is for. |
-| `kuma-nostr apps --json` | paired apps, with their access levels, names, requested permissions, and whether they've been revoked |
-| `kuma-nostr log --json` | the last 500 requests, answers and pairings, which are kept after a restart |
+| `kuma-nostr status --json` | under `vault`: whether there's a key (`exists`) and if it's `unlocked`, its public identity (`pubkey`), the `relays` it uses and the ones it's `connected` to, the pairing link (`uri`), and the automatic lock in `inactivity`, whose `remaining_secs` counts down to it |
+| `kuma-nostr prompts --json` | waiting requests, with `id`, `app`, `method` and `summary`. If an app wants an event signed, `kind` and `kind_label` say what kind it is, `content` has its text, and `sensitive` is true when it touches identity, privacy or a wallet. `detail` has anything those don't cover, such as who a decryption is for, and `retries` counts how often the app asked again. |
+| `kuma-nostr apps --json` | paired apps, each with its `pubkey`, access `level`, `paired_at`, `name`, `image`, `url`, requested permissions (`perms`), `revoked_at` if it's been revoked, `request_count` and `last_used_at` |
+| `kuma-nostr log --json` | the last 500 requests, answers and pairings, which are kept after a restart, each with `at`, `app`, `method`, `summary` and its `verdict` |
 
 **Keep pairing links private.** Someone else could use an unused link to
 pair their own app.
