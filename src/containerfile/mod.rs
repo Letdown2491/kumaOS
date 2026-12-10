@@ -668,7 +668,7 @@ mod tests {
         // same deal the goldens are on.
         assert_eq!(
             kumaui_pin(),
-            Some(("e92de906341296c7335f14de4fe0e5f73ea6ffef".to_string(), "0.15.0".to_string()))
+            Some(("4d166b1827d9c8db6613f6049ef8bd0a946bfa25".to_string(), "0.16.1".to_string()))
         );
     }
 
