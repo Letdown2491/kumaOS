@@ -5329,7 +5329,14 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             at("runs the bootc lint", out.contains("bootc container lint"));
             at("bakes greenboot", out.contains(&dnf_install("greenboot")));
             at("converges the boot counter", out.contains("kuma-boot-health-sync.service"));
-            at("labels itself for GC", out.contains("LABEL io.kuma.image"));
+            // right after FROM, so every layer carries it: a failed
+            // build's leftovers have nothing above them to inherit it from
+            // (#161)
+            at(
+                "labels itself for GC from its first layer",
+                out.contains(&format!("FROM {}\nLABEL io.kuma.image=\"1\"\n", parsed.base_ref())),
+            );
+            assert_eq!(out.matches("LABEL io.kuma.image").count(), 1, "{name}: labeled once");
             at("bakes its own declaration", out.contains("COPY kuma.toml /usr/lib/kuma/kuma.toml"));
 
             // What this particular declaration asked for.

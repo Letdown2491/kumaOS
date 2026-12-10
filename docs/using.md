@@ -373,24 +373,13 @@ is locked for a day. To unlock it, use
 
 ### Free up space
 
-Builds leave files behind. `kuma clean` deletes the ones kuma doesn't
-need. **It also deletes leftover build containers and every Podman image
-without a name, even ones you made yourself. It doesn't ask first.** On
-kumaOS, this includes images that belong to root. It keeps images that a
-container is using. If you use Podman for other things, look for images
-called `<none>` first:
-
-```console
-$ podman images
-$ sudo podman images
-```
-
-If you want to keep one, give it a name with `podman tag`, or `sudo
-podman tag` if it belongs to root. Then run:
+Builds leave files behind. `kuma clean` deletes the ones kuma doesn't need: images from earlier and failed builds, and build containers that an interrupted build left. It only deletes kuma's own, so images and containers from other programs that use Podman are safe. On kumaOS, it also cleans root's Podman storage. It keeps images that a container is using.
 
 ```console
 $ kuma clean
 ```
+
+Leftovers from builds made before kumaOS 45.13.0 can't be told apart from other programs' images, so `kuma clean` leaves them. To remove them, run `podman image prune`, which deletes every unnamed image, including other programs' ones.
 
 ### Run a command without access to your files
 

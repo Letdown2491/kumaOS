@@ -5183,23 +5183,9 @@ fn check_boot_health(report: &mut impl FnMut(Grade, &str, String, Option<Action>
 /// arriving from a background thread would interleave with the output.
 fn build_leftovers_probe() -> std::thread::JoinHandle<(Option<usize>, Option<usize>)> {
     std::thread::spawn(|| {
-        let dangling = host_output(&["podman", "images", "-f", "dangling=true", "-q"])
-            .map(|out| out.lines().filter(|l| !l.trim().is_empty()).count())
-            .ok();
-        let abandoned = host_output_any(&[
-            "podman",
-            "ps",
-            "-a",
-            "--external",
-            "--format",
-            "{{.Names}} {{.Status}}",
-        ])
-        .map(|out| {
-            out.lines()
-                .filter(|l| l.contains("-working-container") && l.ends_with(" Storage"))
-                .count()
-        })
-        .ok();
+        // kuma's own only, the same set `kuma clean` removes (#161)
+        let dangling = crate::leftovers::dangling().map(|ids| ids.len()).ok();
+        let abandoned = crate::leftovers::abandoned().map(|ids| ids.len()).ok();
         (dangling, abandoned)
     })
 }

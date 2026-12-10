@@ -2189,8 +2189,6 @@ pub(crate) mod tests {
         ("kuma passwd partner", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("sudo firewall-cmd --permanent --zone=public --add-service=ssh", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("sudo firewall-cmd --reload", Proof::Unexecuted("not a kuma command; nothing here runs it")),
-        ("podman images", Proof::Unexecuted("not a kuma command; nothing here runs it")),
-        ("sudo podman images", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("kuma clean", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("cd ~/my-project", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("kuma run no-home -- npm install", Proof::Unexecuted("smoke.sh runs both modes with /bin/true, and not npm")),

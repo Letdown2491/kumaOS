@@ -14,6 +14,7 @@ mod inspect;
 mod install;
 mod inventory;
 mod keymap;
+mod leftovers;
 mod liveiso;
 mod lock;
 mod overrides;
@@ -3580,26 +3581,12 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     }
     let before = avail_bytes();
 
-    let external = host_output_any(&[
-        "podman",
-        "ps",
-        "-a",
-        "--external",
-        "--format",
-        "{{.ID}} {{.Names}} {{.Status}}",
-    ])
-    .unwrap_or_default();
-    let abandoned: Vec<&str> = external
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let (id, name, status) = (fields.next()?, fields.next()?, fields.next()?);
-            (status == "Storage" && name.contains("-working-container")).then_some(id)
-        })
-        .collect();
+    // Only kuma's own (#161): other programs' build containers aren't
+    // kuma's to remove.
+    let abandoned = leftovers::abandoned().unwrap_or_default();
     if !abandoned.is_empty() {
         let mut args = vec!["podman", "rm", "--force"];
-        args.extend(&abandoned);
+        args.extend(abandoned.iter().map(String::as_str));
         host_output(&args)?; // capture the ID-per-line chatter
         tell(format!(
             "Removed {}.",
@@ -3611,7 +3598,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
         ));
     }
 
-    let pruned = prune_dangling(&["podman", "image", "prune", "-f"])?;
+    let pruned = prune_dangling(&leftovers::prune_command(false))?;
     if pruned > 0 {
         tell(format!("Removed {}.", say::counted(pruned, "unused image", "unused images")));
     }
@@ -3624,27 +3611,25 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     // telling the truth, together a lie. Naming the holder turns the
     // finding into a road; deleting the container stays the holder's
     // owner's call.
-    let held: Vec<(String, Vec<String>)> =
-        host_output(&["podman", "images", "-f", "dangling=true", "-q"])
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .filter_map(|id| {
-                let holders = host_output(&[
-                    "podman",
-                    "ps",
-                    "-a",
-                    "--filter",
-                    &format!("ancestor={id}"),
-                    "--format",
-                    "{{.Names}}",
-                ])
-                .ok()?;
-                let holders: Vec<String> =
-                    holders.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
-                (!holders.is_empty()).then(|| (id.to_string(), holders))
-            })
-            .collect();
+    let held: Vec<(String, Vec<String>)> = leftovers::dangling()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| {
+            let holders = host_output(&[
+                "podman",
+                "ps",
+                "-a",
+                "--filter",
+                &format!("ancestor={id}"),
+                "--format",
+                "{{.Names}}",
+            ])
+            .ok()?;
+            let holders: Vec<String> =
+                holders.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+            (!holders.is_empty()).then(|| (id.to_string(), holders))
+        })
+        .collect();
     if !held.is_empty() {
         tell(format!(
             "Kept {} that containers still use; remove the containers to free them: {}",
@@ -3708,7 +3693,7 @@ fn clean(config_path: &Path, json: bool) -> Result<()> {
     // isn't part of kuma's flow. bootc's own image store is untouched.
     let mut root_pruned = 0;
     if Path::new("/run/ostree-booted").exists() {
-        match prune_dangling(&["sudo", "podman", "image", "prune", "-f"]) {
+        match prune_dangling(&leftovers::prune_command(true)) {
             Ok(n) if n > 0 => {
                 root_pruned = n;
                 tell(format!(
