@@ -113,6 +113,12 @@ To see every package in your system, look for the `dnf install` lines in:
 $ kuma generate
 ```
 
+## What it can't do yet
+
+- **Screen readers:** kumaOS doesn't include one, and the desktop and its own apps (Koguma, Higuma and Kamuy) can't be read by one, because the toolkit they're built with doesn't support the Linux accessibility system yet. You can use every panel with the keyboard. Apps built with GTK or Qt have their own screen reader support.
+- **Screen rotation:** screens on 2-in-1 laptops and tablets don't turn by themselves. You can rotate a screen in display settings.
+- **Laptops with two graphics chips:** apps run on the built-in one, and there's no menu option to start an app on the other. From a terminal, `DRI_PRIME=1` before a command starts it on the other chip.
+
 ## What you can change
 
 You can add Fedora packages with [`packages.rpm`](configuration.md#packages).
