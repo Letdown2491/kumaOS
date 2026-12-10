@@ -139,6 +139,65 @@ async fn search_items(
     Ok(items)
 }
 
+/// The item to read when a search answers more than one: the one written
+/// last. `save` leaves one item, but a daemon can make a second behind its
+/// back: oo7's migration of a gnome-keyring keyring adds `xdg:schema` to
+/// every item, so the next save's replace finds no exact match and creates
+/// a new item beside the migrated one, and the search matches both (#43).
+/// Reading the first match then read the stale copy, and every change made
+/// after the migration was lost at the next start. A `Modified` that can't
+/// be read counts as oldest, so a readable newer item always wins.
+async fn newest_item(
+    conn: &Connection,
+    items: Vec<OwnedObjectPath>,
+) -> Result<Option<OwnedObjectPath>> {
+    if items.len() < 2 {
+        return Ok(items.into_iter().next());
+    }
+    let mut dated = Vec::with_capacity(items.len());
+    for item in items {
+        let modified = match item_proxy(conn, &item).await {
+            Ok(proxy) => proxy.get_property::<u64>("Modified").await.unwrap_or(0),
+            Err(_) => 0,
+        };
+        dated.push((item, modified));
+    }
+    Ok(pick_newest(dated))
+}
+
+/// The newest of several dated items; on a tie, the first, so the choice
+/// never depends on anything but the dates and the search's order.
+fn pick_newest<T>(dated: Vec<(T, u64)>) -> Option<T> {
+    let mut newest: Option<(T, u64)> = None;
+    for (item, modified) in dated {
+        if newest.as_ref().is_none_or(|(_, best)| modified > *best) {
+            newest = Some((item, modified));
+        }
+    }
+    newest.map(|(item, _)| item)
+}
+
+/// The matches a save leaves behind: every one but the item it just wrote.
+fn strays<'a>(matches: &'a [OwnedObjectPath], kept: &OwnedObjectPath) -> Vec<&'a OwnedObjectPath> {
+    matches.iter().filter(|item| *item != kept).collect()
+}
+
+/// Delete one item. A prompt path of "/" is the spec's "nothing to prompt
+/// for": the delete is done. A real prompt path means the item sits behind
+/// a lock the gate expects PAM to have opened already.
+async fn delete_item(conn: &Connection, item: &OwnedObjectPath) -> Result<()> {
+    let proxy = item_proxy(conn, item).await?;
+    // One OUT arg marshals bare — no wrapper tuple.
+    let prompt: OwnedObjectPath = proxy
+        .call("Delete", &())
+        .await
+        .with_context(|| anyhow!("the keyring refused the delete ({item})"))?;
+    if !wants_prompt(prompt.as_str()) {
+        bail!("deleting the key would need a keyring password prompt, but the keyring should already be unlocked from logging in");
+    }
+    Ok(())
+}
+
 /// The bytes of an item's secret, read through the session.
 async fn item_secret(
     conn: &Connection,
@@ -187,8 +246,8 @@ pub async fn load(attributes: &HashMap<String, String>) -> Result<Option<Vec<u8>
     let conn = connect().await?;
     let session = open_session(&conn).await?;
     let items = search_items(&conn, attributes).await?;
-    match items.first() {
-        Some(item) => Ok(Some(item_secret(&conn, item, &session).await?)),
+    match newest_item(&conn, items).await? {
+        Some(item) => Ok(Some(item_secret(&conn, &item, &session).await?)),
         None => {
             if default_collection_locked(&conn).await? {
                 bail!("{LOCKED_COLLECTION_MSG}");
@@ -298,7 +357,11 @@ async fn keyring_owner(conn: &Connection) -> Result<String> {
     Ok(bus.get_name_owner(name).await.context("the keyring is not running")?.to_string())
 }
 
-/// Write the payload, replacing whatever was there.
+/// Write the payload, replacing whatever was there. The replace only
+/// matches an item whose attributes are exactly these, so any other item
+/// the search matches is deleted after the write: one vault item, whatever
+/// a daemon's migration added to the old one (#43). Written first, swept
+/// second, so a failure part-way leaves a newer item, never none.
 pub async fn save(label: &str, attributes: &HashMap<String, String>, payload: &[u8]) -> Result<()> {
     let conn = connect().await?;
     let session = open_session(&conn).await?;
@@ -322,6 +385,10 @@ pub async fn save(label: &str, attributes: &HashMap<String, String>, payload: &[
         // done it.
         bail!("the login collection is locked; the gate expects PAM to have unlocked it at greetd");
     }
+    let matches = search_items(&conn, attributes).await?;
+    for stray in strays(&matches, &item) {
+        delete_item(&conn, stray).await?;
+    }
     Ok(())
 }
 
@@ -333,18 +400,7 @@ pub async fn remove(attributes: &HashMap<String, String>) -> Result<()> {
     let _session = open_session(&conn).await?;
     let items = search_items(&conn, attributes).await?;
     for item in &items {
-        let proxy = item_proxy(&conn, item).await?;
-        // One OUT arg marshals bare — no wrapper tuple. A prompt path of
-        // "/" is the spec's "nothing to prompt for": the delete is done.
-        // A real prompt path means the item sits behind a lock the gate
-        // expects PAM to have opened already.
-        let prompt: OwnedObjectPath = proxy
-            .call("Delete", &())
-            .await
-            .with_context(|| anyhow!("the keyring refused the delete ({item})"))?;
-        if !wants_prompt(prompt.as_str()) {
-            bail!("deleting the key would need a keyring password prompt, but the keyring should already be unlocked from logging in");
-        }
+        delete_item(&conn, item).await?;
     }
     Ok(())
 }
@@ -352,6 +408,38 @@ pub async fn remove(attributes: &HashMap<String, String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn path(p: &str) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(p).unwrap()
+    }
+
+    /// After oo7 migrated a gnome-keyring keyring, the search matched the
+    /// migrated item first and the vault's own later item second, and the
+    /// first was the stale one (#43). The newest is read, whatever the order.
+    #[test]
+    fn several_matches_read_the_newest() {
+        assert_eq!(pick_newest::<&str>(vec![]), None);
+        assert_eq!(pick_newest(vec![("only", 0)]), Some("only"));
+        assert_eq!(pick_newest(vec![("migrated", 100), ("saved", 200)]), Some("saved"));
+        assert_eq!(pick_newest(vec![("saved", 200), ("migrated", 100)]), Some("saved"));
+        // an unreadable date counts as 0, so a dated item wins over it
+        assert_eq!(pick_newest(vec![("unknown", 0), ("dated", 5)]), Some("dated"));
+        // a tie keeps the search's first
+        assert_eq!(pick_newest(vec![("a", 7), ("b", 7)]), Some("a"));
+    }
+
+    #[test]
+    fn a_save_sweeps_every_match_but_its_own() {
+        let (old, new) = (
+            path("/org/freedesktop/secrets/collection/login/1"),
+            path("/org/freedesktop/secrets/collection/login/2"),
+        );
+        assert_eq!(strays(&[old.clone(), new.clone()], &new), [&old]);
+        assert_eq!(strays(&[new.clone(), old.clone()], &new), [&old]);
+        assert!(strays(std::slice::from_ref(&new), &new).is_empty());
+        // a daemon that did not list the new item yet still loses the old one
+        assert_eq!(strays(std::slice::from_ref(&old), &new), [&old]);
+    }
 
     /// The live proof: save, load back, and remove, against whatever daemon
     /// answers the session bus. Throwaway attributes, so the proof can never
@@ -373,6 +461,25 @@ mod tests {
             .expect("save against the live Secret Service");
         let loaded = load(&attributes).await.expect("load against the live Secret Service");
         assert_eq!(loaded.as_deref(), Some(b"the roundtrip bytes".as_slice()));
+
+        // oo7's migration adds attributes to an item (#43); a save must
+        // still leave one item, and a load must read the newest.
+        let mut migrated = attributes.clone();
+        migrated.insert("xdg:schema".to_string(), "org.freedesktop.Secret.Generic".to_string());
+        save("kuma live proof", &migrated, b"the migrated bytes")
+            .await
+            .expect("the migrated shape");
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        save("kuma live proof", &attributes, b"the newer bytes").await.expect("save over it");
+        let conn = connect().await.unwrap();
+        assert_eq!(
+            search_items(&conn, &attributes).await.unwrap().len(),
+            1,
+            "the save left a stray"
+        );
+        let loaded = load(&attributes).await.expect("load after the sweep");
+        assert_eq!(loaded.as_deref(), Some(b"the newer bytes".as_slice()));
+
         remove(&attributes).await.expect("remove against the live Secret Service");
         let gone = load(&attributes).await.expect("load after remove");
         assert_eq!(gone, None, "the proof item survived its own delete");

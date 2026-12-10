@@ -10,6 +10,10 @@
 - **With `--json`, the exit code is now a promise.** It's zero when `ok` is true and isn't zero when `ok` is false, for both `kuma` and `kuma-nostr`. [Scripts and AI agents](docs/agents.md) now also lists the fields inside the update documents, such as each package's `severity`, and says that a failed package check has no `moved` list ([#166](https://github.com/Letdown2491/kumaOS/issues/166)).
 - **`kuma rollback` says what going back past the new app switcher needs.** When `~/.config/niri/local.kdl` holds the switcher's keys, it explains how to remove them before restarting into kumaOS 45.12.0 or older, whose desktop can't read them.
 
+### Fixed
+
+- **The Nostr signer keeps a single copy of your key in the keyring.** If something else added details to the keyring item, such as a move to another keyring service, the signer saved a second copy and could read the old one back after a restart, losing changes like new pairings. It now reads the newest copy and removes the others when it saves ([#43](https://github.com/Letdown2491/kumaOS/issues/43)).
+
 ## v45.12.0 (2026-12-09)
 
 The boot screen and disk unlock prompt show the kumaOS logo, kumaUI 0.15.0 brings a better terminal and working tray menus, and `kuma update` only needs GitHub when htree's version changes.
