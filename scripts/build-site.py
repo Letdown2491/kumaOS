@@ -276,6 +276,12 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.13.0: December 10, 2026
+
+- Your own niri settings go in `~/.config/niri/user.kdl`. If you added any to `local.kdl`, move them before you update. See [the release notes]({GH}/blob/main/CHANGELOG.md).
+- kumaUI is now version 0.16.1. Alt+Tab opens the shell's own app switcher, with your apps from every workspace and screen. Kuma Updates lists firmware updates too.
+- `kuma clean` only removes kuma's own leftovers, not other programs' Podman images.
+
 ## 45.12.0: December 9, 2026
 
 - The boot screen shows the kumaOS logo. On an encrypted computer, the disk unlock prompt shows it too, with larger text and a password field.
