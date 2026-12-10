@@ -1961,6 +1961,21 @@ fn stage(tag: &str, built: Option<&str>) -> Result<bool> {
     Ok(deployment::Deployments::from_status_json(&json).staged.is_some())
 }
 
+/// `update --check`'s `updates` object. kuma-shell reads `moved` (each
+/// entry's name, from, to and severity) and `security` (#166).
+fn updates_json(source: &str, moved: Result<&Vec<updates::Move>, String>) -> Value {
+    match moved {
+        Ok(moved) => serde_json::json!({
+            "checked": true, "source": source,
+            "moved": updates::moves_json(moved),
+            "security": updates::security_count(moved),
+        }),
+        Err(error) => serde_json::json!({
+            "checked": false, "source": source, "error": error,
+        }),
+    }
+}
+
 /// The full update loop. The pull is the point: `kuma build` alone reuses
 /// the cached base, so a same-tag base (fedora-bootc:44) never moves
 /// without it. Unlike `kuma switch`, an unchanged system is a normal
@@ -1992,21 +2007,6 @@ fn stage(tag: &str, built: Option<&str>) -> Result<bool> {
 /// no lock yet, and a declared base with a lock that may have moved.
 /// Assembled apart from the prints so the shape tests can hold their
 /// exact keys without a registry round trip.
-/// `update --check`'s `updates` object. kuma-shell reads `moved` (each
-/// entry's name, from, to and severity) and `security` (#166).
-fn updates_json(source: &str, moved: Result<&Vec<updates::Move>, String>) -> Value {
-    match moved {
-        Ok(moved) => serde_json::json!({
-            "checked": true, "source": source,
-            "moved": updates::moves_json(moved),
-            "security": updates::security_count(moved),
-        }),
-        Err(error) => serde_json::json!({
-            "checked": false, "source": source, "error": error,
-        }),
-    }
-}
-
 fn check_composed_response(
     base: &str,
     locked: bool,
@@ -3562,8 +3562,10 @@ fn menu_cache_path() -> Option<PathBuf> {
 /// strands the previous image as a dangling <none>; worse, an interrupted
 /// build abandons its buildah "working container", which pins its layers
 /// while being invisible to `podman images` — one was found holding 68 GB.
-/// `kuma build` self-cleans its own label; this reclaims everything,
-/// including composed-base content tags the declaration no longer uses.
+/// `kuma build` self-cleans its own label; this reclaims the rest of
+/// kuma's own leftovers (only images and build containers carrying
+/// kuma's label, #161), including composed-base content tags the
+/// declaration no longer uses.
 fn clean(config_path: &Path, json: bool) -> Result<()> {
     // Held rather than printed as it goes, so the same run can render as
     // text or as one JSON document. Progress chatter from host::note
