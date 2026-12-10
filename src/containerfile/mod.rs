@@ -2583,21 +2583,23 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(!NIRI_PACKAGES.contains(&"waybar"), "nothing left to spawn");
     }
 
-    /// The local-override include is worthless anywhere but last: niri
-    /// merges includes positionally, so anything appended after it would
-    /// silently outrank the machine's own settings. The extras are catted
-    /// onto the end of the config, so last-in-extras is last-in-config.
+    /// The person's include is worthless anywhere but last: niri merges
+    /// includes positionally, so anything appended after it would
+    /// silently outrank the machine's own settings. kuma-shell's
+    /// local.kdl comes right before it, so a person's settings win over
+    /// the shell's too. The extras are catted onto the end of the
+    /// config, so last-in-extras is last-in-config.
     #[test]
-    fn the_local_override_include_has_the_last_word() {
-        let include = "include optional=true \"~/.config/niri/local.kdl\"";
-        assert_eq!(
-            NIRI_EXTRAS.trim_end().lines().next_back(),
-            Some(include),
-            "the local override must be the final line of the niri config"
-        );
+    fn the_users_include_has_the_last_word() {
+        let local = "include optional=true \"~/.config/niri/local.kdl\"";
+        let user = "include optional=true \"~/.config/niri/user.kdl\"";
+        let mut last = NIRI_EXTRAS.trim_end().lines().rev();
+        assert_eq!(last.next(), Some(user), "user.kdl must be the final line of the niri config");
+        assert_eq!(last.next(), Some(local), "the shell's local.kdl must come right before it");
         // required-and-absent would fail `niri validate` in the build, and
-        // every machine that never writes the file
+        // every machine that never writes the files
         assert!(!NIRI_EXTRAS.contains("include \"~/.config/niri/local.kdl\""));
+        assert!(!NIRI_EXTRAS.contains("include \"~/.config/niri/user.kdl\""));
         // the build appends extras after the merged upstream config, which
         // is the only reason last-in-extras means last-in-config
         let out = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));

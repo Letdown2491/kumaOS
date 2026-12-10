@@ -3278,6 +3278,9 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
                 json,
                 "kuma rollback would set this computer to start the previous system on the next restart. It runs:\n\n  sudo bootc rollback\n\nRunning kuma rollback again before you restart undoes it. A new system that's waiting for a restart, if there is one, is discarded.",
             );
+        if let Some(text) = switcher_rollback_note() {
+            note(&format!("\n{text}"));
+        }
         return Ok(());
     }
     let status = host_output(&["sudo", "bootc", "status", "--format", "json"]).context(
@@ -3307,7 +3310,34 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
         .field("staged_discarded", staged)
         .action(reboot)
         .print(json, &format!("\nThe next restart starts the previous system, {target}."));
+    if let Some(text) = switcher_rollback_note() {
+        note(&format!("\n{text}"));
+    }
     Ok(())
+}
+
+/// What going back past kumaUI 0.16.0 needs by hand (#168). That shell
+/// writes its app switcher's keys into niri's local.kdl, and an older
+/// one refuses the file: display settings stop saving and Alt+Tab
+/// spawns a command it does not know. Only the kuma doing the rollback
+/// can say so, since the older system's doctor has never heard of it.
+/// Which kumaUI the previous system carries is not cheap to read, so
+/// the note goes out whenever the blocks are there; a 0.16.0 or newer
+/// shell writes them back at its next start.
+const SWITCHER_ROLLBACK_NOTE: &str = "If the system you're going back to is kumaOS 45.12.0 or older, remove two blocks from ~/.config/niri/local.kdl before you restart: recent-windows, and the binds block that runs \"kuma-shell\" \"msg\" \"switcher\". Its desktop can't read them, so it would stop saving display settings and Alt+Tab would do nothing. A newer desktop adds them back by itself.";
+
+fn switcher_rollback_note() -> Option<&'static str> {
+    let home = std::env::var_os("HOME")?;
+    let text = std::fs::read_to_string(Path::new(&home).join(".config/niri/local.kdl")).ok()?;
+    has_switcher_blocks(&text).then_some(SWITCHER_ROLLBACK_NOTE)
+}
+
+/// Whether a local.kdl carries the switcher blocks kuma-shell writes
+/// from kumaUI 0.16.0 on.
+fn has_switcher_blocks(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        line.starts_with("recent-windows") || line.contains("\"kuma-shell\" \"msg\" \"switcher\"")
+    })
 }
 
 /// What a rollback would land on, from `bootc status --format json`: the
@@ -7148,6 +7178,24 @@ mod tests {
         assert!(text.contains("\"niri\""));
         assert!(text.contains("password_hash"));
         assert!(text.contains("crypt(5)"));
+    }
+
+    #[test]
+    fn the_switcher_blocks_are_found_and_an_older_store_is_not() {
+        // kumaUI 0.16.0's store, as its own golden writes it
+        let new = "output \"DP-1\" {\n    scale 1.25\n}\n\
+                   // kuma-shell's app switcher replaces niri's: niri's is off, and its keys reach the shell\n\
+                   recent-windows {\n    off\n}\n\
+                   binds {\n    \
+                   Alt+Tab { spawn \"kuma-shell\" \"msg\" \"switcher\" \"next\"; }\n    \
+                   Alt+Shift+Tab { spawn \"kuma-shell\" \"msg\" \"switcher\" \"back\"; }\n    \
+                   Alt+grave { spawn \"kuma-shell\" \"msg\" \"switcher\" \"windows\"; }\n}\n";
+        assert!(has_switcher_blocks(new));
+        // a store from before 0.16.0: displays and kuma-term's rule only
+        let old = "output \"DP-1\" {\n    scale 1.25\n}\n\
+                   window-rule {\n    match app-id=\"^kuma-term$\"\n    draw-border-with-background false\n}\n";
+        assert!(!has_switcher_blocks(old));
+        assert!(!has_switcher_blocks(""));
     }
 
     #[test]

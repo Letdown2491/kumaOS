@@ -352,8 +352,7 @@ These things stay when you update, but they aren't in the file:
 - **Services that you turned on just for yourself,** with
   `systemd --user`. `[services]` only controls services for the whole
   system.
-- **Display settings,** which are in `~/.config/niri/local.kdl`, because
-  each computer has different screens.
+- **Display settings,** which are in `~/.config/niri/local.kdl`, because each computer has different screens, and your own niri settings in `~/.config/niri/user.kdl`.
 - **Any files in `/etc` that the image never shipped.** Most of these are
   normal, so `kuma doctor` doesn't list them all. It does warn you about
   broken links to Flatpak permission files, and services that are turned

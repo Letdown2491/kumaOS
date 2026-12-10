@@ -132,7 +132,7 @@ pub(crate) fn stanza(layout: &str) -> String {
          // [system].keymap or by `kuma keymap apply` at runtime. The\n\
          // session config includes this file and the greeter's wrapper\n\
          // appends it; niri merges positionally, so this is the last word\n\
-         // in both, short of a person's own local.kdl.\n\
+         // in both, short of the display settings and a person's user.kdl.\n\
          input {{\n\
          \x20   keyboard {{\n\
          \x20       xkb {{\n\

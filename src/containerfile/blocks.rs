@@ -2800,24 +2800,31 @@ window-rule {
 
 // The machine's keymap ([system].keymap at compose time, `kuma keymap
 // apply` at runtime) rides as one input stanza in /etc/kuma/keymap.kdl,
-// included BEFORE the local.kdl include below so a person's own
-// override still wins
+// included BEFORE the local.kdl and user.kdl includes below so a
+// person's own override still wins
 // over the machine's layout. optional=true for the same reason the
 // local include carries it: machines that never name a keymap validate
 // with the file absent.
 include optional=true "/etc/kuma/keymap.kdl"
 
-// The machine's own deltas, and the LAST thing in this file on purpose:
-// niri merges includes positionally, so whatever is here wins over
-// everything above it. Without this a user who wants one setting changed
-// must copy the whole config into ~/.config/niri/config.kdl, which then
-// shadows /etc forever and goes stale the moment an image update rewrites
-// the config it was copied from. A few lines in local.kdl cost nothing and
-// never expire. optional=true is what lets the build's `niri validate` (and
-// every machine that never writes one) pass with the file absent; niri logs
-// a reload warning in that case and carries on. Both optional includes and
-// ~ expansion landed in niri 26.04, so this needs that or newer.
+// The machine's own deltas, last in this file on purpose: niri merges
+// includes positionally, so whatever comes later wins over everything
+// above it. Without them a user who wants one setting changed must copy
+// the whole config into ~/.config/niri/config.kdl, which then shadows
+// /etc forever and goes stale the moment an image update rewrites the
+// config it was copied from. optional=true is what lets the build's
+// `niri validate` (and every machine that never writes one) pass with
+// the file absent; niri logs a reload warning in that case and carries
+// on. Both optional includes and ~ expansion landed in niri 26.04, so
+// this needs that or newer.
+//
+// Two files, because one has an owner already. kuma-shell keeps its
+// display settings and its own fixed blocks (the switcher's keys since
+// kumaUI 0.16.0) in local.kdl, rewrites it whole, and stops saving if
+// it finds anything else there. user.kdl is the person's, nothing
+// writes it, and it comes last so their settings win over the shell's.
 include optional=true "~/.config/niri/local.kdl"
+include optional=true "~/.config/niri/user.kdl"
 "##;
 
 /// The shell, supervised.

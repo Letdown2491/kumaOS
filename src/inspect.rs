@@ -2751,8 +2751,9 @@ fn read_untrusted(path: &Path) -> Option<String> {
 /// copied from, which is the machine this check was written on: its
 /// media keys spawned a binary from the image before the last rename.
 /// The image's config ends with `include optional=true` on
-/// `.config/niri/local.kdl` precisely so a full copy is never needed;
-/// that file's deltas survive either way.
+/// `.config/niri/local.kdl` (the shell's) and `.config/niri/user.kdl`
+/// (the person's) precisely so a full copy is never needed;
+/// their deltas survive either way.
 ///
 /// A shadow with every absolute spawn resolvable is a Warn: nothing it
 /// binds is dead today, but the same staleness applies and nothing here
@@ -2811,7 +2812,7 @@ fn check_niri_shadow_at(
                 Some(Action::new(
                     "move",
                     format!("mv {} {aside}", shadow.display()),
-                    "sets it aside; your own changes in local.kdl still apply",
+                    "sets it aside; your own settings in user.kdl still apply",
                 )),
             );
         } else {
@@ -2827,7 +2828,7 @@ fn check_niri_shadow_at(
                     "move",
                     format!("mv {} {aside}", shadow.display()),
                     "sets it aside so this system's config runs again; log out and back in \
-                     after. Your own changes in local.kdl still apply",
+                     after. Your own settings in user.kdl still apply",
                 )),
             );
         }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- **Your own niri settings go in `~/.config/niri/user.kdl`.** The docs used to say you could put them in `~/.config/niri/local.kdl`, but the desktop rewrites that file and stops saving display settings if it finds anything it didn't write. niri now also reads `user.kdl`, last, so your settings there win over the system's and the desktop's. If you added your own settings to `local.kdl`, move them to `user.kdl` ([#168](https://github.com/Letdown2491/kumaOS/issues/168)).
+- **`kuma rollback` says what going back past the new app switcher needs.** When `~/.config/niri/local.kdl` holds the switcher's keys, it explains how to remove them before restarting into kumaOS 45.12.0 or older, whose desktop can't read them.
+
 ## v45.12.0 (2026-12-09)
 
 The boot screen and disk unlock prompt show the kumaOS logo, kumaUI 0.15.0 brings a better terminal and working tray menus, and `kuma update` only needs GitHub when htree's version changes.

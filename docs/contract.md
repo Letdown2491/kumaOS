@@ -86,9 +86,8 @@ We don't make promises about these:
 - **`kuma generate`:** what it prints can change.
 - **`KUMA_TRACE` names:** we try not to change them, so you can compare
   runs. We may add more detail.
-- **`~/.config/niri/local.kdl`:** this is your file. Your settings in it
-  can override newer kumaOS defaults. kuma can't check for that, because
-  niri can't show the combined settings.
+- **`~/.config/niri/user.kdl`:** this is your file. Your settings in it can override newer kumaOS defaults. kuma can't check for that, because niri can't show the combined settings.
+- **`~/.config/niri/local.kdl`:** the desktop keeps your display settings and its own keys here, and rewrites it. It stops saving display settings if it finds anything else in the file, so put your own settings in `user.kdl`.
 - **Your own dconf settings:** kumaOS only sets the system's defaults. It
   never reads or changes your settings. If you've changed one, yours is
   used even if our default changes. This includes settings that Flatpak
