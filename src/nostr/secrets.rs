@@ -165,21 +165,30 @@ async fn newest_item(
     Ok(pick_newest(dated))
 }
 
-/// The newest of several dated items; on a tie, the first, so the choice
-/// never depends on anything but the dates and the search's order.
+/// The newest of several dated items. A tie goes to the later one in the
+/// search's order: `Modified` counts whole seconds, and both gnome-keyring
+/// and oo7 list a collection's items in the order they were made, so the
+/// later is the one a save wrote after a migration.
 fn pick_newest<T>(dated: Vec<(T, u64)>) -> Option<T> {
     let mut newest: Option<(T, u64)> = None;
     for (item, modified) in dated {
-        if newest.as_ref().is_none_or(|(_, best)| modified > *best) {
+        if newest.as_ref().is_none_or(|(_, best)| modified >= *best) {
             newest = Some((item, modified));
         }
     }
     newest.map(|(item, _)| item)
 }
 
-/// The matches a save leaves behind: every one but the item it just wrote.
+/// The matches a save leaves behind: every other item in the collection it
+/// just wrote to. The search covers every collection on the bus, and an
+/// item in another keyring is not the save's to delete.
 fn strays<'a>(matches: &'a [OwnedObjectPath], kept: &OwnedObjectPath) -> Vec<&'a OwnedObjectPath> {
-    matches.iter().filter(|item| *item != kept).collect()
+    let collection = kept.as_str().rsplit_once('/').map_or("", |(collection, _)| collection);
+    matches
+        .iter()
+        .filter(|item| *item != kept)
+        .filter(|item| item.as_str().rsplit_once('/').map(|(c, _)| c) == Some(collection))
+        .collect()
 }
 
 /// Delete one item. A prompt path of "/" is the spec's "nothing to prompt
@@ -358,8 +367,8 @@ async fn keyring_owner(conn: &Connection) -> Result<String> {
 }
 
 /// Write the payload, replacing whatever was there. The replace only
-/// matches an item whose attributes are exactly these, so any other item
-/// the search matches is deleted after the write: one vault item, whatever
+/// matches an item whose attributes are exactly these, so any other
+/// matching item in the same collection is deleted after the write: one vault item, whatever
 /// a daemon's migration added to the old one (#43). Written first, swept
 /// second, so a failure part-way leaves a newer item, never none.
 pub async fn save(label: &str, attributes: &HashMap<String, String>, payload: &[u8]) -> Result<()> {
@@ -424,8 +433,9 @@ mod tests {
         assert_eq!(pick_newest(vec![("saved", 200), ("migrated", 100)]), Some("saved"));
         // an unreadable date counts as 0, so a dated item wins over it
         assert_eq!(pick_newest(vec![("unknown", 0), ("dated", 5)]), Some("dated"));
-        // a tie keeps the search's first
-        assert_eq!(pick_newest(vec![("a", 7), ("b", 7)]), Some("a"));
+        // a tie goes to the later item, the one made after the migration
+        assert_eq!(pick_newest(vec![("migrated", 7), ("saved", 7)]), Some("saved"));
+        assert_eq!(pick_newest(vec![("unknown", 0), ("also unknown", 0)]), Some("also unknown"));
     }
 
     #[test]
@@ -439,6 +449,9 @@ mod tests {
         assert!(strays(std::slice::from_ref(&new), &new).is_empty());
         // a daemon that did not list the new item yet still loses the old one
         assert_eq!(strays(std::slice::from_ref(&old), &new), [&old]);
+        // a copy in another keyring is not the save's to delete
+        let elsewhere = path("/org/freedesktop/secrets/collection/backup/1");
+        assert_eq!(strays(&[old.clone(), elsewhere, new.clone()], &new), [&old]);
     }
 
     /// The live proof: save, load back, and remove, against whatever daemon
