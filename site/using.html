@@ -276,7 +276,7 @@ is locked for a day. To unlock it, use
 <h3 id="free-up-space">Free up space</h3>
 <p>Builds leave files behind. <code>kuma clean</code> deletes the ones kuma doesn’t need: images from earlier and failed builds, and build containers that an interrupted build left. It only deletes kuma’s own, so images and containers from other programs that use Podman are safe. On kumaOS, it also cleans root’s Podman storage. It keeps images that a container is using.</p>
 <pre tabindex="0">kuma clean</pre>
-<p>Leftovers from builds made before kumaOS 45.13.0 can’t be told apart from other programs’ images, so <code>kuma clean</code> leaves them. To remove them, run <code>podman image prune</code>, which deletes every unnamed image, including other programs’ ones.</p>
+<p>Leftovers from builds made before kumaOS 45.13.0 can’t be told apart from other programs’ images, so <code>kuma clean</code> leaves them. To remove them, run <code>podman image prune</code>, which deletes every unnamed image, including other programs’.</p>
 <h3 id="run-a-command-without-access-to-your-files">Run a command without access to your files</h3>
 <p>Some tools run code from the internet when they install packages.
 <code>kuma run</code> hides your files from them, including snapshots. The only

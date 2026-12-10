@@ -379,7 +379,7 @@ Builds leave files behind. `kuma clean` deletes the ones kuma doesn't need: imag
 $ kuma clean
 ```
 
-Leftovers from builds made before kumaOS 45.13.0 can't be told apart from other programs' images, so `kuma clean` leaves them. To remove them, run `podman image prune`, which deletes every unnamed image, including other programs' ones.
+Leftovers from builds made before kumaOS 45.13.0 can't be told apart from other programs' images, so `kuma clean` leaves them. To remove them, run `podman image prune`, which deletes every unnamed image, including other programs'.
 
 ### Run a command without access to your files
 
