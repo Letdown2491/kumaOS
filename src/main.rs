@@ -3285,9 +3285,7 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
                 json,
                 "kuma rollback would set this computer to start the previous system on the next restart. It runs:\n\n  sudo bootc rollback\n\nRunning kuma rollback again before you restart undoes it. A new system that's waiting for a restart, if there is one, is discarded.",
             );
-        if let Some(text) = switcher_rollback_note() {
-            note(&format!("\n{text}"));
-        }
+        note_switcher_rollback();
         return Ok(());
     }
     let status = host_output(&["sudo", "bootc", "status", "--format", "json"]).context(
@@ -3317,9 +3315,7 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
         .field("staged_discarded", staged)
         .action(reboot)
         .print(json, &format!("\nThe next restart starts the previous system, {target}."));
-    if let Some(text) = switcher_rollback_note() {
-        note(&format!("\n{text}"));
-    }
+    note_switcher_rollback();
     Ok(())
 }
 
@@ -3332,6 +3328,13 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
 /// the note goes out whenever the blocks are there; a 0.16.0 or newer
 /// shell writes them back at its next start.
 const SWITCHER_ROLLBACK_NOTE: &str = "If the system you're going back to is kumaOS 45.12.0 or older, remove two blocks from ~/.config/niri/local.kdl before you restart: recent-windows, and the binds block that runs \"kuma-shell\" \"msg\" \"switcher\". Its desktop can't read them, so it would stop saving display settings and Alt+Tab would do nothing. A newer desktop adds them back by itself.";
+
+/// Prints the note above, if it applies, on both of rollback's paths.
+fn note_switcher_rollback() {
+    if let Some(text) = switcher_rollback_note() {
+        note(&format!("\n{text}"));
+    }
+}
 
 fn switcher_rollback_note() -> Option<&'static str> {
     let home = std::env::var_os("HOME")?;
