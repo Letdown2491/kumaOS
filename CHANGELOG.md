@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- **kumaUI is now 0.17.0.** It fixes a lock screen leak: every fingerprint check left a file open, and after many hours locked, unlocking might have failed. Kamuy gains tiles for your graphics card (AMD only so far) and your drives' health, with a self-test you can run, and shows details for any process. The launcher finds settings as well as apps. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.17.0
+- **kuma uses tokio 1.54.2 and rustls 0.23.49**, along with the latest releases of six crates they and others depend on.
+
 ### Fixed
 
 - **Pushing to a private htree repository can no longer make it public.** htree moves from 0.5.5 to 0.5.26. With earlier versions, pushing to your own private or link-only `htree://` repository could publish it for everyone if the remote's address was missing its `#private` or `#k=` ending. The push now stops instead. If you have a repository like that, check its address with `git remote -v`. If it was already published, treat everything in its history as public and replace any passwords or keys it held, because updating can't take it back.
