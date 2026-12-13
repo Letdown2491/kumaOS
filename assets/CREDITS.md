@@ -83,11 +83,11 @@ repository.
 **htree** and **git-remote-htree**, from
 [hashtree](https://github.com/mmalmi/hashtree).
 
-- Source: <https://github.com/mmalmi/hashtree/tree/v0.5.5>
-- Not vendored. The image build downloads `hashtree-x86_64-unknown-linux-musl.tar.gz` from release `v0.5.5` (2026-12-03) and checks it against sha256 `b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68`, the digest GitHub lists for it. It is too big to vendor: 24 MB. Only the two binaries above are unpacked, unmodified.
+- Source: <https://github.com/mmalmi/hashtree/tree/v0.5.26>
+- Not vendored. The image build downloads `hashtree-x86_64-unknown-linux-musl.tar.gz` from release `v0.5.26` (2026-12-12) and checks it against sha256 `5c4fa962c578b2741f1ae8e1dd936e4b62d094499311cb65d3e88a4f35f9f1ee`, the digest GitHub lists for it. It is too big to vendor: 26 MB. Only the two binaries above are unpacked, unmodified.
 - License: [MIT](https://opensource.org/license/mit), full text in
   `htree/LICENSE`.
-- GitHub has build provenance for that digest, and `gh attestation verify` accepts it. It names hashtree's `release.yml` run on `master` at commit `6b3521ee8b6c72336ad822cc9a1d755e24c6f254`, which is the commit tag `v0.5.5` points to. Before moving the pin, run `gh attestation verify <archive> --repo mmalmi/hashtree`, check that the commit it names is the tag's, and check that both binaries are still under `hashtree/`. Use a `vX.Y.Z` tag: "latest" can be a different package.
+- GitHub has build provenance for that digest, and `gh attestation verify` accepts it. It names hashtree's `release.yml` run on `master` at commit `b58fefa24d21d87d9dfae5933d5d0399889043be`, which is the commit tag `v0.5.26` points to. Before moving the pin, run `gh attestation verify <archive> --repo mmalmi/hashtree`, check that the commit it names is the tag's, and check that both binaries are still under `hashtree/`. Use a `vX.Y.Z` tag: "latest" can be a different package.
 
 ## flathub/ (Flathub remote)
 

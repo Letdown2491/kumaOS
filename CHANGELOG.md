@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Pushing to a private htree repository can no longer make it public.** htree moves from 0.5.5 to 0.5.26. With earlier versions, pushing to your own private or link-only `htree://` repository could publish it for everyone if the remote's address was missing its `#private` or `#k=` ending. The push now stops instead. If you have a repository like that, check its address with `git remote -v`. If it was already published, treat everything in its history as public and replace any passwords or keys it held, because updating can't take it back.
+
 ## v45.13.0 (2026-12-10)
 
 kumaUI 0.16.1 brings the shell's own Alt+Tab app switcher and firmware updates in Kuma Updates, your own niri settings get a file of their own, and `kuma clean` stops touching other programs' Podman images.

@@ -265,14 +265,14 @@ RUN --mount=type=bind,source=ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz,target
     && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
     && rm -r /tmp/ngit-home
 RUN --mount=type=cache,target=/var/cache/kuma-htree,sharing=locked \
-    f=/var/cache/kuma-htree/hashtree-v0.5.5-x86_64-unknown-linux-musl.tar.gz \
+    f=/var/cache/kuma-htree/hashtree-v0.5.26-x86_64-unknown-linux-musl.tar.gz \
     && find /var/cache/kuma-htree -mindepth 1 ! -path "$f" -delete \
-    && { echo "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68  $f" | sha256sum -c --status - \
-    || curl -fsSL --retry 3 -o "$f" https://github.com/mmalmi/hashtree/releases/download/v0.5.5/hashtree-x86_64-unknown-linux-musl.tar.gz; } \
-    && echo "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68  $f" | sha256sum -c - \
+    && { echo "5c4fa962c578b2741f1ae8e1dd936e4b62d094499311cb65d3e88a4f35f9f1ee  $f" | sha256sum -c --status - \
+    || curl -fsSL --retry 3 -o "$f" https://github.com/mmalmi/hashtree/releases/download/v0.5.26/hashtree-x86_64-unknown-linux-musl.tar.gz; } \
+    && echo "5c4fa962c578b2741f1ae8e1dd936e4b62d094499311cb65d3e88a4f35f9f1ee  $f" | sha256sum -c - \
     && tar -xzf "$f" -C /usr/bin --no-same-owner --strip-components=1 hashtree/htree hashtree/git-remote-htree \
     && [ -x /usr/bin/git-remote-htree ] \
-    && /usr/bin/htree --version | grep -qxF "htree 0.5.5"
+    && /usr/bin/htree --version | grep -qxF "htree 0.5.26"
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 desktop-file-utils
 COPY kuma-nostr-panel.desktop /usr/share/applications/kuma-nostr-panel.desktop

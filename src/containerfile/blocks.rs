@@ -3741,7 +3741,7 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// need the CLI to clone or push.
 ///
 /// Fetched while the image builds, not vendored like ngit. The archive
-/// is 24 MB, which would make the repository two thirds bigger and every
+/// is 26 MB, which would make the repository two thirds bigger and every
 /// kuma binary that much bigger. The digest is checked before anything
 /// is unpacked, so a changed file fails the build either way.
 ///
@@ -3760,9 +3760,9 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// version at most once a day. It installs one only if its own
 /// `auto_install` setting is on, which is off by default, and /usr is
 /// read-only.
-pub(crate) const HTREE_PIN_VERSION: &str = "0.5.5";
+pub(crate) const HTREE_PIN_VERSION: &str = "0.5.26";
 pub(crate) const HTREE_TARBALL_SHA256: &str =
-    "b713c4cff0a71dce4e21fe8163fe5415f8f21aa7505eee5d0616a969ef149d68";
+    "5c4fa962c578b2741f1ae8e1dd936e4b62d094499311cb65d3e88a4f35f9f1ee";
 
 /// Where the htree step keeps its download between builds. A cache
 /// mount is never part of the image, and podman leaves no empty folder
