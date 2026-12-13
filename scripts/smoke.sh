@@ -4280,6 +4280,25 @@ print(" ".join(c["grade"] for c in d["checks"] if c["name"]=="backup") or "absen
             || bad "the declared timezone never reached the installed machine"
         ok "a declared timezone reaches an installed machine"
     else
+        # Only the login screen waits for the restore. ssh does not, so
+        # this can be in before the files are back: on 2026-12-13 it
+        # looked 1.4s after ssh came up, with the console still showing the
+        # restore starting, and failed. The request is deleted last, so its
+        # absence is what says done.
+        local restored=$((SECONDS + 300))
+        until guest "test ! -f /var/lib/kuma/restore-request"; do
+            if guest "systemctl is-failed -q kuma-restore.service"; then
+                sudoq "journalctl -b -u kuma-restore.service --no-pager" 2>&1 | sed "s/^/      /" || true
+                bad "the restore failed; console at $log"
+            fi
+            if [ $SECONDS -ge $restored ]; then
+                sudoq "journalctl -b -u kuma-restore.service --no-pager" 2>&1 | sed "s/^/      /" || true
+                bad "the restore did not finish within 300s; console at $log"
+            fi
+            sleep 2
+        done
+        ok "the restore finished, and cleared its request"
+
         grep -q 'the thing that must survive' < <(guest "cat ~/Documents/marker.txt") \
             || bad "the marker did not come back; console at $log"
         guest "test -s ~/Documents/bulk.bin" || bad "the bulk file did not come back"
@@ -4294,10 +4313,6 @@ print(" ".join(c["grade"] for c in d["checks"] if c["name"]=="backup") or "absen
             < <(sudoq "cat /etc/NetworkManager/system-connections/smoke.nmconnection") \
             || bad "the network connection did not come back; a restore would cost every wifi password"
         ok "the wifi password came back too"
-
-        guest "test ! -f /var/lib/kuma/restore-request" \
-            || bad "the restore request survived, so every boot would restore again"
-        ok "the request was cleared"
     fi
 
     sudoq "systemctl poweroff" >/dev/null 2>&1 || true
