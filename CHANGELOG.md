@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v45.14.0 (2026-12-12)
+## v45.14.0 (2026-12-13)
 
 htree now stops a push when it can tell it would make a private repository public, and kumaUI 0.17.0 fixes a lock screen leak, shows your drives' health and your graphics card in Kamuy, and finds settings from the launcher.
 
