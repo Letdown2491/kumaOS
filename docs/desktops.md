@@ -93,7 +93,7 @@ including many from Flathub, use their own.
 |---|---|
 | Files | Koguma (`kuma-files`) |
 | Terminal | Higuma (`kuma-term`) |
-| Checking what's using your computer | Kamuy (`kuma-monitor`) |
+| Checking what's using your computer, and your drives' health | Kamuy (`kuma-monitor`) |
 | Zip files and other archives | File Roller |
 | Screenshots and recordings | grim, slurp, swappy and wf-recorder |
 | Bluetooth | Blueman |
@@ -118,6 +118,7 @@ $ kuma generate
 - **Screen readers:** kumaOS doesn't include one, and the desktop and its own apps (Koguma, Higuma and Kamuy) can't be read by one, because the toolkit they're built with doesn't support the Linux accessibility system yet. You can use every panel with the keyboard. Apps built with GTK or Qt have their own screen reader support.
 - **Screen rotation:** screens on 2-in-1 laptops and tablets don't turn by themselves. You can rotate a screen in display settings.
 - **Laptops with two graphics chips:** apps run on the built-in one, and there's no menu option to start an app on the other. From a terminal, `DRI_PRIME=1` before a command starts it on the other chip.
+- **Graphics card use:** Kamuy can only show how busy AMD graphics cards are, not Intel or NVIDIA ones.
 
 ## What you can change
 

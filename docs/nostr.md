@@ -291,6 +291,8 @@ $ git clone nostr://<address>
 $ git clone htree://<address>
 ```
 
+**If your hashtree repository is private, keep the part of its address after the `#`.** That's `#private` for one only you can open, and `#k=` and a key for one that people with the link can open. If you pushed without it, kumaOS 45.13.0 and older could make the repository public. From 45.14.0, the push stops if htree can tell that the repository is private, but it can't always tell, so check the address yourself with `git remote -v`. If the repository was already published, treat everything in its history as public and replace any passwords or keys it held.
+
 The system includes a set version of both, and they change when it does.
 If you have your own copy in `~/.local/bin`, it's used instead. When you
 run `htree`, it checks for a new version up to once a day. To turn that

@@ -293,6 +293,8 @@ Once your image has reached the version the test build was made for, the
 next `kuma upgrade --yes` or `kuma update --yes` removes the test build. A preview or a `--check` leaves it alone. `kuma doctor`
 tells you if the record doesn't match what's on the computer.
 
+`kuma doctor` also warns about kuma and kumaUI programs in `~/.local/bin` that have no record and differ from the system's. It accepts kumaUI programs built from the commit your copy of kuma uses, because building an image needs them there.
+
 ## Nostr
 
 `kuma-nostr` controls the Nostr signer, `kuma-nostrd`. Its responses have
