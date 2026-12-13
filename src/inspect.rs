@@ -4038,6 +4038,84 @@ const DEV_BINARY_NAMES: &[&str] = &[
     "nip46-relay",
 ];
 
+/// The kumaui programs among DEV_BINARY_NAMES: the ones whose stamp
+/// names a commit the kumaui pin can be held against.
+const KUMAUI_BINARY_NAMES: &[&str] =
+    &["kuma-shell", "kuma-greeter", "kuma-files", "kuma-term", "kuma-monitor"];
+
+/// The programs in ~/.local/bin that no receipt covers, by what they are.
+#[derive(Debug, Default, PartialEq)]
+struct HomeCopies {
+    /// Byte-equal to the system's.
+    current: Vec<String>,
+    /// A kumaui build of the pinned commit. Local builds are never
+    /// byte-equal to CI's, and `kuma build` needs them here, so this is
+    /// the normal state of a machine that builds kumaui (#169).
+    pinned: Vec<String>,
+    /// Neither: stale, or of unknown origin.
+    drifted: Vec<String>,
+    /// The system has no such program.
+    unshadowed: Vec<String>,
+}
+
+/// Sorts the copies by reading their bytes, never by running them:
+/// doctor is root, and root executing a user-writable binary is root
+/// consuming an opinion the refuse-foreign-opinion rule exists to
+/// refuse.
+fn home_copies(
+    local: &std::path::Path,
+    system: &std::path::Path,
+    kumaui_sha: Option<&str>,
+) -> HomeCopies {
+    use crate::dev::sha256_file;
+    let mut copies = HomeCopies::default();
+    for name in DEV_BINARY_NAMES {
+        let staged = local.join(name);
+        if !staged.exists() {
+            continue;
+        }
+        let list = match (sha256_file(&staged).ok(), sha256_file(&system.join(name)).ok()) {
+            (Some(staged), Some(image)) if staged == image => &mut copies.current,
+            (Some(_), Some(_)) => {
+                let at_pin = KUMAUI_BINARY_NAMES.contains(name)
+                    && kumaui_sha.is_some_and(|sha| {
+                        std::fs::read(&staged).is_ok_and(|bytes| bytes_stamped_with(&bytes, sha))
+                    });
+                if at_pin {
+                    &mut copies.pinned
+                } else {
+                    &mut copies.drifted
+                }
+            }
+            _ => &mut copies.unshadowed,
+        };
+        list.push((*name).into());
+    }
+    copies
+}
+
+/// Whether a kumaui program's bytes carry the `(g<commit>)` stamp its
+/// `--version` prints, and every stamp in them names `sha`. The stamp is
+/// in the file as one piece, but the version beside it is not (measured
+/// on kumaui 0.16.1 and 0.17.0), so only the commit is read. A stamp of
+/// `(gunknown)` is not hex and doesn't count.
+fn bytes_stamped_with(bytes: &[u8], sha: &str) -> bool {
+    let mut found = false;
+    for (at, _) in bytes.windows(2).enumerate().filter(|(_, w)| w == b"(g") {
+        let rest = &bytes[at + 2..];
+        let len = rest.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+        // git's short commits are 7 characters or more, a full one 40.
+        if !(7..=40).contains(&len) || rest.get(len) != Some(&b')') {
+            continue;
+        }
+        if !sha.as_bytes().starts_with(&rest[..len]) {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
 fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
     // Report text is terminal text, and doctor runs under sudo: the
     // strings below come from files a user-level process can write —
@@ -4054,39 +4132,20 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         // it, and PATH prefers it over the image's binary.
         if let Some(home) = crate::state::primary_home() {
             // Shadowing is the dev-deploy mechanism, so presence alone
-            // is not the problem — IDENTITY is. The staging gate at
-            // image build compares sibling stamps; this check borrows
-            // its judgment and reads the bytes instead of running
-            // them: doctor is root, and root executing a
-            // user-writable binary is root consuming an opinion the
-            // refuse-foreign-opinion rule exists to refuse. Byte-equal
-            // to the image's binary is the kumaui build script's
-            // legitimate staging (the five ride beside the running
-            // kuma for the next image build's gate); anything else is
-            // a copy with no story — stale the moment the image moves.
-            use crate::dev::sha256_file;
-            let mut current: Vec<String> = Vec::new();
-            let mut drifted: Vec<String> = Vec::new();
-            let mut unshadowed: Vec<String> = Vec::new();
-            for name in DEV_BINARY_NAMES {
-                let staged = home.join(".local/bin").join(name);
-                if !staged.exists() {
-                    continue;
-                }
-                let image = std::path::PathBuf::from("/usr/bin").join(name);
-                match (sha256_file(&staged).ok(), sha256_file(&image).ok()) {
-                    (Some(staged), Some(image)) if staged == image => current.push((*name).into()),
-                    (Some(_), Some(_)) => drifted.push((*name).into()),
-                    _ => unshadowed.push((*name).into()),
-                }
-            }
+            // is not the problem, IDENTITY is.
+            let pin = crate::containerfile::kumaui_pin();
+            let HomeCopies { current, pinned, drifted, unshadowed } = home_copies(
+                &home.join(".local/bin"),
+                std::path::Path::new("/usr/bin"),
+                pin.as_ref().map(|(sha, _)| sha.as_str()),
+            );
             if !drifted.is_empty() {
                 report(
                     Grade::Warn,
                     "dev install",
                     format!(
                         "These programs in ~/.local/bin are different from the system's, and \
-                         are used instead: {}. Nothing records where they came from",
+                         can run instead of them: {}. Nothing records where they came from",
                         drifted.join(", ")
                     ),
                     Some(Action::new(
@@ -4113,16 +4172,25 @@ fn check_dev_install(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                     )),
                 );
             }
-            if !current.is_empty() && drifted.is_empty() && unshadowed.is_empty() {
-                report(
-                    Grade::Ok,
-                    "dev install",
-                    format!(
-                        "These programs in ~/.local/bin are the same as the system's: {}",
-                        current.join(", ")
-                    ),
-                    None,
-                );
+            if drifted.is_empty() && unshadowed.is_empty() {
+                let mut same = Vec::new();
+                if !current.is_empty() {
+                    same.push(format!("the same as the system's: {}", current.join(", ")));
+                }
+                if !pinned.is_empty() {
+                    same.push(format!(
+                        "built from the kumaUI commit this kuma uses: {}",
+                        pinned.join(", ")
+                    ));
+                }
+                if !same.is_empty() {
+                    report(
+                        Grade::Ok,
+                        "dev install",
+                        format!("These programs in ~/.local/bin are {}", same.join("; and ")),
+                        None,
+                    );
+                }
             }
         }
         return;
@@ -8317,5 +8385,57 @@ mod tests {
         // A suffix is no answer only when the earlier parts tie.
         assert_eq!(version_compare("45.8.0+dev", "45.8.0"), None, "a suffix is no answer");
         assert_eq!(version_compare("", "45.8.0"), None);
+    }
+}
+
+#[cfg(test)]
+mod home_copies_tests {
+    use super::*;
+
+    const PIN: &str = "44b9a82dd31e6dc597b65f2cd8ea0cf7cc686f1f";
+
+    #[test]
+    fn a_stamp_counts_only_when_every_one_names_the_pin() {
+        assert!(bytes_stamped_with(b"\x00v\xff (g44b9a82)\x00", PIN));
+        assert!(bytes_stamped_with(format!("x (g{PIN})y (g44b9a82)").as_bytes(), PIN));
+        assert!(!bytes_stamped_with(b"v (g4d166b1)", PIN), "an older commit");
+        assert!(!bytes_stamped_with(b"v (g44b9a82) v (g4d166b1)", PIN), "two commits");
+        assert!(!bytes_stamped_with(b"v (gunknown)", PIN), "built without build.sh");
+        assert!(!bytes_stamped_with(b"v (g44b9)", PIN), "too short to name a commit");
+        assert!(!bytes_stamped_with(b"v (g44b9a82", PIN), "cut off");
+        assert!(!bytes_stamped_with(b"no stamp", PIN));
+    }
+
+    #[test]
+    fn a_kumaui_build_at_the_pin_passes_and_an_older_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, system) = (dir.path().join("local"), dir.path().join("system"));
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let put = |dir: &std::path::Path, name: &str, text: &str| {
+            std::fs::write(dir.join(name), text).unwrap();
+        };
+        for name in DEV_BINARY_NAMES.iter().filter(|n| **n != "kuma-monitor") {
+            put(&system, name, &format!("{name} from CI (g{PIN})"));
+        }
+        put(&local, "kuma-shell", "a local build (g44b9a82)");
+        put(&local, "kuma-files", "an older build (g4d166b1)");
+        put(&local, "kuma-term", &format!("kuma-term from CI (g{PIN})"));
+        put(&local, "kuma-monitor", "a local build (g44b9a82)");
+        // Only kumaui programs answer to the kumaui pin.
+        put(&local, "kuma-nostr", "a local build (g44b9a82)");
+
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            home_copies(&local, &system, Some(PIN)),
+            HomeCopies {
+                current: names(&["kuma-term"]),
+                pinned: names(&["kuma-shell"]),
+                drifted: names(&["kuma-files", "kuma-nostr"]),
+                unshadowed: names(&["kuma-monitor"]),
+            }
+        );
+        // No readable pin: nothing can be vouched for.
+        assert_eq!(home_copies(&local, &system, None).pinned, names(&[]));
     }
 }
