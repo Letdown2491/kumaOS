@@ -8,7 +8,7 @@ kumaOS is a Linux desktop based on Fedora that remembers how you set it up. Inst
 
 | Files | Terminal | System monitor |
 |---|---|---|
-| [![The file manager showing a folder and its details](docs/screenshots/files.webp)](docs/screenshots/files.webp) | [![A see-through terminal window](docs/screenshots/terminal.webp)](docs/screenshots/terminal.webp) | [![The system monitor showing processor, memory, disk and network use above a list of apps](docs/screenshots/monitor.webp)](docs/screenshots/monitor.webp) |
+| [![The file manager showing a folder and its details](docs/screenshots/files.webp)](docs/screenshots/files.webp) | [![A see-through terminal window](docs/screenshots/terminal.webp)](docs/screenshots/terminal.webp) | [![The system monitor showing processor, graphics card, memory, drive and network tiles above a list of apps](docs/screenshots/monitor.webp)](docs/screenshots/monitor.webp) |
 
 - **Use it like any Linux.** Install apps from Flathub, Homebrew or an app store, the usual way.
 - **kuma keeps the record.** `kuma diff` shows what's on your computer that your file doesn't mention, and `kuma capture` adds the apps you want to keep. Most systems built from a file treat hand-installed apps as mistakes. kumaOS treats them as suggestions.
