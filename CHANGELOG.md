@@ -2,15 +2,19 @@
 
 ## Unreleased
 
+## v45.14.0 (2026-12-12)
+
+htree now stops a push when it can tell it would make a private repository public, and kumaUI 0.17.0 fixes a lock screen leak, shows your drives' health and your graphics card in Kamuy, and finds settings from the launcher.
+
+### Fixed
+
+- **htree stops a push that it can tell would make a private repository public.** htree moves from 0.5.5 to 0.5.26. kumaOS 45.9.0 to 45.13.0 came with versions that could publish your own private or link-only `htree://` repository for everyone if you pushed to an address without its `#private` or `#k=` part. The push now stops when htree can tell that the repository is private. It can't always tell, so keep that part of the address, and check it with `git remote -v`. If a repository was already published, treat everything in its history as public and replace any passwords or keys it held, because updating can't take it back.
+- **`kuma doctor` accepts kumaUI programs you built yourself.** It used to warn about every kumaUI program in `~/.local/bin` that wasn't identical to the system's, which a local build never is. It now passes the ones built from the kumaUI commit this kuma uses, and still warns about older ones ([#169](https://github.com/Letdown2491/kumaOS/issues/169)).
+
 ### Changed
 
 - **kumaUI is now 0.17.0.** It fixes a lock screen leak: every fingerprint check left a file open, and after many hours locked, unlocking might have failed. Kamuy gains tiles for your graphics card (AMD only so far) and your drives' health, with a self-test you can run, and shows details for any process. The launcher finds settings as well as apps. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.17.0
 - **kuma uses tokio 1.54.2 and rustls 0.23.49**, along with the latest releases of six crates they and others depend on.
-
-### Fixed
-
-- **Pushing to a private htree repository can no longer make it public.** htree moves from 0.5.5 to 0.5.26. With earlier versions, pushing to your own private or link-only `htree://` repository could publish it for everyone if the remote's address was missing its `#private` or `#k=` ending. The push now stops instead. If you have a repository like that, check its address with `git remote -v`. If it was already published, treat everything in its history as public and replace any passwords or keys it held, because updating can't take it back.
-- **`kuma doctor` accepts kumaUI programs you built yourself.** It used to warn about every kumaUI program in `~/.local/bin` that wasn't identical to the system's, which a local build never is. It now passes the ones built from the kumaUI commit this kuma uses, and still warns about older ones ([#169](https://github.com/Letdown2491/kumaOS/issues/169)).
 
 ## v45.13.0 (2026-12-10)
 
