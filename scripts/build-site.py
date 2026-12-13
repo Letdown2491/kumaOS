@@ -276,6 +276,12 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.14.0: December 12, 2026
+
+- If you keep private Git repositories on hashtree, check their addresses. Older versions could make one public when you pushed to it. See [Use Nostr and hashtree with Git](nostr.md#use-nostr-and-hashtree-with-git).
+- kumaUI is now version 0.17.0. It fixes a lock screen problem that could get in the way of unlocking after many hours. Kamuy shows your graphics card (AMD only for now) and your drives' health, and the launcher finds settings too.
+- `kuma doctor` no longer warns about kumaUI programs you built yourself from the right version.
+
 ## 45.13.0: December 10, 2026
 
 - Your own niri settings go in `~/.config/niri/user.kdl`. If you added any to `local.kdl`, move them before you update. See [the release notes]({GH}/blob/main/CHANGELOG.md).
