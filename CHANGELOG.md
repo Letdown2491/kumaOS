@@ -10,6 +10,7 @@ htree now stops a push when it can tell it would make a private repository publi
 
 - **htree stops a push that it can tell would make a private repository public.** htree moves from 0.5.5 to 0.5.26. kumaOS 45.9.0 to 45.13.0 came with versions that could publish your own private or link-only `htree://` repository for everyone if you pushed to an address without its `#private` or `#k=` part. The push now stops when htree can tell that the repository is private. It can't always tell, so keep that part of the address, and check it with `git remote -v`. If a repository was already published, treat everything in its history as public and replace any passwords or keys it held, because updating can't take it back.
 - **`kuma doctor` accepts kumaUI programs you built yourself.** It used to warn about every kumaUI program in `~/.local/bin` that wasn't identical to the system's, which a local build never is. It now passes the ones built from the kumaUI commit this kuma uses, and still warns about older ones ([#169](https://github.com/Letdown2491/kumaOS/issues/169)).
+- **`kuma build` works after an update from Kuma Updates.** On a computer that builds its own system, the panel's update left your account with an older base than `kuma.lock` records, so the next `kuma build` in a terminal stopped with an error. It now makes a fresh base and says so. The first build after such an update takes a few minutes longer, and can include newer Fedora packages.
 
 ### Changed
 

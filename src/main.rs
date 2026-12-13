@@ -1578,6 +1578,50 @@ enum Pin {
     Refresh,
 }
 
+/// What this computer's storage has under the composed base's tag.
+#[derive(Clone, Copy, PartialEq)]
+enum BaseHere {
+    Missing,
+    /// The one kuma.lock records.
+    Locked,
+    /// One kuma.lock doesn't record, or there's no record to compare.
+    Other,
+}
+
+/// Whether to make a new composed base, and what to say about it.
+///
+/// A base the lock doesn't record is never built on: 45.7.1 did that
+/// with a month-old one, and the login screen crashed (#121). It used to
+/// stop the build instead, but it is an ordinary thing to find. Podman
+/// keeps root's images apart from yours and both share one kuma.lock, so
+/// after Kuma Updates updates as root, your own storage has the base
+/// from before. A fresh base is as safe as the one a missing base gets.
+fn composed_base_plan(pin: &Pin, locked: bool, here: BaseHere) -> (bool, Option<&'static str>) {
+    match (pin, locked, here) {
+        (Pin::Refresh, _, _) => (true, None),
+        (Pin::Follow, true, BaseHere::Locked) => {
+            (false, Some("Building on the base kuma.lock records"))
+        }
+        (Pin::Follow, true, BaseHere::Other) => (
+            true,
+            Some(
+                "The base here isn't the one kuma.lock records, which is normal after an update \
+                 from Kuma Updates. kuma is making a new one, which can have newer packages, and \
+                 kuma.lock will record it",
+            ),
+        ),
+        (Pin::Follow, true, BaseHere::Missing) => (
+            true,
+            Some(
+                "The base kuma.lock records is no longer on this computer, so kuma is making a \
+                 new one, and kuma.lock will record it",
+            ),
+        ),
+        (Pin::Follow, false, BaseHere::Missing) => (true, None),
+        (Pin::Follow, false, _) => (false, Some("Reusing the base already on this computer")),
+    }
+}
+
 fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<lock::Lock>> {
     let mut config = Config::load(config_path)?;
     let config_text = std::fs::read_to_string(config_path)
@@ -1598,53 +1642,26 @@ fn build_image_pinned(config_path: &Path, tag: &str, pin: Pin) -> Result<Option<
 
     if config.system.base.is_none() {
         // The composed base. The Containerfile always FROMs the content
-        // tag (a `localhost/` tag never touches a registry — the trap a
-        // pruned digest fell into during the spike); "honoring the pin"
-        // means making sure that tag still IS the locked image. When the
-        // tag is GONE — pruned storage, a brand-new machine — the honest
-        // move is to say so, compose fresh, and let the lock record the
-        // move, not to fail a build that can succeed. When the tag is
-        // THERE but matches no lock this build history produced, the
-        // other direction applies: a recompose this code made would have
-        // updated the lock itself, so a mismatching tag came from
-        // somewhere this lock does not speak for, and building on it
-        // ships whatever it happens to be. 45.7.1 composed on a
-        // month-old base that way and booted a greeter its glibc could
-        // not run (#121) — the old "building from what's there" note
-        // read as routine bookkeeping and the build shipped on it.
-        let present = compose::image_exists(&declared_base);
-        let matches_pin = |digest: &String| {
+        // tag (a `localhost/` tag never touches a registry, the trap a
+        // pruned digest fell into during the spike), so honoring the pin
+        // means making sure that tag still IS the locked image.
+        let here = if !compose::image_exists(&declared_base) {
+            BaseHere::Missing
+        } else if pinned_digest.as_ref().is_some_and(|digest| {
             lock::base_digest(&declared_base).is_ok_and(|current| current == *digest)
+        }) {
+            BaseHere::Locked
+        } else {
+            BaseHere::Other
         };
-        match (&pin, &pinned_digest, present) {
-            (Pin::Refresh, _, _) => {
-                compose::compose(&config, &declared_base)?;
-                pinned_digest = None;
-            }
-            (Pin::Follow, Some(digest), true) if matches_pin(digest) => {
-                note(&format!("Building on the base kuma.lock records ({declared_base})."));
-            }
-            (Pin::Follow, Some(_), true) => {
-                bail!(
-                    "the base on this computer doesn't match kuma.lock, so kuma can't safely \
-                     build on it. kuma update makes a new one; or delete it with \
-                     podman rmi {declared_base} and build again to make a fresh one."
-                );
-            }
-            (Pin::Follow, Some(_), false) => {
-                note(
-                    "The base kuma.lock records is no longer on this computer, so kuma is \
-                     making a new one (kuma.lock will record it).",
-                );
-                compose::compose(&config, &declared_base)?;
-                pinned_digest = None;
-            }
-            (Pin::Follow, None, true) => {
-                note(&format!("Reusing the base already on this computer ({declared_base})."));
-            }
-            (Pin::Follow, None, false) => {
-                compose::compose(&config, &declared_base)?;
-            }
+        let (make, says) = composed_base_plan(&pin, pinned_digest.is_some(), here);
+        if let Some(says) = says {
+            note(&format!("{says} ({declared_base})."));
+        }
+        if make {
+            compose::compose(&config, &declared_base)?;
+            // The lock records the new one once the build is done.
+            pinned_digest = None;
         }
     } else if let Some(digest) = &pinned_digest {
         let pinned = lock::pinned_ref(&declared_base, digest);
@@ -6094,6 +6111,21 @@ fn path_str(path: &Path) -> Result<&str> {
 
 #[cfg(test)]
 mod tests {
+    /// #121: a base the lock doesn't record is never built on. It is
+    /// replaced, not refused, because an update as root leaves one behind.
+    #[test]
+    fn a_base_the_lock_does_not_record_is_replaced() {
+        let makes = |pin, locked, here| composed_base_plan(&pin, locked, here).0;
+        assert!(makes(Pin::Follow, true, BaseHere::Other));
+        assert!(makes(Pin::Follow, true, BaseHere::Missing));
+        assert!(!makes(Pin::Follow, true, BaseHere::Locked), "the pin holds");
+        assert!(!makes(Pin::Follow, false, BaseHere::Other), "nothing to compare it with");
+        assert!(makes(Pin::Follow, false, BaseHere::Missing));
+        for here in [BaseHere::Missing, BaseHere::Locked, BaseHere::Other] {
+            assert!(makes(Pin::Refresh, true, here), "an update always makes one");
+        }
+    }
+
     #[test]
     fn only_yes_retires_a_dev_install() {
         // A preview or a check must change nothing, so every call that

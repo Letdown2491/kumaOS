@@ -181,9 +181,7 @@ own `kuma.toml`. `kuma init` can also make you a copy of it.
 
 `kuma build` makes `kuma.lock` next to your `kuma.toml`. It records:
 
-- **The exact base image.** Later builds use that one again. If kuma made
-  the base and it's no longer on your computer, kuma tells you and makes
-  a new one. Its packages may be newer.
+- **The exact base image.** Later builds use that one again. If kuma made the base and your account no longer has that exact one, kuma tells you and makes a new one. Its packages may be newer. This is normal the first time you run `kuma build` after installing an update from Kuma Updates, which keeps its base in the administrator's storage, not yours.
 - **The package versions in your build.** This is only a record. Later
   builds can use newer packages, because Fedora removes old ones from its
   servers.
