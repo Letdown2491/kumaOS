@@ -183,6 +183,11 @@ pub(crate) fn kumaui_pin() -> Option<(String, String)> {
     Some((sha.to_string(), version.to_string()))
 }
 
+/// The programs a kumaui build makes. Their stamps name a kumaui commit,
+/// so these are the ones the pin speaks for.
+pub(crate) const KUMAUI_BINARIES: [&str; 5] =
+    ["kuma-shell", "kuma-greeter", "kuma-files", "kuma-term", "kuma-monitor"];
+
 /// Whether a kumaui stamp is the ride the pin names: the `(g<short>)`
 /// tail must be a build of the pinned commit — the ride IS the commit,
 /// and each app carries its own version line because a release changes
@@ -338,7 +343,7 @@ fn verify_sibling_stamps_loud(parent: &Path, config: &Config, loud: bool) -> Res
             )
         })?;
         pin_sha = Some(sha.clone());
-        for name in ["kuma-shell", "kuma-greeter", "kuma-files", "kuma-term", "kuma-monitor"] {
+        for name in KUMAUI_BINARIES {
             let version = (name == "kuma-shell").then(|| pin_version.clone());
             checks.push((name, Expectation::Pin { sha: sha.clone(), version }));
         }
@@ -607,7 +612,7 @@ mod tests {
             perm.set_mode(0o755);
             std::fs::set_permissions(&path, perm).unwrap();
         };
-        for name in ["kuma-shell", "kuma-greeter", "kuma-files", "kuma-term", "kuma-monitor"] {
+        for name in KUMAUI_BINARIES {
             exe_stub(name, format!("{name} {pin_version} (g{built})"));
         }
         for name in ["kuma-nostrd", "kuma-nostr", "nip46-relay"] {

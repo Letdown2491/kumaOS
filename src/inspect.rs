@@ -4038,11 +4038,6 @@ const DEV_BINARY_NAMES: &[&str] = &[
     "nip46-relay",
 ];
 
-/// The kumaui programs among DEV_BINARY_NAMES: the ones whose stamp
-/// names a commit the kumaui pin can be held against.
-const KUMAUI_BINARY_NAMES: &[&str] =
-    &["kuma-shell", "kuma-greeter", "kuma-files", "kuma-term", "kuma-monitor"];
-
 /// The programs in ~/.local/bin that no receipt covers, by what they are.
 #[derive(Debug, Default, PartialEq)]
 struct HomeCopies {
@@ -4077,9 +4072,9 @@ fn home_copies(
         let list = match (sha256_file(&staged).ok(), sha256_file(&system.join(name)).ok()) {
             (Some(staged), Some(image)) if staged == image => &mut copies.current,
             (Some(_), Some(_)) => {
-                let at_pin = KUMAUI_BINARY_NAMES.contains(name)
+                let at_pin = crate::containerfile::KUMAUI_BINARIES.contains(name)
                     && kumaui_sha.is_some_and(|sha| {
-                        std::fs::read(&staged).is_ok_and(|bytes| bytes_stamped_with(&bytes, sha))
+                        read_program(&staged).is_ok_and(|bytes| bytes_stamped_with(&bytes, sha))
                     });
                 if at_pin {
                     &mut copies.pinned
@@ -4092,6 +4087,26 @@ fn home_copies(
         list.push((*name).into());
     }
     copies
+}
+
+/// A user's program, read by root: never through a link, never from a
+/// pipe or device, and never more than any kumaui program needs (the
+/// largest is about 40 MB).
+fn read_program(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    const MOST: u64 = 512 * 1024 * 1024;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MOST {
+        return Err(std::io::Error::other("not a program kuma reads"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MOST).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Whether a kumaui program's bytes carry the `(g<commit>)` stamp its
@@ -8404,6 +8419,17 @@ mod home_copies_tests {
         assert!(!bytes_stamped_with(b"v (g44b9)", PIN), "too short to name a commit");
         assert!(!bytes_stamped_with(b"v (g44b9a82", PIN), "cut off");
         assert!(!bytes_stamped_with(b"no stamp", PIN));
+    }
+
+    #[test]
+    fn a_program_is_not_read_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::write(&real, "v (g44b9a82)").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(read_program(&real).is_ok());
+        assert!(read_program(&link).is_err());
+        assert!(read_program(dir.path()).is_err(), "a folder");
     }
 
     #[test]
