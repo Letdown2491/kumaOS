@@ -1028,7 +1028,9 @@ WantedBy=default.target
 pub(crate) const FLATPAK_SYNC_SERVICE: &str = r#"[Unit]
 Description=Converge Flatpak applications to the declared list
 Wants=network-online.target
-After=network-online.target
+# After the account exists: kuma-user-sync puts the installer's kuma.toml
+# in its home on the first boot, and that file decides the list.
+After=network-online.target kuma-user-sync.service
 StartLimitIntervalSec=1h
 StartLimitBurst=6
 
@@ -2330,6 +2332,27 @@ failed=0
 
 converge_account
 
+# The kuma.toml `kuma install` wrote for this account (#176): the image's
+# declaration with the person's answers. It moves into the account's own
+# config once, written as the account rather than by root reaching into
+# the home, and never over a file already there. kuma sync reads it from
+# this boot on, so the apps it names install on the first start.
+first=/var/lib/kuma/kuma.toml
+if [ -f "$first" ] && [ -n "${KUMA_USER:-}" ] && id -u "$KUMA_USER" &>/dev/null; then
+    home=$(getent passwd "$KUMA_USER" | cut -d: -f6)
+    if [ -n "$home" ] && [ -d "$home" ]; then
+        # shellcheck disable=SC2016  # expanded by the inner shell
+        if runuser -u "$KUMA_USER" -- sh -c 'umask 022 && mkdir -p "$1/.config/kuma" \
+                && { [ -e "$1/.config/kuma/kuma.toml" ] || cat > "$1/.config/kuma/kuma.toml"; }' \
+                sh "$home" < "$first"; then
+            rm -f "$first"
+        else
+            echo "kuma: could not put the installer's kuma.toml in $home/.config/kuma" >&2
+            failed=1
+        fi
+    fi
+fi
+
 # The additional declared accounts: one file each under
 # /usr/lib/kuma/users.d, converged after the primary. The keys are unset
 # before each source so an account that names fewer keys than the one
@@ -3402,12 +3425,18 @@ pub(crate) const NIRI_MEDIA_BINDS: &str = r#"    XF86AudioRaiseVolume allow-when
 /// so a declared editor wins unopposed, and an entry would only pin an
 /// app that a declaration is free not to install.
 ///
-/// Not baked as it is: [`mimeapps`] leaves out the apps a machine does
-/// not declare.
+/// The browser's lines name the three browsers the installer offers
+/// (#176), and the first one installed wins, as the desktop entry spec
+/// has it. A machine installed with Firefox runs the published image
+/// until its first update, and that image declares Zen: with one name
+/// per line, its links would point at an app that isn't there.
+///
+/// Not baked as it is: [`mimeapps`] leaves out the lines that name no
+/// app a machine declares.
 pub(crate) const MIMEAPPS: &str = r#"[Default Applications]
-x-scheme-handler/http=app.zen_browser.zen.desktop
-x-scheme-handler/https=app.zen_browser.zen.desktop
-text/html=app.zen_browser.zen.desktop
+x-scheme-handler/http=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;
+x-scheme-handler/https=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;
+text/html=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;
 application/pdf=kuma-files.desktop
 inode/directory=kuma-files.desktop
 image/png=kuma-files.desktop
@@ -3433,11 +3462,17 @@ application/zip=org.gnome.FileRoller.desktop
 /// and is only there if the declaration names it.
 pub(crate) const IMAGE_APPS: &[&str] = &["kuma-files", "org.gnome.FileRoller"];
 
-/// The `type=app.desktop` lines of [`MIMEAPPS`], each with its app.
-pub(crate) fn default_apps() -> impl Iterator<Item = (&'static str, &'static str)> {
+/// The `type=app.desktop` lines of [`MIMEAPPS`], each with its apps in
+/// the order they win.
+pub(crate) fn default_apps() -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
     MIMEAPPS.lines().filter_map(|line| {
-        let (_, handler) = line.split_once('=')?;
-        Some((line, handler.strip_suffix(".desktop").expect("a desktop id")))
+        let (_, handlers) = line.split_once('=')?;
+        let apps = handlers
+            .split(';')
+            .filter(|h| !h.is_empty())
+            .map(|h| h.strip_suffix(".desktop").expect("a desktop id"))
+            .collect();
+        Some((line, apps))
     })
 }
 
@@ -3445,8 +3480,8 @@ pub(crate) fn default_apps() -> impl Iterator<Item = (&'static str, &'static str
 /// installs would leave its type to whatever else claims it.
 pub(crate) fn mimeapps(flatpaks: &[String], nostr: bool) -> String {
     let mut out = String::from("[Default Applications]\n");
-    for (line, app) in default_apps() {
-        if IMAGE_APPS.contains(&app) || flatpaks.iter().any(|f| f == app) {
+    for (line, apps) in default_apps() {
+        if apps.iter().any(|app| IMAGE_APPS.contains(app) || flatpaks.iter().any(|f| f == app)) {
             out.push_str(line);
             out.push('\n');
         }
@@ -4040,7 +4075,8 @@ touch /home/linuxbrew/.linuxbrew/.kuma-synced
 pub(crate) const BREW_SYNC_SERVICE: &str = r#"[Unit]
 Description=Converge Homebrew formulae to the declared list
 Wants=network-online.target
-After=network-online.target kuma-brew-setup.service
+# kuma-user-sync puts the installer's kuma.toml in place on the first boot.
+After=network-online.target kuma-brew-setup.service kuma-user-sync.service
 StartLimitIntervalSec=1h
 StartLimitBurst=6
 

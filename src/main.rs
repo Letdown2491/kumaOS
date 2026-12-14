@@ -225,6 +225,10 @@ enum Cmd {
         /// terminal, and uses the system's own when nobody is there to ask.
         #[arg(long, value_name = "ZONE")]
         timezone: Option<String>,
+        /// Web browser: zen, firefox or chromium. Left off, kuma asks in a
+        /// terminal, and uses Zen when nobody is there to ask.
+        #[arg(long, value_name = "NAME")]
+        browser: Option<String>,
         /// Bring your home folder back from an offsite backup the first time
         /// the computer starts. Takes a file that sets RESTIC_REPOSITORY
         /// and the repository's keys, because the new computer has no
@@ -578,6 +582,19 @@ enum Cmd {
     /// against a directory tree.
     #[command(hide = true)]
     AccountsHeal,
+    /// Print a new machine's kuma.toml: the image's own, with the
+    /// installer's answers (#176)
+    ///
+    /// Hidden because only `kuma install` runs it, inside the build that
+    /// makes the installed system, where the image's declaration is. A
+    /// verb rather than a script because the result is TOML.
+    #[command(hide = true)]
+    FirstDeclaration {
+        /// The answers, as `kuma install` wrote them
+        answers: PathBuf,
+        /// The image's own kuma.toml
+        baked: PathBuf,
+    },
     /// Converge one store's Flatpak permission overrides to the declaration
     ///
     /// Hidden for the same reason as boot-titles: two units run it,
@@ -790,6 +807,7 @@ fn run(
             boot,
             keymap,
             timezone,
+            browser,
             restore,
             restore_host,
             yes,
@@ -834,6 +852,7 @@ fn run(
                 boot,
                 keymap,
                 timezone,
+                browser,
                 restore,
                 restore_host,
                 config_path: config_path.to_path_buf(),
@@ -969,6 +988,17 @@ fn run(
         }
         Cmd::BootTitles => boot_titles(),
         Cmd::AccountsHeal => accounts::heal(),
+        Cmd::FirstDeclaration { answers, baked } => {
+            let answers: install::Answers = serde_json::from_str(
+                &std::fs::read_to_string(&answers)
+                    .with_context(|| format!("cannot read {}", answers.display()))?,
+            )
+            .context("the installer's answers don't parse")?;
+            let baked = std::fs::read_to_string(&baked)
+                .with_context(|| format!("cannot read {}", baked.display()))?;
+            print!("{}", install::first_declaration(&baked, &answers)?);
+            Ok(())
+        }
         Cmd::FlatpakOverrides { scope } => flatpak_overrides(scope),
         Cmd::Dev { cmd: DevCmd::Install { checkouts, json: _ } } => {
             // No checkout named means this one: `kuma dev install` in the
@@ -4000,6 +4030,7 @@ fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
         &layout,
         None,
         &partition::Settings::default(),
+        None,
     )?;
     let disk = output.join(VM_DISK);
     std::fs::create_dir_all(output.join("raw"))
@@ -4053,12 +4084,23 @@ fn run_install(
     layout: &[partition::Partition],
     restore: Option<&str>,
     settings: &partition::Settings,
+    answers: Option<&install::Answers>,
 ) -> Result<()> {
     root.credential("kuma-user", &install::user_file(account, ssh_key))?;
     root.file("kuma-hostname", &format!("{hostname}\n"))?;
     let mut containerfile = install::install_containerfile(image, account, restore);
     if source.carried.is_some() {
         containerfile.push_str(&install::media_initramfs());
+    }
+    // The new machine's kuma.toml (#176). `kuma vm` installs a disk for
+    // a declaration that already exists, so it passes none.
+    if let Some(answers) = answers {
+        root.file("kuma-answers", &serde_json::to_string(answers)?)?;
+        root.file("kuma-account", &format!("{}\n", answers.user))?;
+        let kuma = std::env::current_exe().context("cannot locate the running kuma")?;
+        std::fs::copy(&kuma, root.path().join("kuma-installer"))
+            .context("cannot stage this kuma for the install")?;
+        containerfile.push_str(install::FIRST_DECLARATION_LAYER);
     }
     root.file("Containerfile", &containerfile)?;
     let script =
@@ -4167,6 +4209,7 @@ struct Summary<'a> {
     account: &'a install::Account,
     hostname: &'a str,
     timezone: Option<&'a str>,
+    browser: &'a str,
     wifi: Option<&'a str>,
     restore: Option<&'a Path>,
     restore_host: Option<&'a str>,
@@ -4198,6 +4241,7 @@ fn print_install_summary(view: &Summary) {
     row("Username", &view.account.name);
     row("Computer name", view.hostname);
     row("Time zone", view.timezone.unwrap_or("not set (UTC, unless the system sets one)"));
+    row("Web browser", view.browser);
     if let Some(name) = view.wifi {
         row("Keep Wi-Fi", name);
     }
@@ -4755,6 +4799,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         boot: boot_flag,
         keymap: keymap_flag,
         timezone: timezone_flag,
+        browser: browser_flag,
         restore,
         restore_host,
         config_path,
@@ -4797,6 +4842,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     }
     if let Some(keymap) = &keymap_flag {
         install::check_keymap(keymap)?;
+    }
+    if let Some(browser) = &browser_flag {
+        install::check_browser(browser)?;
     }
     if let Some(zone) = &timezone_flag {
         timezone::check(zone)?;
@@ -5089,6 +5137,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         if let Some(zone) = &timezone_flag {
             flags.push_str(&format!(" --timezone {zone}"));
         }
+        if let Some(browser) = &browser_flag {
+            flags.push_str(&format!(" --browser {}", state::shell_quote(browser)));
+        }
         // Left out, this is a command that installs over the disk and
         // never restores the backup the dry run was told about.
         if let Some(restore) = &restore {
@@ -5136,6 +5187,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         if timezone_flag.is_none() {
             asks.push("time zone");
+        }
+        if browser_flag.is_none() {
+            asks.push("web browser");
         }
         // What `--encrypt` would make it, not what a person would be
         // asked: an agent is not a terminal, so the flag is the whole
@@ -5226,6 +5280,17 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         None => None,
     };
+    let browser = match &browser_flag {
+        Some(typed) => install::check_browser(typed)?,
+        None if person => install::ask_browser()?,
+        None => install::BROWSERS[0].0,
+    };
+    let answers = install::Answers {
+        user: account.name.clone(),
+        groups: account.groups.clone(),
+        shell: account.shell.clone(),
+        browser: browser.to_string(),
+    };
     // Live media only: that session's connection was joined to install
     // this machine. Anywhere else, it belongs to another computer.
     let wifi = match person && Path::new(liveiso::LIVE_MARKER).exists() {
@@ -5296,6 +5361,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             account: &account,
             hostname: &hostname,
             timezone: timezone.as_deref(),
+            browser: install::browser_name(browser),
             wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
             restore: restore.as_deref(),
             restore_host: restore_host.as_deref(),
@@ -5363,6 +5429,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         &layout,
         restore_request.as_deref(),
         &partition::Settings { keymap, timezone, wifi: wifi.map(|(_, id)| id) },
+        Some(&answers),
     )?;
 
     let reboot = Action::new(

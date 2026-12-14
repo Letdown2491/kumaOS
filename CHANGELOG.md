@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **The installer asks which web browser you want,** Zen, Firefox or Chromium, and writes your own `kuma.toml` on the new computer at `~/.config/kuma/kuma.toml`, with your account and your answers. It counts from the first start, so the browser you chose installs then, with no update. `--browser` answers the question without asking. The default-app list names all three browsers, so links open in whichever one you have ([#176](https://github.com/Letdown2491/kumaOS/issues/176)).
+
 ### Changed
 
+- **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
 - **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings. kuma never ran the affected code ([#136](https://github.com/Letdown2491/kumaOS/issues/136)).
 
 ## v45.15.0 (2026-12-14)

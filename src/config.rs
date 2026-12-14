@@ -2333,6 +2333,12 @@ pub(crate) mod tests {
                 "hidden; two units and `kuma sync` run it, and the feature it converges \
                  is documented as [overrides] rather than as a command",
             ),
+            (
+                "first-declaration",
+                "hidden; only `kuma install` runs it, inside the build that makes the \
+                 installed system, and what it writes is documented as the installer's \
+                 kuma.toml",
+            ),
         ];
         let docs: String = [
             "README.md",

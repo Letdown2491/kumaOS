@@ -51,21 +51,19 @@ To get the same apps on your next computer, keep them in your `kuma.toml` file. 
 
 ## Make your own kuma.toml
 
-Your system was built from a file called `kuma.toml`. Make your own copy,
-in the place kuma looks for it:
-
-```console
-$ kuma init --config ~/.config/kuma/kuma.toml
-```
-
-Open it:
+Your system was built from a file called `kuma.toml`. If you installed kumaOS with kuma 45.16.0 or newer, the installer already made your own copy at `~/.config/kuma/kuma.toml`, with your account and the browser you chose. Open it:
 
 ```console
 $ kuma edit
 ```
 
-If you installed kumaOS from the USB installer, the file doesn't have
-your account in it. Find the `[user]` lines, remove the `#` in front of
+If you don't have one yet, make a copy in the place kuma looks for it:
+
+```console
+$ kuma init --config ~/.config/kuma/kuma.toml
+```
+
+A copy made this way doesn't have your account in it. Find the `[user]` lines, remove the `#` in front of
 `[user]` and `name`, and use your own username:
 
 ```toml
@@ -96,7 +94,7 @@ There are three kinds of packages:
 
 **`kuma sync` only uses your file after you've built your system from it
 with your name in `[user]`.** Do that once, using the steps below. After
-that, changes to `flatpak` and `brew` don't need another build.
+that, changes to `flatpak` and `brew` don't need another build. A file the 45.16.0 installer made counts from the first start, so it needs no build first.
 
 The [settings reference](configuration.md) lists everything you can put
 in the file.

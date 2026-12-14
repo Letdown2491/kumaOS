@@ -226,12 +226,19 @@ fn default_apps(e: &mut Emitter<'_>, declared: &[String], baked: &[String]) {
         .filter(|app| !declared.contains(app))
         .map(|app| format!("sed -i '/={}\\.desktop;*$/d' {LIST}", app.replace('.', "\\.")))
         .collect();
-    for (line, app) in blocks::default_apps() {
-        if declared.iter().any(|d| d == app) && !baked.iter().any(|b| b == app) {
-            let (mime, _) = line.split_once('=').expect("default_apps yields type=app");
+    for (line, apps) in blocks::default_apps() {
+        let (mime, _) = line.split_once('=').expect("default_apps yields type=app");
+        let named = |list: &[String]| apps.iter().any(|app| list.iter().any(|l| l == app));
+        if named(declared) && !named(baked) {
             steps.push(format!(
                 "{{ grep -q '^{mime}=' {LIST} || sed -i '/^\\[Default Applications\\]$/a {line}' {LIST}; }}"
             ));
+        }
+        // A line naming several apps (the browsers) outlives the deletes
+        // above, which only match a line that ends with the app. It goes
+        // when the machine declares none of them.
+        if apps.len() > 1 && !named(declared) && named(baked) {
+            steps.push(format!("sed -i '\\#^{mime}=#d' {LIST}"));
         }
     }
     if !steps.is_empty() {

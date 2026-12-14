@@ -83,6 +83,9 @@ pub struct Request {
     /// absent and left as the image has them anywhere else.
     pub keymap: Option<String>,
     pub timezone: Option<String>,
+    /// The web browser as it was typed, asked for on a terminal when
+    /// absent and Zen anywhere else.
+    pub browser: Option<String>,
     /// A file naming the repository and its credentials, written onto
     /// the target so its first boot puts the home directory back.
     pub restore: Option<std::path::PathBuf>,
@@ -264,6 +267,132 @@ pub fn install_containerfile(source: &str, account: &Account, restore: Option<&s
         restore = if restore.is_some() { RESTORE_LAYER } else { "" }
     )
 }
+
+/// The browsers the installer offers, as their Flathub ids and the
+/// names a person knows them by. Zen comes first because the published
+/// image ships it, so taking the default changes nothing.
+pub const BROWSERS: &[(&str, &str)] = &[
+    ("app.zen_browser.zen", "Zen"),
+    ("org.mozilla.firefox", "Firefox"),
+    ("org.chromium.Chromium", "Chromium"),
+];
+
+/// What the person chose at install time that belongs in the new
+/// machine's `kuma.toml` (#176). Serialized into the build context and
+/// read back by `kuma first-declaration`, which runs inside the install
+/// build where the image's own declaration is.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Answers {
+    pub user: String,
+    pub groups: Vec<String>,
+    pub shell: Option<String>,
+    /// A Flathub id from [`BROWSERS`].
+    pub browser: String,
+}
+
+/// A browser by its number in the list, its name or its id.
+pub fn chosen_browser(typed: &str) -> Option<&'static str> {
+    if let Ok(number) = typed.parse::<usize>() {
+        return number.checked_sub(1).and_then(|at| BROWSERS.get(at)).map(|(id, _)| *id);
+    }
+    BROWSERS
+        .iter()
+        .find(|(id, name)| id.eq_ignore_ascii_case(typed) || name.eq_ignore_ascii_case(typed))
+        .map(|(id, _)| *id)
+}
+
+/// Refuse a browser the installer doesn't offer.
+pub fn check_browser(typed: &str) -> Result<&'static str> {
+    chosen_browser(typed).with_context(|| {
+        let names: Vec<&str> = BROWSERS.iter().map(|(_, name)| *name).collect();
+        format!(
+            "the installer doesn't offer the browser {typed:?}.\n\nChoose one of: {}\n\nFor any \
+             other, install with one of these, then add it to packages.flatpak in kuma.toml.",
+            names.join(", ").to_lowercase()
+        )
+    })
+}
+
+/// The browser's name, for the summary.
+pub fn browser_name(id: &str) -> &str {
+    BROWSERS.iter().find(|(known, _)| *known == id).map_or(id, |(_, name)| *name)
+}
+
+/// Which web browser, from [`BROWSERS`].
+pub fn ask_browser() -> Result<&'static str> {
+    let names: Vec<String> = BROWSERS
+        .iter()
+        .enumerate()
+        .map(|(index, (_, name))| format!("{}) {name}", index + 1))
+        .collect();
+    loop {
+        let typed =
+            ask_line(&format!("\nWhich web browser do you want? {}  [{}] ", names.join("  "), 1))?;
+        if typed.is_empty() {
+            return Ok(BROWSERS[0].0);
+        }
+        match chosen_browser(&typed) {
+            Some(id) => return Ok(id),
+            None => eprintln!("Type a number from 1 to {}.", BROWSERS.len()),
+        }
+    }
+}
+
+/// The new machine's `kuma.toml`: the image's own declaration, the
+/// account in `[user]`, and the answers.
+///
+/// `[user]` is replaced whole rather than edited: an image built from
+/// somebody's own declaration carries their account, and nothing of it
+/// (a password hash, keys, autologin) belongs to the person installing.
+/// An answer that matches the image changes nothing, so a machine
+/// installed with every default declares exactly what its image does.
+pub fn first_declaration(baked: &str, answers: &Answers) -> Result<String> {
+    use toml_edit::{value, Array, DocumentMut, Item, Table};
+    let mut doc: DocumentMut = baked.parse().context("the image's kuma.toml doesn't parse")?;
+
+    let mut user = Table::new();
+    user["name"] = value(answers.user.as_str());
+    if let Some(shell) = &answers.shell {
+        user["shell"] = value(shell.as_str());
+    }
+    let mut groups = Array::new();
+    for group in &answers.groups {
+        groups.push(group.as_str());
+    }
+    user["groups"] = value(groups);
+    // After [system] when there is one, where a person would write it.
+    doc.remove("user");
+    doc.insert("user", Item::Table(user));
+
+    let packages = doc.entry("packages").or_insert_with(|| Item::Table(Table::new()));
+    let packages = packages.as_table_like_mut().context("[packages] isn't a table")?;
+    let flatpaks = packages.entry("flatpak").or_insert(value(Array::new()));
+    let flatpaks = flatpaks.as_array_mut().context("packages.flatpak isn't a list")?;
+    let listed = |id: &str| flatpaks.iter().any(|v| v.as_str() == Some(id));
+    if !listed(&answers.browser) {
+        let others: Vec<&str> = BROWSERS.iter().map(|(id, _)| *id).collect();
+        let at = flatpaks.iter().position(|v| v.as_str().is_some_and(|id| others.contains(&id)));
+        flatpaks.retain(|v| !v.as_str().is_some_and(|id| others.contains(&id)));
+        match at {
+            Some(at) => flatpaks.insert(at, answers.browser.as_str()),
+            None => flatpaks.push(answers.browser.as_str()),
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// What the install's Containerfile adds to put the new machine's
+/// `kuma.toml` where `kuma-user-sync` hands it to the account at first
+/// boot. The installer's own kuma does the writing, bound in for the one
+/// step: it knows the answers, and the image's kuma may be older than
+/// they are. The image's declaration is read where it is, inside the
+/// build, so nothing is pulled or run beforehand.
+pub const FIRST_DECLARATION_LAYER: &str = "\
+COPY kuma-account /var/lib/kuma/account\n\
+RUN --mount=type=bind,source=kuma-installer,target=/run/kuma-installer \\\n    \
+--mount=type=bind,source=kuma-answers,target=/run/kuma-answers \\\n    \
+/run/kuma-installer first-declaration /run/kuma-answers /usr/lib/kuma/kuma.toml \\\n    \
+> /var/lib/kuma/kuma.toml\n";
 
 /// What the install's Containerfile adds when the image comes from the
 /// media rather than a registry: the image's initramfs, rebuilt the way
@@ -2209,5 +2338,89 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         {
             assert!(out.find(needed).unwrap() < copy, "{needed}");
         }
+    }
+
+    fn answers(browser: &str) -> Answers {
+        Answers {
+            user: "me".into(),
+            groups: vec!["wheel".into()],
+            shell: None,
+            browser: browser.into(),
+        }
+    }
+
+    const IMAGE: &str = "schema_version = 1\n\n[system]\ndesktop = \"niri\"\n\n\
+        [packages]\nflatpak = [\n    \"org.gnome.Calculator\",\n    \"app.zen_browser.zen\",\n    \
+        \"io.github.celluloid_player.Celluloid\",\n]\n";
+
+    /// Taking every default changes nothing but the account, so the
+    /// machine declares exactly what its image does (#176).
+    #[test]
+    fn the_defaults_only_add_the_account() {
+        let out = first_declaration(IMAGE, &answers("app.zen_browser.zen")).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(config.user.as_ref().unwrap().name, "me");
+        assert_eq!(config.user.unwrap().groups, ["wheel"]);
+        let image: crate::config::Config = toml::from_str(IMAGE).unwrap();
+        assert_eq!(config.packages.flatpak, image.packages.flatpak);
+        assert_eq!(config.system.desktop, image.system.desktop);
+    }
+
+    /// Another browser takes Zen's place in the list and nothing else moves.
+    #[test]
+    fn another_browser_replaces_zen_where_it_was() {
+        let out = first_declaration(IMAGE, &answers("org.mozilla.firefox")).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(
+            config.packages.flatpak,
+            ["org.gnome.Calculator", "org.mozilla.firefox", "io.github.celluloid_player.Celluloid"]
+        );
+    }
+
+    /// An image with no flatpak list gets one with the browser in it.
+    #[test]
+    fn an_image_without_flatpaks_gets_the_browser() {
+        let out =
+            first_declaration("schema_version = 1\n", &answers("org.chromium.Chromium")).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(config.packages.flatpak, ["org.chromium.Chromium"]);
+        config.validate().unwrap();
+    }
+
+    /// An image built from somebody's own declaration carries their
+    /// account: none of it may reach the person installing.
+    #[test]
+    fn the_images_own_account_is_replaced_whole() {
+        let image = "schema_version = 1\n[user]\nname = \"owner\"\npassword_hash = \"$6$x\"\n\
+                     autologin = true\nssh_keys = [\"ssh-ed25519 AAAA user@host\"]\n";
+        let out = first_declaration(image, &answers("app.zen_browser.zen")).unwrap();
+        assert!(!out.contains("owner") && !out.contains("$6$") && !out.contains("ssh-ed25519"));
+        assert!(!out.contains("autologin"));
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(config.user.unwrap().name, "me");
+    }
+
+    #[test]
+    fn a_browser_is_chosen_by_number_name_or_id() {
+        assert_eq!(chosen_browser("2"), Some("org.mozilla.firefox"));
+        assert_eq!(chosen_browser("chromium"), Some("org.chromium.Chromium"));
+        assert_eq!(chosen_browser("app.zen_browser.zen"), Some("app.zen_browser.zen"));
+        assert_eq!(chosen_browser("4"), None);
+        assert!(check_browser("brave").is_err());
+        // The default is the browser the published image ships.
+        let example = include_str!("../examples/niri.toml");
+        assert!(example.contains(&format!("\"{}\"", BROWSERS[0].0)));
+    }
+
+    /// The layer runs the installer's own kuma on the image's declaration,
+    /// and the verb it names exists.
+    #[test]
+    fn the_first_declaration_layer_writes_where_first_boot_reads() {
+        assert!(FIRST_DECLARATION_LAYER.contains("first-declaration"));
+        assert!(FIRST_DECLARATION_LAYER.contains("> /var/lib/kuma/kuma.toml"));
+        assert!(FIRST_DECLARATION_LAYER.contains("COPY kuma-account /var/lib/kuma/account"));
+        let sync = crate::containerfile::USER_SYNC_SCRIPT;
+        assert!(sync.contains("first=/var/lib/kuma/kuma.toml"));
+        assert!(crate::state::INSTALLED_ACCOUNT == "/var/lib/kuma/account");
     }
 }

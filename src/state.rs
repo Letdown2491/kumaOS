@@ -145,7 +145,7 @@ pub fn governing(axis: Axis) -> anyhow::Result<Governs> {
         anyhow::anyhow!("{BAKED_CONFIG} is missing, so this doesn't look like a kumaOS system")
     })?;
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let local = primary_record(&Some(baked_text), &passwd);
+    let local = primary_record(&Some(baked_text), installed_account().as_deref(), &passwd);
     match local {
         Some((primary_uid, home)) => {
             let path = home.join(".config/kuma/kuma.toml");
@@ -234,7 +234,22 @@ fn refuse_foreign_opinion(
 pub(crate) fn primary_home() -> Option<std::path::PathBuf> {
     let baked_text = std::fs::read_to_string(BAKED_CONFIG).ok();
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    primary_record(&baked_text, &passwd).map(|(_, home)| home)
+    primary_record(&baked_text, installed_account().as_deref(), &passwd).map(|(_, home)| home)
+}
+
+/// Where `kuma install` records the account it made (#176), readable by
+/// everyone because it holds only the name. The password hash beside it
+/// in /var/lib/kuma/user is root's alone, and the Homebrew converger and
+/// `kuma doctor` don't run as root.
+pub const INSTALLED_ACCOUNT: &str = "/var/lib/kuma/account";
+
+/// The account `kuma install` made, when it recorded one. Machines
+/// installed before 45.16.0 have no record, and keep the older rule: their
+/// own kuma.toml counts once a system has been built from it.
+fn installed_account() -> Option<String> {
+    let text = std::fs::read_to_string(INSTALLED_ACCOUNT).ok()?;
+    let name = text.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// The declared primary account's uid and home directory, from the
@@ -244,10 +259,24 @@ pub(crate) fn primary_home() -> Option<std::path::PathBuf> {
 /// beside the home because the declaration's ownership is checked
 /// against it: the account the declaration speaks for is the account
 /// whose file it must be.
-fn primary_record(baked_text: &Option<String>, passwd: &str) -> Option<(u32, std::path::PathBuf)> {
+///
+/// A published image names no `[user]`, so a machine installed from one
+/// falls back to the account `kuma install` recorded (#176). That file
+/// is the installer's, written once into /var at install like the
+/// account itself, so it is no more a stray file than the image is: the
+/// home's kuma.toml it points at still has to be that account's own and
+/// writable by nobody else.
+fn primary_record(
+    baked_text: &Option<String>,
+    installed: Option<&str>,
+    passwd: &str,
+) -> Option<(u32, std::path::PathBuf)> {
     let text = baked_text.as_deref()?;
     let config: Config = toml::from_str(text).ok()?;
-    let name = config.user?.name;
+    let name = match config.user {
+        Some(user) => user.name,
+        None => installed?.to_string(),
+    };
     passwd.lines().find(|line| line.split(':').next() == Some(name.as_str())).and_then(|line| {
         let fields: Vec<&str> = line.split(':').collect();
         let uid = fields.get(2)?.parse::<u32>().ok()?;
@@ -1751,19 +1780,43 @@ mod tests {
         assert_eq!(
             primary_record(
                 &Some("schema_version = 1\n".into()),
+                None,
                 "me:x:1000:1000:me:/var/home/me:/bin/bash"
             ),
             None,
             "no [user], no primary account"
         );
         assert_eq!(
-            primary_record(&Some(baked_cfg.into()), "other:x:1000:1000::/var/home/other:/bin/sh"),
+            primary_record(
+                &Some("schema_version = 1\n".into()),
+                Some("me"),
+                "me:x:1000:1000:me:/var/home/me:/bin/bash"
+            ),
+            Some((1000, std::path::PathBuf::from("/var/home/me"))),
+            "no [user], but the installer recorded the account"
+        );
+        assert_eq!(
+            primary_record(
+                &Some(baked_cfg.into()),
+                Some("someone"),
+                "me:x:1000:1000::/var/home/me:/bin/bash\nsomeone:x:1001:1001::/var/home/someone:/bin/sh"
+            ),
+            Some((1000, std::path::PathBuf::from("/var/home/me"))),
+            "the image's [user] outranks the installer's record"
+        );
+        assert_eq!(
+            primary_record(
+                &Some(baked_cfg.into()),
+                None,
+                "other:x:1000:1000::/var/home/other:/bin/sh"
+            ),
             None,
             "an account the passwd entry lacks has no home"
         );
         assert_eq!(
             primary_record(
                 &Some(baked_cfg.into()),
+                None,
                 "root:x:0:0::/root:/bin/bash\nme:x:1000:1000::/var/home/me:/bin/bash"
             ),
             Some((1000, std::path::PathBuf::from("/var/home/me"))),

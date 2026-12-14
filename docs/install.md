@@ -97,11 +97,12 @@ The installer asks you for:
    later with `kuma hibernate`.
 5. **Your username and password,** and a name for the computer.
 6. **Your city or country,** to set the clock.
-7. **Your Wi-Fi,** if you're using it. If you keep the connection, the
+7. **Your web browser:** Zen, Firefox or Chromium. Zen is the suggested answer. You can add others later.
+8. **Your Wi-Fi,** if you're using it. If you keep the connection, the
    new system can use it on the first start. Its password is saved on the
    new disk, where only an administrator can read it.
 
-If there's a suggested answer, press Enter to use it. At the end, you'll
+If there's a suggested answer, press Enter to use it. Your username and web browser go into your own `kuma.toml` on the new computer, at `~/.config/kuma/kuma.toml`, where you can change them later. At the end, you'll
 see everything you chose. **Nothing is erased until you type `erase`.**
 Type anything else to cancel.
 

@@ -57,6 +57,10 @@ RUN rm -rf /var/cache/ldconfig/aux-cache /var/cache/swcatalog/cache/*.xb /var/li
         -e 's/^  (d \/var\/[^ ]+) ([0-7]+) ([^ ]+) ([^ ]+) - -$/\1 :\2 :\3 :\4 - -/p' \
         -e 's/^  (L \/var\/.*)$/\1/p' >> /usr/lib/tmpfiles.d/kuma-var.conf
 
+RUN { grep -q '^x-scheme-handler/http=' /etc/xdg/mimeapps.list || sed -i '/^\[Default Applications\]$/a x-scheme-handler/http=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;' /etc/xdg/mimeapps.list; } \
+    && { grep -q '^x-scheme-handler/https=' /etc/xdg/mimeapps.list || sed -i '/^\[Default Applications\]$/a x-scheme-handler/https=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;' /etc/xdg/mimeapps.list; } \
+    && { grep -q '^text/html=' /etc/xdg/mimeapps.list || sed -i '/^\[Default Applications\]$/a text/html=app.zen_browser.zen.desktop;org.mozilla.firefox.desktop;org.chromium.Chromium.desktop;' /etc/xdg/mimeapps.list; }
+
 COPY flatpaks /usr/lib/kuma/flatpaks
 
 COPY overrides /usr/lib/kuma/overrides

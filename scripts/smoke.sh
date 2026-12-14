@@ -817,7 +817,7 @@ smoke_install() {
     printf '%s\n%s\n' "$pass" "$pass" \
         | "$KUMA" install --disk "$dir/disk-link" --image "$tag" \
             --update-from ghcr.io/example/kuma:niri \
-            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --yes >/dev/null \
+            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --browser firefox --yes >/dev/null \
         || bad "install failed"
     ok "installed"
 
@@ -877,6 +877,20 @@ smoke_install() {
     sudo grep -q "KUMA_USER='$user'" "$user_file" \
         || bad "the installer's account file does not name $user"
     ok "the account to converge is written where kuma-user-sync reads it"
+
+    # The new machine's own kuma.toml (#176): the image's declaration with
+    # the account and the browser --browser chose in place of Zen, beside
+    # the account's name, which the converger hands it to at first boot.
+    local first account_file
+    first=$(sudo find "$mnt/ostree/deploy" -maxdepth 5 -path '*/var/lib/kuma/kuma.toml' -print -quit)
+    [ -n "$first" ] || bad "no /var/lib/kuma/kuma.toml on the installed root"
+    sudo grep -q '"org.mozilla.firefox"' "$first" || bad "the installer's kuma.toml has no Firefox"
+    ! sudo grep -q '"app.zen_browser.zen"' "$first" || bad "the installer's kuma.toml still has Zen"
+    sudo grep -q "^name = \"$user\"" "$first" || bad "the installer's kuma.toml doesn't name $user"
+    account_file=$(sudo find "$mnt/ostree/deploy" -maxdepth 5 -path '*/var/lib/kuma/account' -print -quit)
+    [ "$(sudo cat "$account_file" 2>/dev/null)" = "$user" ] \
+        || bad "/var/lib/kuma/account doesn't name $user"
+    ok "the installer wrote the new machine's kuma.toml, with Firefox instead of Zen"
 
     local host_file
     host_file=$(sudo find "$mnt/ostree/deploy" -maxdepth 5 -path '*/var/lib/kuma/hostname' -print -quit)
@@ -1713,6 +1727,24 @@ smoke_published() {
             bad "kuma doctor fails: $doctor_failing"
         fi
         ok "kuma doctor finds nothing failing"
+
+        # The installer's kuma.toml (#176) moves into the account's own
+        # config on the first boot, owned by the account, and the copy in
+        # /var goes. Only 45.16.0's converger moves it: the publish
+        # gate's laps boot the previous release first, so an older
+        # machine is not asked.
+        local first_version
+        first_version=$(guest "kuma --version" | awk '{print $2}')
+        [ -n "$first_version" ] || bad "cannot read the booted machine's kuma version"
+        if [ "$(printf '%s\n%s\n' "$first_version" 45.16.0 | sort -V | head -1)" != 45.16.0 ]; then
+            echo "   ok   kuma $first_version predates the installer's kuma.toml, so it is not asked"
+        elif guest 'test -f /var/lib/kuma/account'; then
+            guest 'test -O ~/.config/kuma/kuma.toml' \
+                || bad "the installer's kuma.toml isn't in the account's own config"
+            ! guest 'test -e /var/lib/kuma/kuma.toml' \
+                || bad "the installer's kuma.toml is still in /var/lib/kuma after the first boot"
+            ok "the installer's kuma.toml is the account's own"
+        fi
 
         # kuma's verbs reach the desktop through freedesktop desktop
         # entries. A malformed one is not an error anywhere: every

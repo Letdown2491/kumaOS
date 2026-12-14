@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use blocks::regenerate_initramfs_run;
 #[cfg(test)]
 pub(crate) use blocks::{
-    registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS,
+    registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS, USER_SYNC_SCRIPT,
 };
 pub(crate) use blocks::{COSIGN_PUB_PATH, FLATHUB_URL, GREETD_CONF, LOCAL_RELAY_URL, NIRI_SESSION};
 // The nostr git transport's pin, read by the doctor's identity check:
@@ -4406,19 +4406,21 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
                 .unwrap();
         let declared: Config = toml::from_str(&example).unwrap();
         let mut checked = 0;
-        for (line, app) in blocks::default_apps() {
-            if blocks::IMAGE_APPS.contains(&app) {
+        for (line, apps) in blocks::default_apps() {
+            if apps.iter().any(|app| blocks::IMAGE_APPS.contains(app)) {
                 continue;
             }
+            // The first app on a line is the one the example declares;
+            // the browsers after it are the installer's other choices.
             assert!(
-                declared.packages.flatpak.iter().any(|a| a == app),
+                declared.packages.flatpak.iter().any(|a| a == apps[0]),
                 "examples/niri.toml doesn't install the app in {line}"
             );
             checked += 1;
         }
         assert!(checked > 0, "nothing was checked: has MIMEAPPS changed shape?");
         // the handler that actually went stale once, still named explicitly
-        assert!(MIMEAPPS.contains("x-scheme-handler/https=app.zen_browser.zen.desktop"));
+        assert!(MIMEAPPS.contains("x-scheme-handler/https=app.zen_browser.zen.desktop;"));
     }
 
     /// What every machine but the example's own needs: a default never

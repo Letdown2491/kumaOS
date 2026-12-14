@@ -3833,7 +3833,7 @@ fn missing_defaults(
     texts: &[(&str, String)],
     resolves: impl Fn(&str) -> bool,
 ) -> (usize, Vec<MimeDefault>) {
-    let mut defaults: Vec<MimeDefault> = Vec::new();
+    let mut defaults: Vec<(MimeDefault, bool)> = Vec::new();
     let mut chosen: std::collections::HashSet<String> = Default::default();
     for (shown, text) in texts {
         let mut in_defaults = false;
@@ -3857,16 +3857,21 @@ fn missing_defaults(
             // stripped once, here, the same rule every other
             // user-sourced report string lives by.
             let mime = plain(mime.trim());
-            if *shown == OWN_DEFAULTS && handlers.iter().any(|h| resolves(&plain(h))) {
+            let answered = handlers.iter().any(|h| resolves(&plain(h)));
+            if *shown == OWN_DEFAULTS && answered {
                 chosen.insert(mime.clone());
             }
-            defaults.push((mime, plain(handler), shown.to_string(), handlers.len() > 1));
+            defaults
+                .push(((mime, plain(handler), shown.to_string(), handlers.len() > 1), answered));
         }
     }
-    defaults.retain(|(mime, _, src, _)| src != BAKED_DEFAULTS || !chosen.contains(mime));
+    defaults.retain(|((mime, _, src, _), _)| src != BAKED_DEFAULTS || !chosen.contains(mime));
     let total = defaults.len();
-    defaults.retain(|(_, handler, _, _)| !resolves(handler));
-    (total, defaults)
+    // A line is answered when any app it names is installed: the first
+    // one installed wins, which is how the image's browser line works
+    // whichever browser a machine has.
+    let missing = defaults.into_iter().filter(|(_, answered)| !answered).map(|(d, _)| d).collect();
+    (total, missing)
 }
 
 /// Escape a string for a BRE used as a `\#…#` sed address: every
@@ -3939,6 +3944,18 @@ mod mime_tests {
         assert_eq!(missing(&own("audio/mpeg=lost.desktop")).1.matches("audio/mpeg").count(), 2);
         // An added association is not a choice.
         assert_eq!(missing("[Added Associations]\naudio/mpeg=here.desktop\n").1, missing("").1);
+    }
+
+    /// The browser line names three browsers, and any one installed
+    /// answers it: a machine installed with Firefox has no Zen (#176).
+    #[test]
+    fn any_app_on_a_line_answers_it() {
+        let baked = "[Default Applications]\ntext/html=gone.desktop;here.desktop;\n".to_string();
+        let texts = [(BAKED_DEFAULTS, baked)];
+        let (total, missing) = missing_defaults(&texts, |h| h == "here.desktop");
+        assert_eq!((total, missing.len()), (1, 0));
+        let (_, missing) = missing_defaults(&texts, |_| false);
+        assert_eq!(missing.len(), 1);
     }
 
     #[test]
