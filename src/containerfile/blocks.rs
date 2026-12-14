@@ -196,6 +196,19 @@ pub(crate) const NIRI_PACKAGES: &[&str] = &[
     // removable media on click and at login, through gvfs, with no
     // per-desktop daemon behind it
     "udiskie",
+    // Formatting a removable drive from Koguma (kumaUI#192): udisks2 does
+    // the work and asks polkit first, and it runs one mkfs program per
+    // filesystem. Koguma offers exFAT, FAT32, NTFS and ext4, with LUKS
+    // as the encryption choice. Fedora's dependencies happened to bring
+    // every one of these, so a change there would have taken a choice
+    // away with nothing noticing until udisks2 refused; named here, a
+    // missing one fails the build instead.
+    "udisks2",
+    "exfatprogs",
+    "dosfstools",
+    "ntfsprogs",
+    "e2fsprogs",
+    "cryptsetup",
     // file-roller alone can't open 7z/rar downloads
     "7zip",
     "unar",

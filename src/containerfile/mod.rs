@@ -4242,6 +4242,18 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(NIRI_PACKAGES.contains(&"upower"));
     }
 
+    /// Koguma formats removable drives through udisks2, which runs one
+    /// mkfs program per filesystem it offers (kumaUI#192). Each must be
+    /// asked for by name, not left to Fedora's dependencies.
+    #[test]
+    fn the_desktop_carries_every_tool_koguma_formats_with() {
+        for package in
+            ["udisks2", "exfatprogs", "dosfstools", "ntfsprogs", "e2fsprogs", "cryptsetup"]
+        {
+            assert!(NIRI_PACKAGES.contains(&package), "{package}");
+        }
+    }
+
     /// The base skips its own initramfs, so an image that made none
     /// would not boot.
     #[test]
