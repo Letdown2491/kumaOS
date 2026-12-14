@@ -205,22 +205,10 @@ runs:
         }
         echo "   .. render node: $vgem_node (the only one left open)"
 
-        # The generic scan stays as the floor: any openable node at all
-        # is the difference between "pinned to a working node" and "the
-        # host has no DRM to give", and the second deserves its own
-        # message.
-        node=""
-        for candidate in /dev/dri/renderD*; do
-            if [ -c "$candidate" ] && [ -r "$candidate" ] && [ -w "$candidate" ]; then
-                node=$candidate
-                break
-            fi
-        done
-        if [ -z "$node" ]; then
-            echo "no DRM render node the qemu user can open: the guest's GL (virgl) cannot initialize"
-            exit 1
-        fi
-        echo "   .. render node: $node"
+        # Nothing asks again until the udev rule below is in. A second
+        # check stood here, and udev could take the node back between the
+        # two: 45.14.0's publish stopped on it, with the rule that heals
+        # exactly that a few lines further on (2026-12-13).
 
         # /dev/kvm is present on a hosted runner and the CPU exposes svm;
         # the runner user is simply not in the kvm group, and that is the
