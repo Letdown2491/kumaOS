@@ -5,6 +5,7 @@ How you move depends on the system you have now.
 - **Ubuntu, Fedora Workstation, Arch and most others:** [start fresh](#start-fresh).
 - **secureblue:** [start fresh](#secureblue).
 - **Silverblue, Bluefin, Bazzite and similar:** start fresh, or [switch without erasing the disk](#switch-without-erasing-the-disk).
+- **Another kumaOS computer:** [install, then copy your settings](#from-another-kumaos-computer).
 
 **Starting fresh is the safer choice.** We've tested switching from Silverblue and Bluefin, but your setup may be different. kumaOS has its own desktop, and old settings can cause problems. Bazzite [tells people not to switch between different desktops](https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/) without reinstalling.
 
@@ -24,6 +25,21 @@ How you move depends on the system you have now.
 1. Follow the [install guide](install.md).
 2. Copy your documents and other files back to your new home folder. Don't replace its hidden settings folders with the old ones. Copy only the settings you need.
 3. Install your apps again, or [add them to your file](using.md#make-your-own-kumatoml).
+
+## From another kumaOS computer
+
+1. Copy your `kuma.toml` from `~/.config/kuma/kuma.toml` on the old computer. Then follow the [install guide](install.md), and [build from your file](using.md#build-your-system) to get the same system.
+2. Copy your documents and other files to your new home folder, or [restore them from a backup](backups.md#restore-your-computer).
+3. Copy your desktop's settings. They aren't part of `kuma.toml`, so a fresh install starts without them. They're in these folders in your home folder:
+   - `~/.config/kuma-shell`: the bar, dock, launcher and other desktop settings, and bar widgets of your own
+   - `~/.config/kuma-term`: Higuma's settings
+   - `~/.config/kuma-files` and `~/.config/kuma-monitor`: Koguma's and Kamuy's open tabs and views
+   - `~/.local/state/kuma-shell`: how often you open each app, which sets the launcher's order
+4. Sign out and back in, so the desktop reads them.
+
+Don't copy `~/.config/niri/local.kdl`. It holds the old computer's display settings. If you put your own niri settings in `~/.config/niri/user.kdl`, copy that.
+
+The settings keep working when the new computer has the same kumaOS or a newer one. On an older one, kumaOS 45.15.0 or later ignores settings it doesn't know and keeps them in the file. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) has the details.
 
 ## Switch without erasing the disk
 

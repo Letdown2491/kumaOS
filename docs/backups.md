@@ -141,6 +141,8 @@ Backups include everyone's home folder, except for:
 **`~/.local/share/containers` includes data in your Podman volumes.** If
 you need that data, back it up separately.
 
+Your desktop's settings are files in your home folder, so snapshots and backups include them. They're in `~/.config/kuma-shell`, `~/.config/kuma-term`, `~/.config/kuma-files`, `~/.config/kuma-monitor` and `~/.local/state/kuma-shell`. They aren't part of `kuma.toml`. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) lists each one.
+
 Backups don't include saved Wi-Fi networks unless you add the second
 line here to your `[backup]` section:
 
@@ -183,8 +185,7 @@ It follows the same rules as `backup.env`. Save it as `recovery.env`
 **somewhere other than this computer**, such as a password manager.
 Anyone who has it can open your backups and may be able to delete them.
 
-Also keep a copy of your `kuma.toml`. The recovery file brings back your
-files, not your system settings.
+Also keep a copy of your `kuma.toml`. The recovery file brings back your files, including your desktop's settings, but not your system settings.
 
 ## Restore your computer
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The guides say where your desktop's settings are.** [Moving](docs/moving.md#from-another-kumaos-computer) explains how to take them to another kumaOS computer, and [Backups](docs/backups.md#whats-included) says backups include them. They aren't part of `kuma.toml`, so a fresh install starts without them ([#162](https://github.com/Letdown2491/kumaOS/issues/162)).
+
 ## v45.14.0 (2026-12-13)
 
 htree now stops a push when it can tell it would make a private repository public, and kumaUI 0.17.0 fixes a lock screen leak, shows your drives' health and your graphics card in Kamuy, and finds settings from the launcher.

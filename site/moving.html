@@ -52,6 +52,7 @@
 <nav aria-label="On this page"><strong>On this page</strong>
 <a href="#before-you-start">Before you start</a>
 <a href="#start-fresh">Start fresh</a>
+<a href="#from-another-kumaos-computer">From another kumaOS computer</a>
 <a href="#switch-without-erasing-the-disk">Switch without erasing the disk</a>
 <a href="#go-back">Go back</a>
 <a href="#more-about-your-system">More about your system</a>
@@ -73,6 +74,7 @@
 <li><strong>Ubuntu, Fedora Workstation, Arch and most others:</strong> <a href="#start-fresh">start fresh</a>.</li>
 <li><strong>secureblue:</strong> <a href="#secureblue">start fresh</a>.</li>
 <li><strong>Silverblue, Bluefin, Bazzite and similar:</strong> start fresh, or <a href="#switch-without-erasing-the-disk">switch without erasing the disk</a>.</li>
+<li><strong>Another kumaOS computer:</strong> <a href="#from-another-kumaos-computer">install, then copy your settings</a>.</li>
 </ul>
 <p><strong>Starting fresh is the safer choice.</strong> We’ve tested switching from Silverblue and Bluefin, but your setup may be different. kumaOS has its own desktop, and old settings can cause problems. Bazzite <a href="https://docs.bazzite.gg/Installing_and_Managing_Software/Updates_Rollbacks_and_Rebasing/rebase_guide/">tells people not to switch between different desktops</a> without reinstalling.</p>
 <p><strong>Back up your files first, whichever way you choose.</strong></p>
@@ -90,6 +92,21 @@
 <li>Copy your documents and other files back to your new home folder. Don’t replace its hidden settings folders with the old ones. Copy only the settings you need.</li>
 <li>Install your apps again, or <a href="using.html#make-your-own-kumatoml">add them to your file</a>.</li>
 </ol>
+<h2 id="from-another-kumaos-computer">From another kumaOS computer</h2>
+<ol>
+<li>Copy your <code>kuma.toml</code> from <code>~/.config/kuma/kuma.toml</code> on the old computer. Then follow the <a href="install.html">install guide</a>, and <a href="using.html#build-your-system">build from your file</a> to get the same system.</li>
+<li>Copy your documents and other files to your new home folder, or <a href="backups.html#restore-your-computer">restore them from a backup</a>.</li>
+<li><p>Copy your desktop’s settings. They aren’t part of <code>kuma.toml</code>, so a fresh install starts without them. They’re in these folders in your home folder:</p>
+<ul>
+<li><code>~/.config/kuma-shell</code>: the bar, dock, launcher and other desktop settings, and bar widgets of your own</li>
+<li><code>~/.config/kuma-term</code>: Higuma’s settings</li>
+<li><code>~/.config/kuma-files</code> and <code>~/.config/kuma-monitor</code>: Koguma’s and Kamuy’s open tabs and views</li>
+<li><code>~/.local/state/kuma-shell</code>: how often you open each app, which sets the launcher’s order</li>
+</ul></li>
+<li>Sign out and back in, so the desktop reads them.</li>
+</ol>
+<p>Don’t copy <code>~/.config/niri/local.kdl</code>. It holds the old computer’s display settings. If you put your own niri settings in <code>~/.config/niri/user.kdl</code>, copy that.</p>
+<p>The settings keep working when the new computer has the same kumaOS or a newer one. On an older one, kumaOS 45.15.0 or later ignores settings it doesn’t know and keeps them in the file. kumaUI’s guide to <a href="https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md">its settings files</a> has the details.</p>
 <h2 id="switch-without-erasing-the-disk">Switch without erasing the disk</h2>
 <p>This is for Silverblue, Bluefin, Bazzite and similar systems. They use system images too, so you can replace the system and keep your files. <strong>It may not work on your computer, so don’t skip the backup.</strong></p>
 <h3 id="1-check-your-system">1. Check your system</h3>
