@@ -280,7 +280,9 @@ fn installed_account() -> Option<String> {
 /// is the installer's, written once into /var at install like the
 /// account itself, so it is no more a stray file than the image is: the
 /// home's kuma.toml it points at still has to be that account's own and
-/// writable by nobody else.
+/// writable by nobody else. The same fallback covers an image built from
+/// someone's own declaration: the installer makes its own account in
+/// place of the image's `[user]`, so that name has no passwd entry.
 fn primary_record(
     baked_text: &Option<String>,
     installed: Option<&str>,
@@ -288,16 +290,15 @@ fn primary_record(
 ) -> Option<(u32, std::path::PathBuf)> {
     let text = baked_text.as_deref()?;
     let config: Config = toml::from_str(text).ok()?;
-    let name = match config.user {
-        Some(user) => user.name,
-        None => installed?.to_string(),
+    let record = |name: &str| {
+        passwd.lines().find(|line| line.split(':').next() == Some(name)).and_then(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            let uid = fields.get(2)?.parse::<u32>().ok()?;
+            let home = fields.get(5)?;
+            Some((uid, std::path::PathBuf::from(home)))
+        })
     };
-    passwd.lines().find(|line| line.split(':').next() == Some(name.as_str())).and_then(|line| {
-        let fields: Vec<&str> = line.split(':').collect();
-        let uid = fields.get(2)?.parse::<u32>().ok()?;
-        let home = fields.get(5)?;
-        Some((uid, std::path::PathBuf::from(home)))
-    })
+    config.user.and_then(|user| record(&user.name)).or_else(|| record(installed?))
 }
 
 /// One entry of a baked list: trimmed, non-empty.
@@ -1828,6 +1829,15 @@ mod tests {
             ),
             None,
             "an account the passwd entry lacks has no home"
+        );
+        assert_eq!(
+            primary_record(
+                &Some(baked_cfg.into()),
+                Some("other"),
+                "other:x:1000:1000::/var/home/other:/bin/sh"
+            ),
+            Some((1000, std::path::PathBuf::from("/var/home/other"))),
+            "installed from an image whose [user] the installer replaced"
         );
         assert_eq!(
             primary_record(

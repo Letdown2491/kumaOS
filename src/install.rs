@@ -307,7 +307,7 @@ pub struct Answers {
 /// [`crate::config::INPUT_METHODS`], split on spaces or commas. Each
 /// comes out once, in the table's order.
 pub fn chosen_input_methods(typed: &str) -> Result<Vec<String>> {
-    let known: Vec<&str> = crate::config::INPUT_METHODS.iter().map(|(n, _, _)| *n).collect();
+    let known = crate::config::input_method_names();
     let mut chosen = Vec::new();
     for word in typed.split([' ', ',']).filter(|w| !w.is_empty()) {
         let word = word.to_lowercase();
@@ -381,9 +381,17 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("hi_IN.UTF-8", "Hindi (हिन्दी)"),
 ];
 
+/// Every UTF-8 locale glibc supports that names a region, as glibc's
+/// localedata/SUPPORTED lists it without the .UTF-8 (from glibc 2.44,
+/// Fedora 45's). Each one's language has a glibc-langpack in Fedora, so
+/// a locale from this list is one the first update can build in. A name
+/// with the right shape that isn't here would fail that update on a
+/// missing langpack, or start the computer in English with no word why.
+const UTF8_LOCALES: &str = include_str!("../assets/glibc/utf8-locales");
+
 /// A language by its number in the list, its name, or a locale such as
 /// de_DE or de_AT.UTF-8. Locales are written the way glibc names them,
-/// with .UTF-8 added when it's left off.
+/// with .UTF-8 added when it's left off, and must be ones glibc has.
 pub fn chosen_language(typed: &str) -> Option<String> {
     if let Ok(number) = typed.parse::<usize>() {
         return number.checked_sub(1).and_then(|at| LANGUAGES.get(at)).map(|(l, _)| l.to_string());
@@ -400,15 +408,13 @@ pub fn chosen_language(typed: &str) -> Option<String> {
         None => (typed, None),
     };
     let base = base.strip_suffix(".UTF-8").or_else(|| base.strip_suffix(".utf8")).unwrap_or(base);
-    let (lang, region) = base.split_once('_')?;
-    let ok = (2..=3).contains(&lang.len())
-        && lang.chars().all(|c| c.is_ascii_lowercase())
-        && region.len() == 2
-        && region.chars().all(|c| c.is_ascii_uppercase())
-        && modifier.is_none_or(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_lowercase()));
-    ok.then(|| match modifier {
-        Some(m) => format!("{lang}_{region}.UTF-8@{m}"),
-        None => format!("{lang}_{region}.UTF-8"),
+    let known = match modifier {
+        Some(m) => format!("{base}@{m}"),
+        None => base.to_string(),
+    };
+    UTF8_LOCALES.lines().any(|line| line == known).then(|| match modifier {
+        Some(m) => format!("{base}.UTF-8@{m}"),
+        None => format!("{base}.UTF-8"),
     })
 }
 
@@ -559,6 +565,23 @@ pub fn first_declaration(baked: &str, answers: &Answers) -> Result<String> {
         }
     }
     Ok(doc.to_string())
+}
+
+/// Whether the answers ask for anything the image's own declaration
+/// doesn't already: a language, input methods, or a browser it doesn't
+/// list. Every default asks for nothing.
+pub fn answers_ask(baked: &str, answers: &Answers) -> bool {
+    let listed = toml::from_str::<crate::config::Config>(baked)
+        .map(|c| c.packages.flatpak.contains(&answers.browser))
+        .unwrap_or(false);
+    answers.locale.is_some() || !answers.input_methods.is_empty() || !listed
+}
+
+/// Whether an image's `kuma-user-sync` hands the installer's kuma.toml
+/// to the account at first boot. Images before 45.16.0 don't, so the
+/// answers in it would be lost without a word.
+pub fn takes_first_declaration(user_sync: &str) -> bool {
+    user_sync.contains("first=/var/lib/kuma/kuma.toml")
 }
 
 /// What the install's Containerfile adds to put the new machine's
@@ -2606,6 +2629,22 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         assert!(crate::state::INSTALLED_ACCOUNT == "/var/lib/kuma/account");
     }
 
+    /// An image older than the installer can't take its answers, so the
+    /// install stops when there are any, and goes ahead when there are
+    /// none, since that machine would follow its image anyway.
+    #[test]
+    fn an_older_image_takes_no_answers() {
+        assert!(takes_first_declaration(crate::containerfile::USER_SYNC_SCRIPT));
+        assert!(!takes_first_declaration("#!/usr/bin/bash\n"));
+        let mut defaults = answers(BROWSERS[0].0);
+        assert!(!answers_ask(IMAGE, &defaults));
+        defaults.browser = "org.mozilla.firefox".into();
+        assert!(answers_ask(IMAGE, &defaults));
+        let mut german = answers(BROWSERS[0].0);
+        german.locale = Some("de_DE.UTF-8".into());
+        assert!(answers_ask(IMAGE, &german));
+    }
+
     #[test]
     fn a_language_is_chosen_by_number_name_or_locale() {
         assert_eq!(chosen_language("3").as_deref(), Some("de_DE.UTF-8"));
@@ -2615,6 +2654,22 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         assert_eq!(chosen_language("fil_PH.UTF-8").as_deref(), Some("fil_PH.UTF-8"));
         assert_eq!(chosen_language("klingon"), None);
         assert_eq!(chosen_language("de_de"), None);
+        // The right shape isn't enough: glibc has to have the locale.
+        assert_eq!(chosen_language("xx_YY"), None);
+        assert_eq!(chosen_language("de_JP"), None);
+        assert_eq!(chosen_language("de_DE@latin"), None);
+        // Every locale glibc has passes kuma.toml's check and has a
+        // langpack name, and glibc's list has every listed language.
+        for known in UTF8_LOCALES.lines() {
+            let locale = chosen_language(known).unwrap_or_else(|| panic!("{known}"));
+            let text = format!("schema_version = 1\n[system]\nlocale = \"{locale}\"\n");
+            let config: crate::config::Config = toml::from_str(&text).unwrap();
+            config.validate().unwrap_or_else(|e| panic!("{locale}: {e}"));
+            assert!(crate::containerfile::langpack(&locale).is_some(), "{locale}");
+        }
+        for (locale, _) in LANGUAGES {
+            assert_eq!(chosen_language(locale).as_deref(), Some(*locale));
+        }
         // English (US) is what the image already speaks, so it writes nothing.
         assert_eq!(locale_answer(LANGUAGES[0].0), None);
         assert_eq!(locale_answer("de_DE.UTF-8").as_deref(), Some("de_DE.UTF-8"));

@@ -104,8 +104,7 @@ The installer asks you for:
    new system can use it on the first start. Its password is saved on the
    new disk, where only an administrator can read it.
 
-If there's a suggested answer, press Enter to use it. Your username, language, typing languages and web browser go into your own `kuma.toml` on the new computer, at `~/.config/kuma/kuma.toml`, where you can change them later. At the end, you'll
-see everything you chose. **Nothing is erased until you type `erase`.**
+If there's a suggested answer, press Enter to use it. Your username, language, typing languages and web browser go into your own `kuma.toml` on the new computer, at `~/.config/kuma/kuma.toml`, where you can change them later. Because that file lists your apps, your computer keeps the ones it started with when a later kumaOS release changes its defaults. At the end, you'll see everything you chose. **Nothing is erased until you type `erase`.**
 Type anything else to cancel.
 
 kuma checks the disk again just before it erases it. It stops if the

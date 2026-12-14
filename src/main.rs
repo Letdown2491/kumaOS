@@ -1011,6 +1011,19 @@ fn run(
             .context("the installer's answers don't parse")?;
             let baked = std::fs::read_to_string(&baked)
                 .with_context(|| format!("cannot read {}", baked.display()))?;
+            // This runs inside the image being installed, so its own
+            // first-boot script is right here to ask.
+            let user_sync =
+                std::fs::read_to_string("/usr/libexec/kuma-user-sync").unwrap_or_default();
+            if install::answers_ask(&baked, &answers)
+                && !install::takes_first_declaration(&user_sync)
+            {
+                bail!(
+                    "this image is older than the installer, so it would lose your answers \
+                     (language, typing or browser). Install it with every default, or install \
+                     kumaOS 45.16.0 or newer."
+                );
+            }
             print!("{}", install::first_declaration(&baked, &answers)?);
             Ok(())
         }
