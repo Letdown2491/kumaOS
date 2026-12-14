@@ -1728,8 +1728,9 @@ smoke_published() {
         # $0 and $1, so it listed $HOME, which on a fresh install is
         # empty. The check reported "found 0" on a machine carrying all
         # eight, and only the install stage could ever see it.
-        # The count selects by Exec, not by the kuma-* glob: the eight
-        # generated verbs are the seam's own contract, and each of them
+        # The count selects by Exec, not by the kuma-* glob: the six
+        # generated verbs (src/seam.rs's ENTRIES, which a test holds
+        # this number to) are the seam's own contract, and each of them
         # alone execs kuma-launch — the real apps beside them (kuma-files,
         # and kuma-term since 44.7.0's baked terminal) exec their own
         # binaries. The glob-plus-name-exclusion count aged out the day
@@ -1738,14 +1739,14 @@ smoke_published() {
         # verbs no matter how many baked apps ship beside them.
         local seam_entries
         seam_entries=$(guest 'grep -l "^Exec=/usr/libexec/kuma-launch" /usr/share/applications/kuma-*.desktop 2>/dev/null | wc -l' || echo 0)
-        [ "$seam_entries" -eq 8 ] || bad "expected 8 seam entries, found $seam_entries"
+        [ "$seam_entries" -eq 6 ] || bad "expected 6 seam entries, found $seam_entries"
         guest 'desktop-file-validate /usr/share/applications/kuma-*.desktop' \
             || bad "kuma's desktop entries do not validate on the booted machine"
         guest test -x /usr/libexec/kuma-launch \
             || bad "the entries' Exec is not executable on the booted machine"
         ok "the seam ships $seam_entries entries and they validate"
 
-        # Koguma, on its own: the entry beside the eight generated
+        # Koguma, on its own: the entry beside the six generated
         # verbs, the Exec the entry names, and the icon it asks for —
         # the same three questions the build asked, answered on the
         # booted machine. The validate glob above already carries it.

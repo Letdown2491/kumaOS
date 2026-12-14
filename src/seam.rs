@@ -181,6 +181,19 @@ mod tests {
     use clap::CommandFactory;
     use std::collections::BTreeSet;
 
+    /// The boot test counts the entries on the booted machine against a
+    /// number of its own. 45.15.0's renames removed two entries here and
+    /// left that number at eight, and only a VM lap noticed.
+    #[test]
+    fn the_boot_test_expects_every_entry() {
+        let smoke = include_str!("../scripts/smoke.sh");
+        let n = ENTRIES.len();
+        let check = format!(
+            "[ \"$seam_entries\" -eq {n} ] || bad \"expected {n} seam entries, found $seam_entries\""
+        );
+        assert!(smoke.contains(&check), "scripts/smoke.sh should expect {n} seam entries");
+    }
+
     /// Every entry names a verb the CLI actually has.
     ///
     /// The verb lives in a string the compiler never reads, so renaming
