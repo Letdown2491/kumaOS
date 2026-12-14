@@ -818,7 +818,10 @@ pub(crate) fn compile(
         })?
     {
         if declared.system.desktop == Desktop::Niri {
-            default_apps(&mut e, &list, &baked.packages.flatpak);
+            let ids = |entries: &[String]| -> Vec<String> {
+                entries.iter().map(|f| config::flatpak_app(f).to_string()).collect()
+            };
+            default_apps(&mut e, &ids(&list), &ids(&baked.packages.flatpak));
         }
         let mut list = list.join("\n");
         if !list.is_empty() {

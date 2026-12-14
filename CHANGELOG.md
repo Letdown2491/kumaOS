@@ -8,6 +8,7 @@
 
 - **The installer asks which language you want,** from a list or as any locale such as `de_AT`, and `--language` answers it without asking. Your choice goes into your `kuma.toml` as `[system] locale`. The new computer starts in English, and one update adds your language ([#175](https://github.com/Letdown2491/kumaOS/issues/175)).
 - **You can type Chinese, Japanese and Korean.** Add any of them to the new `input_methods` setting in `[system]`, or pick them in the installer (`--input-methods`), and kumaOS adds Fcitx 5 with the Pinyin, Mozc or Hangul engine, started with the desktop. Ctrl+Space switches between your keyboard layout and the engines. `kuma doctor` checks that Fcitx is running ([#156](https://github.com/Letdown2491/kumaOS/issues/156)).
+- **Flatpak apps can come from stores besides Flathub.** Name a store and its address in the new `[packages.flatpak_remotes]`, an OCI registry or a `.flatpakrepo` file, and list its apps in `flatpak` as `name:app.id`. `kuma sync` adds the store before it installs, `kuma edit flatpak add` checks names against that store's list, and `kuma doctor` checks that every store is set up ([#115](https://github.com/Letdown2491/kumaOS/issues/115)).
 - **`kuma doctor` and `kuma update --check` say when an update is waiting** to build in a setting from your `kuma.toml`, such as a language or input methods, and `kuma update --check --json` lists them in `waiting`.
 
 ### Changed

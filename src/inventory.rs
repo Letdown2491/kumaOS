@@ -18,7 +18,7 @@
 
 use crate::config::Config;
 use crate::host::host_output;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The brew binary's path, the one gate on asking about brew at all: a
@@ -36,6 +36,9 @@ pub const FLATPAK_STATE: &str = "/var/lib/kuma/flatpaks-installed";
 pub(crate) struct Machine {
     pub rpm: Option<BTreeSet<String>>,
     pub flatpak_system: Option<BTreeSet<String>>,
+    /// The store each system app came from, for the ones that didn't
+    /// come from Flathub, so capture can write them as `store:app.id`.
+    pub flatpak_origins: BTreeMap<String, String>,
     /// `flatpak --user` installs: the documented imperative escape hatch.
     /// Convergence never touches these, and capture only takes one when
     /// it is named.
@@ -73,7 +76,7 @@ pub(crate) fn observe(config: &Config) -> Machine {
     let rpm = (!config.packages.rpm.is_empty())
         .then(|| ask(&["rpm", "-qa", "--qf", "%{NAME}\n"]))
         .flatten();
-    let flatpak_system = ask(&["flatpak", "list", "--system", "--app", "--columns=application"]);
+    let (flatpak_system, flatpak_origins) = system_flatpaks();
     let flatpak_user =
         ask(&["flatpak", "list", "--user", "--app", "--columns=application"]).unwrap_or_default();
 
@@ -88,11 +91,12 @@ pub(crate) fn observe(config: &Config) -> Machine {
         })
         .unwrap_or_default();
     let brew_state = short_set(&std::fs::read_to_string(BREW_STATE).unwrap_or_default());
-    let flatpak_state = owned_set(&std::fs::read_to_string(FLATPAK_STATE).unwrap_or_default());
+    let flatpak_state = flatpak_state();
 
     Machine {
         rpm,
         flatpak_system,
+        flatpak_origins,
         flatpak_user,
         flatpak_state,
         brew_installed,
@@ -109,19 +113,13 @@ pub(crate) fn observe(config: &Config) -> Machine {
 /// did: one flatpak spawn and file reads.
 impl Machine {
     pub(crate) fn drift() -> Machine {
+        let (flatpak_system, flatpak_origins) = system_flatpaks();
         Machine {
             rpm: None,
-            flatpak_system: host_output(&[
-                "flatpak",
-                "list",
-                "--system",
-                "--app",
-                "--columns=application",
-            ])
-            .ok()
-            .map(|out| owned_set(&out)),
+            flatpak_system,
+            flatpak_origins,
             flatpak_user: BTreeSet::new(),
-            flatpak_state: owned_set(&std::fs::read_to_string(FLATPAK_STATE).unwrap_or_default()),
+            flatpak_state: flatpak_state(),
             brew_installed: brew_installed(),
             brew_leaves: BTreeSet::new(),
             brew_state: short_set(&std::fs::read_to_string(BREW_STATE).unwrap_or_default()),
@@ -216,6 +214,41 @@ pub(crate) fn to_set(text: &str) -> BTreeSet<&str> {
 
 /// The same, owned: an observation outlives the command output it was
 /// read from, because two verbs consume it.
+/// The system's Flatpak apps, and the store of each one not from
+/// Flathub, from one `flatpak list`.
+fn system_flatpaks() -> (Option<BTreeSet<String>>, BTreeMap<String, String>) {
+    match host_output(&["flatpak", "list", "--system", "--app", "--columns=application,origin"]) {
+        Ok(out) => {
+            let (apps, origins) = parse_flatpak_list(&out);
+            (Some(apps), origins)
+        }
+        Err(_) => (None, BTreeMap::new()),
+    }
+}
+
+fn parse_flatpak_list(out: &str) -> (BTreeSet<String>, BTreeMap<String, String>) {
+    let mut apps = BTreeSet::new();
+    let mut origins = BTreeMap::new();
+    for line in out.lines() {
+        let mut words = line.split_whitespace();
+        let Some(app) = words.next() else { continue };
+        if let Some(origin) = words.next().filter(|o| *o != "flathub") {
+            origins.insert(app.to_string(), origin.to_string());
+        }
+        apps.insert(app.to_string());
+    }
+    (apps, origins)
+}
+
+/// What the Flatpak sync installed, by app id: its state file writes
+/// an app from another store as `store:app.id`.
+fn flatpak_state() -> BTreeSet<String> {
+    owned_set(&std::fs::read_to_string(FLATPAK_STATE).unwrap_or_default())
+        .iter()
+        .map(|entry| crate::config::flatpak_app(entry).to_string())
+        .collect()
+}
+
 fn owned_set(text: &str) -> BTreeSet<String> {
     to_set(text).into_iter().map(str::to_string).collect()
 }
@@ -254,6 +287,7 @@ mod tests {
         let machine = Machine {
             rpm: None,
             flatpak_system: None,
+            flatpak_origins: BTreeMap::new(),
             flatpak_user: BTreeSet::new(),
             flatpak_state: set(&["org.example.Ours", "org.example.Declared"]),
             brew_installed: None,
@@ -267,6 +301,7 @@ mod tests {
         let mut bare = Machine {
             rpm: None,
             flatpak_system: None,
+            flatpak_origins: BTreeMap::new(),
             flatpak_user: BTreeSet::new(),
             flatpak_state: set(&["org.example.Ours"]),
             brew_installed: None,
@@ -295,5 +330,14 @@ mod tests {
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_flatpak_list_names_the_stores_besides_flathub() {
+        let (apps, origins) =
+            parse_flatpak_list("org.mozilla.firefox\tflathub\nio.example.App\torchard\n\n");
+        assert_eq!(apps.len(), 2);
+        assert_eq!(origins.get("io.example.App").map(String::as_str), Some("orchard"));
+        assert!(!origins.contains_key("org.mozilla.firefox"));
     }
 }

@@ -93,6 +93,11 @@ flatpak = [
 # yourself alone, and `kuma capture` can add them here.
 brew = ["ripgrep", "fd", "jq", "gh", "lazygit", "nano"]
 
+# Flatpak stores besides Flathub. Give each one a name and its address,
+# then list its apps in flatpak above as "name:app.id".
+# [packages.flatpak_remotes]
+# example = "oci+https://registry.example.com"
+
 # Services to turn on or off. The ones the desktop needs are already on.
 # If you use a name that doesn't exist, the build fails.
 #

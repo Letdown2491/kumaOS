@@ -1845,8 +1845,20 @@ fi
 # fails the run rather than converging to a list nothing vouched for:
 # converging faithfully to the wrong authority is the nano incident.
 declared=$(mktemp)
-trap 'rm -f "$declared"' EXIT
+remotes=$(mktemp)
+trap 'rm -f "$declared" "$remotes"' EXIT
 /usr/bin/kuma sync --print-flatpaks > "$declared"
+# Stores besides Flathub, one "name url" per line, from the same
+# declaration as the list. Added before anything installs, never taken
+# away: a store that still has apps installed from it can't be removed,
+# and one that has none costs nothing.
+/usr/bin/kuma sync --print-flatpak-remotes > "$remotes"
+while read -r name url; do
+    case $url in
+        *.flatpakrepo) flatpak remote-add --system --if-not-exists --from "$name" "$url" ;;
+        *) flatpak remote-add --system --if-not-exists "$name" "$url" ;;
+    esac
+done < "$remotes"
 state=/var/lib/kuma/flatpaks-installed
 mkdir -p /var/lib/kuma
 [ -f "$state" ] || : > "$state"
@@ -1869,7 +1881,22 @@ install_declared() {
     # otherwise revert xargs to whitespace and quote splitting
     # silently. One entry per line is the contract the CLI prints;
     # this is the boundary saying so.
-    xargs -r -d '\n' -a "$declared" flatpak install --system --assumeyes --noninteractive --or-update "$@" flathub
+    #
+    # One install per store: a bare line is a Flathub app, `remote:app`
+    # one from that store. awk, not grep: it exits 0 when nothing
+    # matches, and it compares the store's name as a string.
+    awk -F: 'NF == 1' "$declared" \
+        | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" flathub
+    local remote
+    while read -r remote; do
+        awk -F: -v r="$remote" '$1 == r { print $2 }' "$declared" \
+            | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" "$remote"
+    done < <(awk -F: 'NF > 1 { print $1 }' "$declared" | sort -u)
+}
+# The app ids alone. Flatpak lists apps by id, so the uninstall compares
+# ids: an app moved from one store to another is still declared.
+ids() {
+    sed 's/^[^:]*://' "$1" | sort -u
 }
 converge() {
     install_declared || install_declared --no-static-deltas
@@ -1878,7 +1905,7 @@ converge() {
     # declaration that dropped a fleet paid a fleet of them. comm
     # reads the installed names minus the declared ones; xargs -r
     # skips the empty case (a declaration that dropped nothing).
-    comm -23 <(sort "$state") <(sort "$declared") \
+    comm -23 <(ids "$state") <(ids "$declared") \
         | xargs -r -d '\n' flatpak uninstall --system --assumeyes --noninteractive || true
     cp "$declared" "$state"
 }
@@ -3481,7 +3508,10 @@ pub(crate) fn default_apps() -> impl Iterator<Item = (&'static str, Vec<&'static
 pub(crate) fn mimeapps(flatpaks: &[String], nostr: bool) -> String {
     let mut out = String::from("[Default Applications]\n");
     for (line, apps) in default_apps() {
-        if apps.iter().any(|app| IMAGE_APPS.contains(app) || flatpaks.iter().any(|f| f == app)) {
+        if apps.iter().any(|app| {
+            IMAGE_APPS.contains(app)
+                || flatpaks.iter().any(|f| crate::config::flatpak_app(f) == *app)
+        }) {
             out.push_str(line);
             out.push('\n');
         }

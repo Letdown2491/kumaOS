@@ -7,6 +7,7 @@ use crate::config::{parse_toml, toml_error, Config};
 use crate::overrides::Proposal;
 use crate::state::Action;
 use anyhow::{bail, Context, Result};
+use std::collections::BTreeMap;
 use std::path::Path;
 use toml_edit::{value, Array, DocumentMut, Item, Table, Value};
 
@@ -331,7 +332,7 @@ fn push_matching_style(arr: &mut Array, name: &str) {
 /// there is no cache to read (flatpak absent, remote never added, a
 /// machine that is not this one) it returns None, and None means the
 /// check does not run rather than that the name is wrong.
-fn flathub_apps() -> Option<Vec<String>> {
+fn remote_apps(remote: &str) -> Option<Vec<String>> {
     let out = crate::host::host_output(&[
         "flatpak",
         "remote-ls",
@@ -339,7 +340,7 @@ fn flathub_apps() -> Option<Vec<String>> {
         "--cached",
         "--app",
         "--columns=application",
-        "flathub",
+        remote,
     ])
     .ok()?;
     let apps: Vec<String> =
@@ -354,20 +355,33 @@ fn flathub_apps() -> Option<Vec<String>> {
 /// a typo taking down convergence for everything else, which is why
 /// `[services]` has checked unit names at build time since it existed
 /// and this list checked nothing at all.
+///
+/// Each name is asked of its own store: `remote:app` of that remote, a
+/// bare id of Flathub. A store this machine hasn't added yet has no
+/// cache, so its names aren't checked until it has.
 fn refuse_unknown_flatpaks(names: &[String]) -> Result<()> {
-    // None is "could not ask", never "nothing is known": an empty answer
-    // would refuse every name on a machine with no cache.
-    let Some(known) = flathub_apps() else { return Ok(()) };
-    refuse_names_not_in(names, &known)
+    let mut by_remote: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for name in names {
+        let remote = crate::config::flatpak_remote(name).unwrap_or("flathub");
+        by_remote.entry(remote).or_default().push(crate::config::flatpak_app(name).to_string());
+    }
+    for (remote, apps) in by_remote {
+        // None is "could not ask", never "nothing is known": an empty
+        // answer would refuse every name on a machine with no cache.
+        let Some(known) = remote_apps(remote) else { continue };
+        refuse_names_not_in(remote, &apps, &known)?;
+    }
+    Ok(())
 }
 
-fn refuse_names_not_in(names: &[String], known: &[String]) -> Result<()> {
+fn refuse_names_not_in(remote: &str, names: &[String], known: &[String]) -> Result<()> {
+    let store = if remote == "flathub" { "Flathub".to_string() } else { remote.to_string() };
     for name in names {
         if known.iter().any(|app| app == name) {
             continue;
         }
         bail!(
-            "{name} is not an app Flathub lists, so it can't be installed. Check the name. If \
+            "{name} is not an app {store} lists, so it can't be installed. Check the name. If \
              the app is new, update the list with `flatpak update --appstream` and try again."
         );
     }
@@ -478,8 +492,11 @@ mod tests {
     #[test]
     fn a_flathub_id_nothing_knows_is_refused() {
         let known = vec!["org.mozilla.firefox".to_string(), "org.gnome.Loupe".to_string()];
-        assert!(super::refuse_names_not_in(&["org.mozilla.firefox".into()], &known).is_ok());
-        let err = super::refuse_names_not_in(&["org.mozilla.firefixx".into()], &known).unwrap_err();
+        assert!(
+            super::refuse_names_not_in("flathub", &["org.mozilla.firefox".into()], &known).is_ok()
+        );
+        let err = super::refuse_names_not_in("flathub", &["org.mozilla.firefixx".into()], &known)
+            .unwrap_err();
         let said = err.to_string();
         assert!(said.contains("org.mozilla.firefixx"), "{said}");
         // and it names the way out, because a cache can be behind a

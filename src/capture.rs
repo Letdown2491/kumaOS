@@ -107,7 +107,7 @@ pub fn capture(
     // apps the declaration already installs.
     let home = std::env::var("HOME").unwrap_or_default();
     let installed: std::collections::BTreeSet<&str> =
-        config.packages.flatpak.iter().map(String::as_str).collect();
+        config.packages.flatpak_ids().into_iter().collect();
     let (mut proposals, ambiguous) = crate::overrides::capturable(
         &installed,
         &config.overrides,

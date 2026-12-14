@@ -472,6 +472,25 @@ pub const INPUT_METHODS: &[(&str, &str, &str)] = &[
     ("korean", "fcitx5-hangul", "hangul"),
 ];
 
+/// The remote a `[packages] flatpak` entry names, if it names one:
+/// `orchard:io.example.App` comes from `orchard`, a bare id from Flathub.
+pub fn flatpak_remote(entry: &str) -> Option<&str> {
+    entry.split_once(':').map(|(remote, _)| remote)
+}
+
+/// The app id in a `[packages] flatpak` entry, without its remote. What
+/// Flatpak itself lists, so every comparison with the machine uses this.
+pub fn flatpak_app(entry: &str) -> &str {
+    entry.split_once(':').map_or(entry, |(_, app)| app)
+}
+
+impl Packages {
+    /// The declared Flatpak apps' ids, without their remotes.
+    pub fn flatpak_ids(&self) -> Vec<&str> {
+        self.flatpak.iter().map(|entry| flatpak_app(entry)).collect()
+    }
+}
+
 impl Config {
     /// The image the Containerfile builds FROM: the declared base, or —
     /// the kuma default — the content-addressed tag its own composed
@@ -538,6 +557,14 @@ pub struct Packages {
     /// rebuild and no reboot.
     #[serde(default)]
     pub flatpak: Vec<String>,
+    /// Flatpak stores besides Flathub, by the name `flatpak` will know
+    /// them as: an OCI registry (`oci+https://…`) or a `.flatpakrepo`
+    /// file (`https://….flatpakrepo`, which carries the store's signing
+    /// key). An app in `flatpak` comes from one as `name:app.id`; a bare
+    /// id comes from Flathub. The converger adds each one before it
+    /// installs, and never takes one away.
+    #[serde(default)]
+    pub flatpak_remotes: BTreeMap<String, String>,
     /// Homebrew formulae, converged like flatpaks: additions install,
     /// removals uninstall. Only formulae this list ever named are removal
     /// candidates; ad-hoc `brew install` on the machine stays yours.
@@ -840,8 +867,43 @@ impl Config {
         for pkg in &self.packages.rpm {
             validate_name(pkg, "packages.rpm", &['.', '-', '_', '+', ':'])?;
         }
-        for app in &self.packages.flatpak {
-            validate_name(app, "packages.flatpak", &['.', '-', '_'])?;
+        for (name, url) in &self.packages.flatpak_remotes {
+            validate_name(name, "packages.flatpak_remotes", &['.', '-', '_'])?;
+            if name == "flathub" {
+                bail!(
+                    "packages.flatpak_remotes names flathub, which every kumaOS system already \
+                     has: take it out, and list Flathub apps without a remote"
+                );
+            }
+            let oci = url.strip_prefix("oci+https://");
+            let repo = url.strip_prefix("https://").filter(|_| url.ends_with(".flatpakrepo"));
+            let Some(rest) = oci.or(repo) else {
+                bail!(
+                    "packages.flatpak_remotes.{name} is {url:?}; use an OCI registry \
+                     (oci+https://…) or a .flatpakrepo file (https://….flatpakrepo)"
+                );
+            };
+            if rest.is_empty()
+                || !rest.chars().all(|c| c.is_ascii_alphanumeric() || "-._~/:%@+=".contains(c))
+            {
+                bail!("packages.flatpak_remotes.{name} is {url:?}, which isn't a plain URL");
+            }
+        }
+        for entry in &self.packages.flatpak {
+            if let Some(remote) = flatpak_remote(entry) {
+                validate_name(remote, "packages.flatpak", &['.', '-', '_'])?;
+                if !self.packages.flatpak_remotes.contains_key(remote) {
+                    bail!(
+                        "packages.flatpak entry {entry:?} comes from {remote:?}, which \
+                         [packages.flatpak_remotes] doesn't name; add its URL there"
+                    );
+                }
+            }
+            validate_name(flatpak_app(entry), "packages.flatpak", &['.', '-', '_'])?;
+        }
+        let ids = self.packages.flatpak_ids();
+        if let Some(twice) = ids.iter().enumerate().find(|(at, id)| ids[..*at].contains(id)) {
+            bail!("packages.flatpak names {} twice; keep one", twice.1);
         }
         for formula in &self.packages.brew {
             // '@' for versioned formulae (node@22), '/' for taps (owner/tap/tool)
@@ -2481,9 +2543,9 @@ pub(crate) mod tests {
                     walk(root, value, &path, out);
                 } else if each["properties"].is_object() {
                     walk(root, each, &path, out);
-                } else if path == "system.ca_certificates" {
-                    // Its keys are the reader's own names, so the section
-                    // is the entry.
+                } else if path == "system.ca_certificates" || path == "packages.flatpak_remotes" {
+                    // Their keys are the reader's own names, so the
+                    // section is the entry.
                     out.entry(path).or_default();
                 } else {
                     out.entry(section.to_string()).or_default().insert(key.clone());
@@ -2987,6 +3049,30 @@ pub(crate) mod tests {
             let documented = documented_names.contains(field);
             assert!(documented, "examples/niri.toml never mentions `{field}`");
         }
+    }
+
+    #[test]
+    fn flatpak_remotes_are_named_before_their_apps() {
+        let with = |remotes: &str, apps: &str| {
+            let text = format!(
+                "schema_version = 1\n[packages]\nflatpak = [{apps}]\n[packages.flatpak_remotes]\n{remotes}"
+            );
+            toml::from_str::<Config>(&text).unwrap().validate().map_err(|e| e.to_string())
+        };
+        let store = "store = \"oci+https://registry.example.com\"\n";
+        assert!(with(store, "\"store:io.example.App\", \"org.mozilla.firefox\"").is_ok());
+        let repo = "store = \"https://example.com/store.flatpakrepo\"\n";
+        assert!(with(repo, "\"store:io.example.App\"").is_ok());
+        let err = with(store, "\"other:io.example.App\"").unwrap_err();
+        assert!(err.contains("\"other\"") && err.contains("flatpak_remotes"), "{err}");
+        let err = with("flathub = \"oci+https://x.example\"\n", "").unwrap_err();
+        assert!(err.contains("already has"), "{err}");
+        // A plain https URL to a repo carries no signing key, so it's refused.
+        assert!(with("store = \"https://example.com/repo\"\n", "").is_err());
+        assert!(with("store = \"oci+https://x.example/$(id)\"\n", "").is_err());
+        let err = with(store, "\"io.example.App\", \"store:io.example.App\"").unwrap_err();
+        assert!(err.contains("twice"), "{err}");
+        assert!(with(store, "\"store:-io.example.App\"").is_err());
     }
 
     /// Two fields turn their value straight into a path component: an

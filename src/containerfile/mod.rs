@@ -3805,6 +3805,62 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         }
     }
 
+    /// The sync's install and uninstall passes, run against a fake
+    /// `flatpak` that records its arguments: one install per store, the
+    /// store last, and an uninstall that compares bare ids, so an app
+    /// moving between stores isn't removed.
+    #[test]
+    fn flatpak_sync_installs_per_store_and_uninstalls_by_id() {
+        let start = FLATPAK_SYNC_SCRIPT.find("install_declared() {").unwrap();
+        let end = FLATPAK_SYNC_SCRIPT[start..].find("\n# The state file is written").unwrap();
+        let functions = &FLATPAK_SYNC_SCRIPT[start..start + end];
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let declared = dir.path().join("declared");
+        let state = dir.path().join("state");
+        std::fs::write(
+            &declared,
+            "org.mozilla.firefox\norchard:io.example.One\norg.gnome.Loupe\norchard:io.example.Two\nmine:io.example.Three\n",
+        )
+        .unwrap();
+        std::fs::write(&state, "io.example.One\norg.gnome.Boxes\norg.mozilla.firefox\n").unwrap();
+        // xargs runs a program, so the fake is a file on PATH.
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let fake = bin.join("flatpak");
+        std::fs::write(&fake, format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = format!(
+            "set -euo pipefail\ndeclared='{declared}'\nstate='{state}'\n{functions}\nconverge\n",
+            declared = declared.display(),
+            state = state.display(),
+        );
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let ran = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let calls: Vec<&str> = calls.lines().collect();
+        let install = "install --system --assumeyes --noninteractive --or-update";
+        assert_eq!(
+            calls,
+            [
+                format!("{install} flathub org.mozilla.firefox org.gnome.Loupe").as_str(),
+                format!("{install} mine io.example.Three").as_str(),
+                format!("{install} orchard io.example.One io.example.Two").as_str(),
+                // io.example.One was a Flathub app and is now orchard's:
+                // still declared, so only Boxes goes.
+                "uninstall --system --assumeyes --noninteractive org.gnome.Boxes",
+            ]
+        );
+        // The state file keeps the qualified lines.
+        assert!(std::fs::read_to_string(&state).unwrap().contains("orchard:io.example.One"));
+    }
+
     #[test]
     fn flatpak_sync_removes_only_what_it_installed() {
         assert!(FLATPAK_SYNC_SCRIPT.contains("flatpak uninstall --system"));
@@ -3812,7 +3868,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // installed-minus-declared diff — the state file is still the
         // only source of candidates, batched so a dropped fleet pays
         // one vendor round trip.
-        assert!(FLATPAK_SYNC_SCRIPT.contains(r#"comm -23 <(sort "$state") <(sort "$declared")"#));
+        assert!(FLATPAK_SYNC_SCRIPT.contains(r#"comm -23 <(ids "$state") <(ids "$declared")"#));
         assert!(
             !FLATPAK_SYNC_SCRIPT.contains("flatpak list"),
             "removal candidates must come from the state file, never from what is installed"
@@ -3889,7 +3945,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         // ever installed, in both scripts — parsed one entry per line,
         // the -d making the boundary positional regardless of content.
         assert!(BREW_SYNC_SCRIPT.contains(r#"xargs -d '\n' -a "$declared" "$brew" install"#));
-        assert!(FLATPAK_SYNC_SCRIPT.contains(r#"xargs -r -d '\n' -a "$declared" flatpak install"#));
+        assert!(FLATPAK_SYNC_SCRIPT.contains(r#"awk -F: 'NF == 1' "$declared""#));
+        assert!(FLATPAK_SYNC_SCRIPT.contains(r#"'$1 == r { print $2 }' "$declared""#));
     }
 
     /// `kuma vm` writes the host's key to /etc/kuma/keys at first boot

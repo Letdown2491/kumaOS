@@ -114,7 +114,7 @@ Removing someone from this file doesn't delete their account or files.
 | Setting | Default | What it does |
 |---|---|---|
 | `rpm` | none | Fedora packages to include in the system. You need to build and restart after you change it. |
-| `flatpak` | none | Desktop apps to install from Flathub, by ID. |
+| `flatpak` | none | Desktop apps to install, by ID. They come from Flathub, or from another store when you write them as `store:app.id`. |
 | `brew` | none | Homebrew tools to install. |
 
 Once your [system is set up to use your file](using.md#make-your-own-kumatoml),
@@ -124,6 +124,22 @@ Once your [system is set up to use your file](using.md#make-your-own-kumatoml),
 uninstalls the Homebrew tools it installed. If you remove the whole
 `brew` line, kuma uses the list your system was built with. `flatpak`
 works the same way.
+
+### [packages.flatpak_remotes]
+
+Flatpak stores besides Flathub. Give each store a name and its address, and list its apps in `flatpak` as `name:app.id`. Apps without a name come from Flathub.
+
+```toml
+[packages]
+flatpak = ["org.mozilla.firefox", "example:io.example.App"]
+
+[packages.flatpak_remotes]
+example = "oci+https://registry.example.com"
+```
+
+The address is either an OCI registry, starting with `oci+https://`, or a `.flatpakrepo` file, starting with `https://`. A `.flatpakrepo` file carries the store's signing key, and Flatpak checks every app against it. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. **Only add a store you trust,** because its apps run on your computer.
+
+`kuma sync` adds each store before it installs, and `kuma doctor` checks that they're all set up. kuma never removes a store, even if you take it out of this list, because Flatpak can't remove one while apps from it are installed. To remove one yourself, run `sudo flatpak remote-delete <name>`.
 
 ## [services]
 

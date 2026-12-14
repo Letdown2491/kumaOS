@@ -122,14 +122,20 @@ pub(crate) struct Candidate {
 /// already declarative by construction and there is nothing to capture.
 /// The mutable edge is exactly flatpak and brew, which is exactly this.
 pub(crate) fn candidates(config: &Config, machine: &Machine) -> Vec<Candidate> {
-    let flatpak: BTreeSet<&str> = config.packages.flatpak.iter().map(String::as_str).collect();
+    let flatpak: BTreeSet<&str> = config.packages.flatpak_ids().into_iter().collect();
     let brew: BTreeSet<&str> = config.packages.brew.iter().map(String::as_str).collect();
     let mut out: Vec<Candidate> = Vec::new();
 
     if let Some(installed) = &machine.flatpak_system {
         for app in installed.iter().filter(|a| !flatpak.contains(a.as_str())) {
             let doomed = machine.convergence_removes(List::Flatpak, app, &flatpak);
-            out.push(Candidate { list: "flatpak", item: app.clone(), doomed, promotes: false });
+            // An app from another store is written with its store, so
+            // keeping it asks for the store rather than trying Flathub.
+            let item = match machine.flatpak_origins.get(app) {
+                Some(origin) => format!("{origin}:{app}"),
+                None => app.clone(),
+            };
+            out.push(Candidate { list: "flatpak", item, doomed, promotes: false });
         }
     }
 
@@ -192,7 +198,7 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
     }
     sections.push(DiffSection { name: "packages.rpm", entries, skipped: None });
 
-    let declared: BTreeSet<&str> = config.packages.flatpak.iter().map(String::as_str).collect();
+    let declared: BTreeSet<&str> = config.packages.flatpak_ids().into_iter().collect();
     let mut entries = Vec::new();
     let mut skipped = None;
     match &machine.flatpak_system {
@@ -1412,6 +1418,7 @@ fn check_meta(name: &str) -> Option<(Group, &'static str, &'static str)> {
         "live media" => (System, "Live media", "live media"),
         "flatpak sync" => (Apps, "Flatpak apps", "Flatpak"),
         "flathub" => (Apps, "Flathub", "Flatpak"),
+        "flatpak remotes" => (Apps, "Other Flatpak stores", "Flatpak"),
         "flatpak overrides" => (Apps, "Flatpak permissions", "Flatpak"),
         "brew sync" => (Apps, "Homebrew tools", "Homebrew"),
         "convergence" => (Apps, "App syncing", "syncing"),
@@ -2502,7 +2509,39 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
         }
     }
     if Path::new(BAKED_FLATPAKS).exists() {
-        match host_output(&["flatpak", "remotes", "--system", "--columns=name"]) {
+        let configured = host_output(&["flatpak", "remotes", "--system", "--columns=name"]);
+        // The other stores kuma.toml names, which the sync adds before it
+        // installs: one missing means its apps can't install.
+        let declared = crate::state::governing(crate::state::Axis::Flatpak)
+            .map(|g| g.remotes)
+            .unwrap_or_default();
+        if let (Ok(out), false) = (&configured, declared.is_empty()) {
+            let missing: Vec<&str> = declared
+                .keys()
+                .filter(|name| !out.lines().any(|l| l.trim() == name.as_str()))
+                .map(String::as_str)
+                .collect();
+            if missing.is_empty() {
+                report(
+                    Grade::Ok,
+                    "flatpak remotes",
+                    format!("Every Flatpak store kuma.toml names is set up ({})", declared.len()),
+                    None,
+                );
+            } else {
+                report(
+                    Grade::Fail,
+                    "flatpak remotes",
+                    format!(
+                        "kuma.toml names Flatpak stores that aren't set up: {}. Their apps can't \
+                         install until they are",
+                        missing.join(", ")
+                    ),
+                    Some(Action::new("sync", "kuma sync", "adds them, then installs their apps")),
+                );
+            }
+        }
+        match configured {
             Ok(out) if out.lines().any(|l| l.trim() == "flathub") => {
                 report(Grade::Ok, "flathub", "Flathub is set up".into(), None)
             }
@@ -7362,6 +7401,7 @@ mod tests {
         Machine {
             rpm: None,
             flatpak_system: Some(BTreeSet::new()),
+            flatpak_origins: Default::default(),
             flatpak_user: BTreeSet::new(),
             flatpak_state: BTreeSet::new(),
             brew_installed: Some(BTreeSet::new()),
