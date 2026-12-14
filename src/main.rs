@@ -919,7 +919,7 @@ fn run(
         Cmd::Remove { names, json: _ } => edit::remove(config_path, &names, json),
         // `config_path`, not `read_config_path`. The reader's fallback
         // resolves to the baked declaration in /usr, which on a bootc
-        // machine is read-only: the launcher's Edit Declaration entry
+        // machine is read-only: the launcher's Kuma Setup entry
         // opened an editor on a file that cannot be saved. Same reason
         // `add` and `remove` take this path.
         Cmd::Edit { print } => edit::open(config_path, print),

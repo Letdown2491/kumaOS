@@ -177,20 +177,16 @@ COPY --chmod=755 kuma-greeter-check /usr/lib/greenboot/check/required.d/50-kuma-
 COPY --chmod=755 kuma-launch /usr/libexec/kuma-launch
 COPY --chmod=755 kuma-fetch /usr/libexec/kuma-fetch
 COPY kuma-edit.desktop /usr/share/applications/kuma-edit.desktop
-COPY kuma-drift.desktop /usr/share/applications/kuma-drift.desktop
 COPY kuma-proposals.desktop /usr/share/applications/kuma-proposals.desktop
 COPY kuma-doctor.desktop /usr/share/applications/kuma-doctor.desktop
-COPY kuma-update.desktop /usr/share/applications/kuma-update.desktop
 COPY kuma-build.desktop /usr/share/applications/kuma-build.desktop
 COPY kuma-rollback.desktop /usr/share/applications/kuma-rollback.desktop
 COPY kuma-snapshots.desktop /usr/share/applications/kuma-snapshots.desktop
-RUN desktop-file-validate /usr/share/applications/kuma-edit.desktop /usr/share/applications/kuma-drift.desktop /usr/share/applications/kuma-proposals.desktop /usr/share/applications/kuma-doctor.desktop /usr/share/applications/kuma-update.desktop /usr/share/applications/kuma-build.desktop /usr/share/applications/kuma-rollback.desktop /usr/share/applications/kuma-snapshots.desktop
+RUN desktop-file-validate /usr/share/applications/kuma-edit.desktop /usr/share/applications/kuma-proposals.desktop /usr/share/applications/kuma-doctor.desktop /usr/share/applications/kuma-build.desktop /usr/share/applications/kuma-rollback.desktop /usr/share/applications/kuma-snapshots.desktop
 RUN test -x /usr/libexec/kuma-launch \
     && find /usr/share/icons/Adwaita -name text-editor-symbolic.svg | grep -q . \
-    && find /usr/share/icons/Adwaita -name edit-find-symbolic.svg | grep -q . \
     && find /usr/share/icons/Adwaita -name dialog-information-symbolic.svg | grep -q . \
     && find /usr/share/icons/Adwaita -name emblem-system-symbolic.svg | grep -q . \
-    && find /usr/share/icons/Adwaita -name software-update-available-symbolic.svg | grep -q . \
     && find /usr/share/icons/Adwaita -name view-refresh-symbolic.svg | grep -q . \
     && find /usr/share/icons/Adwaita -name go-previous-symbolic.svg | grep -q . \
     && find /usr/share/icons/Adwaita -name drive-harddisk-symbolic.svg | grep -q .

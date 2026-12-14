@@ -294,9 +294,17 @@ it, a snapshot, or a system folder such as <code>/proc</code>.</p>
 kuma commands. For fish, turn it on in the current terminal with:</p>
 <pre tabindex="0">kuma completions fish | source</pre>
 <h2 id="find-kuma-in-the-app-menu">Find kuma in the app menu</h2>
-<p>Press <code>Super + D</code> and type <code>kuma</code>. You can edit your file, see what’s
-different, review proposals, check your computer’s health, check for
-updates, rebuild, go back to the previous system, or look at snapshots.</p>
+<p>Press <code>Super + D</code> and type <code>kuma</code>. Each entry opens a terminal and runs one kuma command:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Entry</th><th scope="col">Runs</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td>Kuma Setup</td><td><code>kuma edit</code></td><td>opens your <code>kuma.toml</code></td></tr>
+<tr><td>Kuma Capture</td><td><code>kuma capture</code></td><td>shows the apps you installed that your file doesn’t have yet</td></tr>
+<tr><td>Kuma Health</td><td><code>kuma doctor</code></td><td>checks your computer for problems</td></tr>
+<tr><td>Kuma Build</td><td><code>kuma build</code></td><td>builds a new system from your file</td></tr>
+<tr><td>Kuma Rollback</td><td><code>kuma rollback</code></td><td>shows what going back to the previous system would do</td></tr>
+<tr><td>Kuma Snapshots</td><td><code>kuma snapshot</code></td><td>lists your snapshots</td></tr>
+</tbody></table></div>
+<p>Kuma Capture and Kuma Rollback only show what would happen. To go ahead, run the same command in a terminal with <code>--yes</code>. For updates, use Kuma Updates on the bar.</p>
 </div>
 </div>
 </section>

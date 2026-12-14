@@ -52,80 +52,70 @@ pub(crate) struct Entry {
 
 /// What kuma puts in the launcher.
 ///
-/// These are the eight `kuma` rows the menu drew, and nothing else. The
-/// menu's other rows were device settings — wifi, bluetooth, audio,
-/// brightness — which belong to whatever shell the session runs and
-/// were only ever kuma's because nothing else claimed them.
+/// Six rows, each named "Kuma" and a plain noun, like the bar's Kuma
+/// Updates, so typing `kuma` in a launcher lists them together. The menu
+/// drew eight: `diff` went because Kuma Capture's preview lists the same
+/// apps and says how to keep them, and `update --check` went because Kuma
+/// Updates on the bar checks both kinds of update and installs them. The
+/// ids stay what they were, so a dock pin survives the renames.
 ///
 /// **Nothing here writes the declaration without asking.** `capture` is
-/// the one entry that can end in a write and it does its own asking; the
-/// rest read, or change machine state that a person can see change. An
+/// the one entry whose verb can write, and without `--yes` it only
+/// previews; the rest read, or change machine state that a person can see
+/// change. An
 /// entry is one click with no diff in front of it, which is the same
 /// reason the menu had this rule.
 pub(crate) const ENTRIES: &[Entry] = &[
     Entry {
         id: "kuma-edit",
-        name: "Edit Declaration",
-        comment: "Open this machine's kuma.toml in your editor",
+        name: "Kuma Setup",
+        comment: "Edit kuma.toml, the file your system is built from",
         icon: "text-editor-symbolic",
         argv: &["edit"],
-        keywords: &["kuma", "declaration", "config", "toml", "system"],
-    },
-    Entry {
-        id: "kuma-drift",
-        name: "Show Drift",
-        comment: "Show drift between kuma.toml and this machine (read-only)",
-        icon: "edit-find-symbolic",
-        argv: &["diff"],
-        keywords: &["kuma", "drift", "diff", "changes", "declaration"],
+        keywords: &["kuma", "setup", "edit", "kuma.toml", "config", "declaration", "system"],
     },
     Entry {
         id: "kuma-proposals",
-        name: "Review Proposals",
-        comment: "Declare what this machine already runs but kuma.toml doesn't name",
+        name: "Kuma Capture",
+        comment:
+            "See apps you installed that kuma.toml doesn't have yet. kuma capture --yes keeps them.",
         icon: "dialog-information-symbolic",
         argv: &["capture"],
-        keywords: &["kuma", "capture", "proposals", "declare", "drift"],
+        keywords: &["kuma", "capture", "apps", "keep", "diff", "drift", "proposals", "declare"],
     },
     Entry {
         id: "kuma-doctor",
-        name: "System Health",
-        comment: "Check this machine: deployment, boot health, convergence, GPU, storage, disk",
+        name: "Kuma Health",
+        comment: "Check this computer for problems, with a command that fixes each one",
         icon: "emblem-system-symbolic",
         argv: &["doctor"],
-        keywords: &["kuma", "health", "doctor", "check", "diagnose", "status"],
-    },
-    Entry {
-        id: "kuma-update",
-        name: "Check for Updates",
-        comment: "See what a rebuild would bring in, without building anything",
-        icon: "software-update-available-symbolic",
-        argv: &["update", "--check"],
-        keywords: &["kuma", "update", "upgrade", "packages", "check"],
+        keywords: &["kuma", "health", "doctor", "check", "problems", "diagnose", "status"],
     },
     Entry {
         id: "kuma-build",
-        name: "Rebuild System",
-        comment: "Build the system image from kuma.toml",
+        name: "Kuma Build",
+        comment:
+            "Build a new system from kuma.toml. kuma switch --yes chooses it for your next restart.",
         icon: "view-refresh-symbolic",
         argv: &["build"],
-        keywords: &["kuma", "build", "rebuild", "image", "apply"],
+        keywords: &["kuma", "build", "rebuild", "image", "apply", "system"],
     },
     Entry {
         id: "kuma-rollback",
-        name: "Roll Back",
-        comment: "Swap the boot order back to the previous deployment",
+        name: "Kuma Rollback",
+        comment:
+            "See what going back to the previous system would do. kuma rollback --yes goes back.",
         icon: "go-previous-symbolic",
         argv: &["rollback"],
-        keywords: &["kuma", "rollback", "revert", "undo", "previous", "boot"],
+        keywords: &["kuma", "rollback", "go back", "revert", "undo", "previous", "boot"],
     },
     Entry {
         id: "kuma-snapshots",
-        name: "Snapshots",
-        comment: "List the snapshots this machine has taken, or restore a path from one",
+        name: "Kuma Snapshots",
+        comment: "List the snapshots of your home folder, and get files back from them",
         icon: "drive-harddisk-symbolic",
         argv: &["snapshot"],
-        keywords: &["kuma", "snapshot", "restore", "backup", "btrfs"],
+        keywords: &["kuma", "snapshot", "restore", "backup", "files", "btrfs"],
     },
 ];
 
@@ -205,9 +195,9 @@ mod tests {
 
     /// Every flag an entry passes is a flag that verb accepts.
     ///
-    /// `update --check` is the only one today, and the reason to check
-    /// it is that it is exactly the sort of thing that gets renamed to
-    /// `--dry-run` by somebody who never opens a launcher.
+    /// No entry passes one today. The check stays because a flag is
+    /// exactly the sort of thing that gets renamed, `--check` to
+    /// `--dry-run`, by somebody who never opens a launcher.
     #[test]
     fn every_entry_flag_is_accepted() {
         let cli = crate::Cli::command();
@@ -239,10 +229,8 @@ mod tests {
     fn no_entry_writes_the_declaration_unasked() {
         const ALLOWED: &[(&str, &str)] = &[
             ("edit", "opens the file in the person's own editor; they save it themselves"),
-            ("diff", "read-only"),
-            ("capture", "prints the proposal and asks; --yes is the only writer and is not passed"),
+            ("capture", "prints the proposal; --yes is the only writer and is not passed"),
             ("doctor", "read-only"),
-            ("update", "--check builds nothing and writes nothing"),
             ("build", "writes an image, never the declaration"),
             ("rollback", "changes the boot order, never the declaration"),
             ("snapshot", "lists; restoring a path is asked for on the command line"),

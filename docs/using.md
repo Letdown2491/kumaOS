@@ -410,6 +410,15 @@ $ kuma completions fish | source
 
 ## Find kuma in the app menu
 
-Press `Super + D` and type `kuma`. You can edit your file, see what's
-different, review proposals, check your computer's health, check for
-updates, rebuild, go back to the previous system, or look at snapshots.
+Press `Super + D` and type `kuma`. Each entry opens a terminal and runs one kuma command:
+
+| Entry | Runs | What it does |
+|---|---|---|
+| Kuma Setup | `kuma edit` | opens your `kuma.toml` |
+| Kuma Capture | `kuma capture` | shows the apps you installed that your file doesn't have yet |
+| Kuma Health | `kuma doctor` | checks your computer for problems |
+| Kuma Build | `kuma build` | builds a new system from your file |
+| Kuma Rollback | `kuma rollback` | shows what going back to the previous system would do |
+| Kuma Snapshots | `kuma snapshot` | lists your snapshots |
+
+Kuma Capture and Kuma Rollback only show what would happen. To go ahead, run the same command in a terminal with `--yes`. For updates, use Kuma Updates on the bar.

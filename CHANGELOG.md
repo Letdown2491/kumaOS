@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **kuma's entries in the app menu have plain names.** Type `kuma` in the app menu to find Kuma Setup, Kuma Capture, Kuma Health, Kuma Build, Kuma Rollback and Kuma Snapshots. They used to be called Edit Declaration, Review Proposals, System Health, Rebuild System, Roll Back and Snapshots. Show Drift and Check for Updates are gone: Kuma Capture lists the same apps and says how to keep them, and Kuma Updates on the bar checks for both kinds of update. If you pinned either one to the dock, unpin it. [Using kumaOS](docs/using.md#find-kuma-in-the-app-menu) lists what each entry runs.
 - **The guides say where your desktop's settings are.** [Moving](docs/moving.md#from-another-kumaos-computer) explains how to take them to another kumaOS computer, and [Backups](docs/backups.md#whats-included) says backups include them. They aren't part of `kuma.toml`, so a fresh install starts without them ([#162](https://github.com/Letdown2491/kumaOS/issues/162)).
 - **The known limits say kumaOS can't type Chinese, Japanese or Korean yet.** It shows them, but has no input method to type them with ([#156](https://github.com/Letdown2491/kumaOS/issues/156)).
 
