@@ -3,6 +3,12 @@ name: site
 # getkumaos.com, from site/. Pull requests are checked and never
 # published. Nothing is published until the repository variable
 # PUBLISH_SITE is "true".
+#
+# A release puts its website on main first, and its downloads only exist
+# once its release page is published. So nothing is published while a
+# download the site links to is missing, and this runs again when either
+# workflow that can publish that page ends. It asks whatever way they
+# ended: the page can be out when a later step failed.
 on:
   push:
     branches:
@@ -10,14 +16,22 @@ on:
     paths:
       - "site/**"
       - "scripts/check-site.py"
+      - "scripts/site-ready.sh"
       - ".github/workflows/site.yml"
       - ".github/actions/no-identity/**"
   pull_request:
     paths:
       - "site/**"
       - "scripts/check-site.py"
+      - "scripts/site-ready.sh"
       - ".github/workflows/site.yml"
       - ".github/actions/no-identity/**"
+  workflow_run:
+    workflows:
+      - release
+      - publish
+    types:
+      - completed
   workflow_dispatch:
 
 permissions:
@@ -38,11 +52,27 @@ jobs:
         with:
           names: ${{ secrets.IDENTITY_REGEX }}
 
+  ready:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      ready: ${{ steps.ask.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: ask
+        run: |
+          set -euo pipefail
+          answer=$(scripts/site-ready.sh site)
+          echo "$answer" >> "$GITHUB_OUTPUT"
+
   publish:
-    needs: check
+    needs: [check, ready]
     if: >-
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-      && vars.PUBLISH_SITE == 'true'
+      && vars.PUBLISH_SITE == 'true' && needs.ready.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

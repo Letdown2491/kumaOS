@@ -1912,7 +1912,8 @@ pub(crate) mod tests {
         assert!(!check.contains("write"), "only publishing can change anything");
         let publish = workflow_job(&text, "publish");
         for needed in [
-            "needs: check\n",
+            "needs: [check, ready]\n",
+            "needs.ready.outputs.ready == 'true'",
             "github.event_name != 'pull_request'",
             "github.ref == 'refs/heads/main'",
             "vars.PUBLISH_SITE == 'true'",
@@ -1921,6 +1922,19 @@ pub(crate) mod tests {
             assert!(publish.contains(needed), "publishing no longer needs {needed}");
         }
         assert_eq!(text.matches("pages: write").count(), 1);
+
+        // The website waits for its release, so both workflows that can
+        // publish the release page have to start this one. GitHub matches
+        // them by name, and a wrong name is not an error.
+        assert!(workflow_job(&text, "ready").contains("scripts/site-ready.sh site)"));
+        let (_, after) = text.split_once("  workflow_run:\n    workflows:\n").unwrap();
+        let named: Vec<&str> = after.lines().map_while(|l| l.strip_prefix("      - ")).collect();
+        assert_eq!(named, ["release", "publish"]);
+        for name in named {
+            let other = workflow(&format!("workflows/{name}.yml"));
+            assert!(other.lines().any(|l| l == format!("name: {name}")), "{name}.yml's name");
+            assert!(other.contains("uses: ./.github/actions/publish-release\n"), "{name}");
+        }
     }
 
     /// With FFmpeg built in, kuma-files never gets the image's updates.
