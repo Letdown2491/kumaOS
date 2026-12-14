@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings. kuma never ran the affected code ([#136](https://github.com/Letdown2491/kumaOS/issues/136)).
+
 ## v45.15.0 (2026-12-14)
 
 kumaUI 0.18.0 keeps your desktop's settings safe when you update or go back. kuma's entries in the app menu get plain names, and the guides say where your settings live.
