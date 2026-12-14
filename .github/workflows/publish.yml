@@ -169,8 +169,7 @@ jobs:
             echo "::error::the files above are not the same as in v$VERSION, so this would not be that version. Release a new one, or turn promote off to rehearse."
             exit 1
           fi
-          command -v skopeo >/dev/null ||
-            { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+          command -v skopeo >/dev/null || sudo apt-get install -y -qq skopeo
           tags=$(skopeo list-tags "docker://$IMAGE_REPO" | jq -r '.Tags[]')
           if grep -Fxq "$TAG" <<<"$tags"; then
             echo "::error::$TAG is already published. A published version never changes, so release a new one, or turn promote off to rehearse."

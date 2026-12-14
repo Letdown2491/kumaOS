@@ -15,7 +15,6 @@ runs:
     - uses: ./.github/actions/apt-route
     - shell: bash
       run: |
-        sudo apt-get update -qq
         # xvfb is gone: the smoke's qemu runs egl-headless (no X server to
         # lose — the gtk-on-Xvfb pairing killed qemu three ways, measured
         # 2026-10-05). libegl1/libgl1 stay: egl-headless renders through
@@ -25,13 +24,12 @@ runs:
         # vgem modules live there on 6.x kernels, and the runner's azure
         # kernel ships without installing it (uname -r names the running
         # flavor exactly).
-        # The lists are refreshed first, not out of habit: the 20261010
-        # snapshot's kernel (7.0.0-1012-azure) published after the
-        # snapshot's apt lists were baked, and every qemu lap died at
-        # this line ("Couldn't find any package by regex") for a package
-        # the archive carries. An update costs seconds and lets the
-        # archive answer instead of the snapshot's age.
-        sudo apt-get update -qq
+        # The lists are refreshed first, by apt-route, not out of habit:
+        # the 20261010 snapshot's kernel (7.0.0-1012-azure) published
+        # after the snapshot's apt lists were baked, and every qemu lap
+        # died at this line ("Couldn't find any package by regex") for a
+        # package the archive carries. An update costs seconds and lets
+        # the archive answer instead of the snapshot's age.
         # Whether modules-extra exists is now a per-kernel question. The
         # 7.x azure kernels stopped publishing it: no modules-extra in
         # the pool for any 7.0.0 build, because the base linux-modules

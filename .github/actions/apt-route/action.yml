@@ -11,6 +11,10 @@ description: |
   domains, different DNS — and apt carries on. Runs before every apt-get
   in this repo's workflows; a no-op when the azure road is healthy except
   for the seconds it costs.
+
+  It also refreshes the package lists, retrying when a mirror is in the
+  middle of a sync, so every apt-get install after it can skip its own
+  update.
 runs:
   using: composite
   steps:
@@ -37,3 +41,18 @@ runs:
         # fallbacks for the day kernel.org's mirror is the sick one.
         printf 'http://mirrors.kernel.org/ubuntu\nhttp://archive.ubuntu.com/ubuntu\nhttp://security.ubuntu.com/ubuntu\n' \
             | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+
+        # A mirror in the middle of a sync serves an index whose size or
+        # hash doesn't match its Release file ("File has unexpected
+        # size ... Mirror sync in progress?"), and apt-get update exits
+        # 100. The nightly of 2026-12-14 went red that way on
+        # security.ubuntu.com (#177). A sync finishes in minutes, so the
+        # update waits and tries again rather than failing the lap.
+        for try in 1 2 3 4; do
+            if sudo apt-get update -qq; then
+                exit 0
+            fi
+            echo "apt-get update failed (try $try of 4); a mirror may be mid-sync" >&2
+            [ "$try" = 4 ] || sleep 60
+        done
+        exit 1

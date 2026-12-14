@@ -45,8 +45,7 @@ runs:
         set -euo pipefail
         tag="v$VERSION"
         repo="ghcr.io/${OWNER,,}/kuma"
-        command -v skopeo >/dev/null ||
-          { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+        command -v skopeo >/dev/null || sudo apt-get install -y -qq skopeo
 
         # The whole list rather than one tag: asking for one tag cannot
         # tell "not there" from "could not ask". publish.yml writes this

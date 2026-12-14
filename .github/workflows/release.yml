@@ -149,7 +149,7 @@ jobs:
       # tree was pure Rust and this line was not needed.
       - uses: ./.github/actions/apt-route
       - name: install the musl toolchain
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: sudo apt-get install -y musl-tools
 
       # ci.yml runs on this same push, but nothing makes this job wait for
       # it, so without a gate here a red tree still publishes a binary.
