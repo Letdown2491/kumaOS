@@ -5,6 +5,7 @@
 ### Changed
 
 - **The guides say where your desktop's settings are.** [Moving](docs/moving.md#from-another-kumaos-computer) explains how to take them to another kumaOS computer, and [Backups](docs/backups.md#whats-included) says backups include them. They aren't part of `kuma.toml`, so a fresh install starts without them ([#162](https://github.com/Letdown2491/kumaOS/issues/162)).
+- **The known limits say kumaOS can't type Chinese, Japanese or Korean yet.** It shows them, but has no input method to type them with ([#156](https://github.com/Letdown2491/kumaOS/issues/156)).
 
 ## v45.14.0 (2026-12-13)
 
