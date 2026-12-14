@@ -4574,11 +4574,11 @@ fn check_input_methods(report: &mut impl FnMut(Grade, &str, String, Option<Actio
     }
     let missing: Vec<&str> = crate::config::INPUT_METHODS
         .iter()
-        .filter(|(name, _, _)| built.iter().any(|b| b == name))
-        .filter(|(_, _, engine)| {
-            !Path::new(&format!("/usr/share/fcitx5/inputmethod/{engine}.conf")).exists()
+        .filter(|im| built.iter().any(|b| b == im.name))
+        .filter(|im| {
+            !Path::new(&format!("/usr/share/fcitx5/inputmethod/{}.conf", im.engine)).exists()
         })
-        .map(|(name, _, _)| *name)
+        .map(|im| im.name)
         .collect();
     if !missing.is_empty() {
         report(

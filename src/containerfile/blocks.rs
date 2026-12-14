@@ -5632,9 +5632,9 @@ const FCITX_ENVIRONMENT_TEXT: &str = "XMODIFIERS=@im=fcitx\n";
 /// module, and one engine per language.
 pub(crate) fn fcitx_packages(names: &[String]) -> Vec<&'static str> {
     let mut packages = vec!["fcitx5", "fcitx5-gtk"];
-    for (name, package, _) in crate::config::INPUT_METHODS {
-        if names.iter().any(|n| n == name) {
-            packages.push(package);
+    for im in crate::config::INPUT_METHODS {
+        if names.iter().any(|n| n == im.name) {
+            packages.push(im.package);
         }
     }
     packages
@@ -5649,8 +5649,8 @@ pub(crate) fn fcitx_profile(keymap: Option<&str>, names: &[String]) -> String {
     let layout = keymap.unwrap_or("us");
     let engines: Vec<&str> = crate::config::INPUT_METHODS
         .iter()
-        .filter(|(name, _, _)| names.iter().any(|n| n == name))
-        .map(|(_, _, engine)| *engine)
+        .filter(|im| names.iter().any(|n| n == im.name))
+        .map(|im| im.engine)
         .collect();
     let mut text = format!(
         "[Groups/0]\nName=Default\nDefault Layout={layout}\nDefaultIM={}\n\n\

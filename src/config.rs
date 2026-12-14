@@ -466,11 +466,26 @@ pub struct System {
 /// The input methods `[system] input_methods` can name: each one's
 /// Fedora package and the name Fcitx 5 knows its engine by. Mozc for
 /// Japanese, Hangul for Korean, and Pinyin from the Chinese add-ons.
-pub const INPUT_METHODS: &[(&str, &str, &str)] = &[
-    ("chinese", "fcitx5-chinese-addons", "pinyin"),
-    ("japanese", "fcitx5-mozc", "mozc"),
-    ("korean", "fcitx5-hangul", "hangul"),
+pub const INPUT_METHODS: &[InputMethod] = &[
+    InputMethod { name: "chinese", package: "fcitx5-chinese-addons", engine: "pinyin" },
+    InputMethod { name: "japanese", package: "fcitx5-mozc", engine: "mozc" },
+    InputMethod { name: "korean", package: "fcitx5-hangul", engine: "hangul" },
 ];
+
+/// One of [`INPUT_METHODS`].
+pub struct InputMethod {
+    /// What `[system] input_methods` calls it.
+    pub name: &'static str,
+    /// The Fedora package with its engine.
+    pub package: &'static str,
+    /// The name Fcitx 5 knows the engine by.
+    pub engine: &'static str,
+}
+
+/// The names `[system] input_methods` accepts, in the table's order.
+pub fn input_method_names() -> Vec<&'static str> {
+    INPUT_METHODS.iter().map(|im| im.name).collect()
+}
 
 /// The Flatpak stores every kumaOS system with Flatpak has built in.
 /// Flathub apps are listed bare; an Orchard app as `orchard-rocks:id`.
@@ -792,11 +807,10 @@ impl Config {
             validate_name(locale, "system.locale", &['_', '.', '-', '@'])?;
         }
         for name in &self.system.input_methods {
-            if !INPUT_METHODS.iter().any(|(known, _, _)| known == name) {
-                let known: Vec<&str> = INPUT_METHODS.iter().map(|(n, _, _)| *n).collect();
+            if !input_method_names().contains(&name.as_str()) {
                 bail!(
                     "system.input_methods names {name:?}, which kuma doesn't know; use any of: {}",
-                    known.join(", ")
+                    input_method_names().join(", ")
                 );
             }
         }

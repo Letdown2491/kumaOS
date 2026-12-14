@@ -212,8 +212,6 @@ pub(crate) fn to_set(text: &str) -> BTreeSet<&str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
 }
 
-/// The same, owned: an observation outlives the command output it was
-/// read from, because two verbs consume it.
 /// The system's Flatpak apps, and the store of each one not from
 /// Flathub, from one `flatpak list`.
 fn system_flatpaks() -> (Option<BTreeSet<String>>, BTreeMap<String, String>) {
@@ -249,6 +247,8 @@ fn flatpak_state() -> BTreeSet<String> {
         .collect()
 }
 
+/// The same, owned: an observation outlives the command output it was
+/// read from, because two verbs consume it.
 fn owned_set(text: &str) -> BTreeSet<String> {
     to_set(text).into_iter().map(str::to_string).collect()
 }

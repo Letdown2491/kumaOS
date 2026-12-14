@@ -527,8 +527,11 @@ pub(crate) fn compile(
     // ---- input methods ----
     // The profile's first layout follows the keymap, so a new keymap
     // rewrites it too. dnf skips what the release already has.
+    // The order in the list changes nothing on the machine: the profile
+    // follows INPUT_METHODS's order, and waiting.rs compares them as sets.
     let declared_im = &declared.system.input_methods;
-    if *declared_im != baked.input_methods
+    let as_set = |names: &[String]| names.iter().cloned().collect::<BTreeSet<String>>();
+    if as_set(declared_im) != as_set(&baked.input_methods)
         || (!declared_im.is_empty() && declared.system.keymap != baked.keymap)
     {
         let packages = |names: &[String]| -> Vec<String> {
@@ -983,6 +986,10 @@ mod tests {
         assert!(!plan.text.contains("fcitx5-profile"));
         // The same list both sides: nothing to do.
         assert!(!compile_ok(&with("\"japanese\""), &with("\"japanese\"")).text.contains("fcitx5"));
+        // The same names in another order: nothing to do either.
+        assert!(!compile_ok(&with("\"korean\", \"japanese\""), &with("\"japanese\", \"korean\""))
+            .text
+            .contains("fcitx5"));
     }
 
     /// A Flatpak store the file names arrives with the upgrade, like a

@@ -63,8 +63,7 @@ If you don't have one yet, make a copy in the place kuma looks for it:
 $ kuma init --config ~/.config/kuma/kuma.toml
 ```
 
-A copy made this way doesn't have your account in it. Find the `[user]` lines, remove the `#` in front of
-`[user]` and `name`, and use your own username:
+A copy made this way doesn't have your account in it. Find the `[user]` lines, remove the `#` in front of `[user]` and `name`, and use your own username:
 
 ```toml
 schema_version = 1
