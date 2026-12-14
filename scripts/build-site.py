@@ -276,6 +276,12 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.15.0: December 14, 2026
+
+- kuma's entries in the app menu have plain names, such as Kuma Setup and Kuma Health. Type `kuma` in the app menu to find them. Show Drift and Check for Updates are gone, so unpin them if they're on your dock.
+- kumaUI is now version 0.18.0. Your desktop's settings come with a written promise, and going back to an older version keeps settings it doesn't know. Emoji show in notifications again.
+- [Move to kumaOS](moving.md#from-another-kumaos-computer) explains how to take your desktop's settings to another kumaOS computer.
+
 ## 45.14.0: December 13, 2026
 
 - If you keep private Git repositories on hashtree, check their addresses. Older versions could make one public when you pushed to it. See [Use Nostr and hashtree with Git](nostr.md#use-nostr-and-hashtree-with-git).
