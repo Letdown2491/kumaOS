@@ -3760,9 +3760,9 @@ pub(crate) const NGIT_TARBALL_SHA256: &str =
 /// version at most once a day. It installs one only if its own
 /// `auto_install` setting is on, which is off by default, and /usr is
 /// read-only.
-pub(crate) const HTREE_PIN_VERSION: &str = "0.5.26";
+pub(crate) const HTREE_PIN_VERSION: &str = "0.5.28";
 pub(crate) const HTREE_TARBALL_SHA256: &str =
-    "5c4fa962c578b2741f1ae8e1dd936e4b62d094499311cb65d3e88a4f35f9f1ee";
+    "f1585b08c9def830ce58fe350498c3ee81bffb720621583cf4701f678a73e63f";
 
 /// Where the htree step keeps its download between builds. A cache
 /// mount is never part of the image, and podman leaves no empty folder
