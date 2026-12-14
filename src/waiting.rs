@@ -5,8 +5,9 @@
 //! fresh from `kuma install` runs the published image, and the kuma.toml
 //! the installer wrote may already ask for a language (#175) or an input
 //! method (#156) that image doesn't have. A Flatpak store the file adds
-//! waits too: the sync adds only the stores the system was built with
-//! (see `state::baked_remotes`). Until an update builds them in,
+//! waits too: stores are image content, so the sync can only use the
+//! ones the system was built with (see `state::baked_remotes`). Until an
+//! update builds them in,
 //! `kuma doctor` and `kuma update --check` say so, instead of leaving
 //! the person to wonder why the answer they gave did nothing.
 //!

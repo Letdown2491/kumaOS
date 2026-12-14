@@ -300,7 +300,8 @@ COPY hostname /etc/hostname
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 --setopt=install_weak_deps=False fcitx5 fcitx5-gtk fcitx5-mozc
 COPY kuma-fcitx5.service /usr/lib/systemd/user/kuma-fcitx5.service
-COPY fcitx5-profile /etc/xdg/fcitx5/profile
+COPY fcitx5-profile /usr/share/kuma/fcitx5-profile
+COPY --chmod=755 kuma-fcitx5-profile /usr/libexec/kuma-fcitx5-profile
 COPY kuma-fcitx5.conf /usr/lib/environment.d/60-kuma-fcitx5.conf
 RUN systemctl --global enable kuma-fcitx5.service
 

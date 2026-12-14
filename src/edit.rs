@@ -362,7 +362,7 @@ fn remote_apps(remote: &str) -> Option<Vec<String>> {
 fn refuse_unknown_flatpaks(names: &[String]) -> Result<()> {
     let mut by_remote: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for name in names {
-        let remote = crate::config::flatpak_remote(name).unwrap_or("flathub");
+        let remote = crate::config::flatpak_remote(name).unwrap_or(crate::config::FLATHUB);
         by_remote.entry(remote).or_default().push(crate::config::flatpak_app(name).to_string());
     }
     for (remote, apps) in by_remote {
@@ -375,7 +375,11 @@ fn refuse_unknown_flatpaks(names: &[String]) -> Result<()> {
 }
 
 fn refuse_names_not_in(remote: &str, names: &[String], known: &[String]) -> Result<()> {
-    let store = if remote == "flathub" { "Flathub".to_string() } else { remote.to_string() };
+    let store = match remote {
+        crate::config::FLATHUB => "Flathub".to_string(),
+        crate::config::ORCHARD => "Orchard".to_string(),
+        other => other.to_string(),
+    };
     for name in names {
         if known.iter().any(|app| app == name) {
             continue;

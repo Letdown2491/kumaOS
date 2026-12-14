@@ -1848,12 +1848,15 @@ declared=$(mktemp)
 stores=$(mktemp)
 trap 'rm -f "$declared" "$stores"' EXIT
 /usr/bin/kuma sync --print-flatpaks > "$declared"
-# The stores this system has. The image carries them in
-# /etc/flatpak/remotes.d: Flathub, Orchard, and the ones its kuma.toml
-# names, so a store arrives with a build, which asks for a password,
-# never with the account's own file at boot. An app from a store that
-# isn't here yet waits for that build.
-flatpak remotes --system --columns=name > "$stores"
+# The stores this system was built with: the image carries each one's
+# file in /etc/flatpak/remotes.d (Flathub, Orchard, and the ones its
+# kuma.toml names), so a store arrives with a build, which asks for a
+# password, never with the account's own file at boot. A store set up
+# any other way, by hand or by an image that no longer carries it, isn't
+# one kuma installs from. An app from a store that isn't here waits.
+for file in /etc/flatpak/remotes.d/*.flatpakrepo; do
+    [ -e "$file" ] && basename "$file" .flatpakrepo
+done > "$stores"
 state=/var/lib/kuma/flatpaks-installed
 mkdir -p /var/lib/kuma
 [ -f "$state" ] || : > "$state"
@@ -1880,15 +1883,19 @@ install_declared() {
     # One install per store: a bare line is a Flathub app, `remote:app`
     # one from that store, if this system has it. awk, not grep: it
     # exits 0 when nothing matches, and it compares the store's name as
-    # a string.
+    # a string. Every store gets its try, and any failure is the
+    # answer: the caller's `||` turns set -e off in here, so without
+    # rc a failed Flathub install would read as converged.
+    local remote rc=0
     awk -F: 'NF == 1' "$declared" \
-        | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" flathub
-    local remote
+        | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" flathub \
+        || rc=1
     while read -r remote; do
         awk -F: -v r="$remote" '$1 == r { print $2 }' "$declared" \
-            | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" "$remote"
-    done < <(awk -F: 'NF > 1 { print $1 }' "$declared" | sort -u \
-        | awk 'FILENAME == ARGV[1] { have[$1]; next } $1 in have' "$stores" -)
+            | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" "$remote" \
+            || rc=1
+    done < <(reachable | awk -F: 'NF > 1 { print $1 }' | sort -u)
+    return "$rc"
 }
 # The list without the apps of a store this system doesn't have yet.
 # The state file records it, so those apps don't make every boot
@@ -4582,32 +4589,52 @@ fn flatpak_remote(e: &mut Emitter<'_>) {
     // become ambiguous between the two. Orchard carries apps Flathub
     // doesn't, so it doesn't make the same names ambiguous.
     let flathub = e.stage("flathub.flatpakrepo", FLATHUB_REPO);
-    e.copy(&flathub, "/etc/flatpak/remotes.d/flathub.flatpakrepo");
+    e.copy(&flathub, &remote_file(crate::config::FLATHUB));
     let orchard = e.stage("orchard-rocks.flatpakrepo", ORCHARD_REPO);
-    e.copy(&orchard, "/etc/flatpak/remotes.d/orchard-rocks.flatpakrepo");
+    e.copy(&orchard, &remote_file(crate::config::ORCHARD));
     flatpak_stores(e);
     e.raw("RUN systemctl mask flatpak-add-fedora-repos.service\n");
 }
 
+/// Where the image keeps a Flatpak store's file. Flatpak sets up each
+/// file here itself, and the sync installs only from stores that have one.
+pub(crate) fn remote_file(name: &str) -> String {
+    format!("/etc/flatpak/remotes.d/{name}.flatpakrepo")
+}
+
 /// The other stores kuma.toml names, written to /etc/flatpak/remotes.d
 /// like Flathub and Orchard, so Flatpak sets them up itself and a store
-/// only arrives with a build. An OCI registry becomes a file naming it.
-/// A .flatpakrepo file is downloaded, and the build stops if it has no
-/// signing key or doesn't point at https, because Flatpak would add
-/// that store with signature checks off. The names and addresses are
-/// validated, so they need no quoting beyond the single quotes.
+/// only arrives with a build.
+///
+/// An OCI registry becomes a file naming it, with NoDeps, because it has
+/// no signing key: Flatpak then never takes another app's runtime from
+/// it, so its TLS-only trust stays with its own apps. Orchard's file
+/// says the same.
+///
+/// A .flatpakrepo file is downloaded, then read by Flatpak itself into
+/// a throwaway installation, and the build stops unless that store
+/// checks signatures and uses https. Flatpak reads only the
+/// [Flatpak Repo] group, and the last Url= in it: grepping the file
+/// passed a key in another group (Flatpak then sets gpg-verify=false)
+/// and a later http Url, so the answer has to be Flatpak's own. The
+/// names and addresses are validated, so single quotes are enough.
 pub(crate) fn flatpak_stores(e: &mut Emitter<'_>) {
     for (name, url) in &e.config.packages.flatpak_remotes {
-        let path = format!("/etc/flatpak/remotes.d/{name}.flatpakrepo");
-        if url.ends_with(".flatpakrepo") {
+        let path = remote_file(name);
+        if url.starts_with("https://") && url.ends_with(".flatpakrepo") {
             e.raw(&format!(
-                "RUN f='{path}' \\\n    && curl -fsSL --proto =https --retry 3 -o \"$f\" '{url}' \\\n    \
-                 && grep -q '^GPGKey=.' \"$f\" \\\n    && grep -Eq '^Url=(oci\\+)?https://' \"$f\" \\\n    \
-                 || {{ rm -f \"$f\"; echo \"{url} has no signing key or no https address, so kuma won't add the store {name}\" >&2; exit 1; }}\n"
+                "RUN f='{path}' && d=$(mktemp -d) \\\n    \
+                 && curl -fsSL --proto =https --retry 3 -o \"$f\" '{url}' \\\n    \
+                 && FLATPAK_USER_DIR=\"$d\" flatpak remote-add --user --from probe \"$f\" >/dev/null 2>&1 \\\n    \
+                 && grep -qx 'gpg-verify=true' \"$d/repo/config\" \\\n    \
+                 && grep -Eq '^url=(oci\\+)?https://' \"$d/repo/config\" \\\n    \
+                 && rm -rf \"$d\" \\\n    \
+                 || {{ rm -rf \"$f\" \"$d\"; echo \"{url} has no signing key or no https address, so kuma won't add the store {name}\" >&2; exit 1; }}\n"
             ));
         } else {
             let file = format!("flatpak-store-{name}.flatpakrepo");
-            let staged = e.stage(&file, format!("[Flatpak Repo]\nTitle={name}\nUrl={url}\n"));
+            let text = format!("[Flatpak Repo]\nTitle={name}\nUrl={url}\nNoDeps=true\n");
+            let staged = e.stage(&file, text);
             e.copy(&staged, &path);
         }
     }
@@ -5606,6 +5633,10 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+# The profile kuma-fcitx5-profile writes, ahead of the image's own
+# settings in /etc/xdg; a person's ~/.config/fcitx5 still wins.
+Environment=XDG_CONFIG_DIRS=%t/kuma-fcitx5:/etc/xdg
+ExecStartPre=/usr/libexec/kuma-fcitx5-profile
 ExecStart=/usr/bin/fcitx5 --replace
 Restart=on-failure
 RestartSec=5
@@ -5615,10 +5646,31 @@ Slice=session.slice
 WantedBy=graphical-session.target
 "#;
 
-/// Where the image's Fcitx settings live. Fcitx reads its profile from
-/// the user's folder first and the system's second, so this is the
-/// starting point and a person's own changes in ~/.config/fcitx5 win.
-pub(crate) const FCITX_PROFILE: &str = "/etc/xdg/fcitx5/profile";
+/// Where the image puts Fcitx's user unit.
+pub(crate) const FCITX_UNIT: &str = "/usr/lib/systemd/user/kuma-fcitx5.service";
+
+/// Fcitx's starting profile, with `@LAYOUT@` where the keyboard layout
+/// goes. See [`fcitx_profile`].
+pub(crate) const FCITX_PROFILE: &str = "/usr/share/kuma/fcitx5-profile";
+
+/// Fills in [`FCITX_PROFILE`] each time Fcitx starts, with the layout
+/// the session types with: the one in /etc/kuma/keymap.kdl, which the
+/// installer, `kuma keymap apply` and a declared keymap all write, or
+/// us without it. Fcitx then reads it from the runtime directory the
+/// unit puts first in XDG_CONFIG_DIRS, and a person's own profile in
+/// ~/.config/fcitx5 still wins. Taking the layout at start, not at
+/// build, keeps the two in step on a computer whose layout was chosen
+/// in the installer and lives only in that file.
+pub(crate) const FCITX_PROFILE_SCRIPT_PATH: &str = "/usr/libexec/kuma-fcitx5-profile";
+pub(crate) const FCITX_PROFILE_SCRIPT: &str = r#"#!/usr/bin/bash
+set -euo pipefail
+keymap=${KUMA_KEYMAP_KDL:-/etc/kuma/keymap.kdl}
+template=${KUMA_FCITX_PROFILE:-/usr/share/kuma/fcitx5-profile}
+layout=$(sed -n 's/^[[:space:]]*layout "\([a-z0-9_-]*\)".*/\1/p' "$keymap" 2>/dev/null | head -n 1 || true)
+dir="${XDG_RUNTIME_DIR:?}/kuma-fcitx5/fcitx5"
+mkdir -p "$dir"
+sed "s/@LAYOUT@/${layout:-us}/g" "$template" > "$dir/profile"
+"#;
 
 /// The session's environment, for every user unit and everything niri
 /// starts. Wayland apps talk to Fcitx through the compositor and need
@@ -5642,11 +5694,12 @@ pub(crate) fn fcitx_packages(names: &[String]) -> Vec<&'static str> {
 
 /// Fcitx's starting profile: one group whose first item is the keyboard
 /// layout the rest of the machine uses, then each engine. Fcitx treats
-/// the first item as the plain keyboard, so it has to match the layout
-/// niri types with, or switching back from an engine changes the
-/// layout under the person's fingers.
-pub(crate) fn fcitx_profile(keymap: Option<&str>, names: &[String]) -> String {
-    let layout = keymap.unwrap_or("us");
+/// the first item as the plain keyboard and types with that layout, so
+/// it has to match the one niri types with, or switching back from an
+/// engine changes the layout under the person's fingers. The layout is
+/// left as `@LAYOUT@` for [`FCITX_PROFILE_SCRIPT`] to fill in.
+pub(crate) fn fcitx_profile(names: &[String]) -> String {
+    let layout = "@LAYOUT@";
     let engines: Vec<&str> = crate::config::INPUT_METHODS
         .iter()
         .filter(|im| names.iter().any(|n| n == im.name))
@@ -5672,10 +5725,8 @@ pub(super) fn input_methods(e: &mut Emitter<'_>) {
         return;
     }
     let unit = e.stage("kuma-fcitx5.service", FCITX_SERVICE);
-    let profile = e.stage(
-        "fcitx5-profile",
-        fcitx_profile(config.system.keymap.as_deref(), &config.system.input_methods),
-    );
+    let profile = e.stage("fcitx5-profile", fcitx_profile(&config.system.input_methods));
+    let script = e.stage("kuma-fcitx5-profile", FCITX_PROFILE_SCRIPT);
     let environment = e.stage("kuma-fcitx5.conf", FCITX_ENVIRONMENT_TEXT);
     e.raw("\n");
     // Without what Fcitx recommends: that is its Qt settings tool and Qt
@@ -5686,8 +5737,9 @@ pub(super) fn input_methods(e: &mut Emitter<'_>) {
         "--setopt=install_weak_deps=False {}",
         fcitx_packages(&config.system.input_methods).join(" ")
     )));
-    e.copy(&unit, "/usr/lib/systemd/user/kuma-fcitx5.service");
+    e.copy(&unit, FCITX_UNIT);
     e.copy(&profile, FCITX_PROFILE);
+    e.copy_exec(&script, FCITX_PROFILE_SCRIPT_PATH);
     e.copy(&environment, FCITX_ENVIRONMENT);
     e.enable_global(&["kuma-fcitx5.service"]);
 }

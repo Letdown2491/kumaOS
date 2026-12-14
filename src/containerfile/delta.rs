@@ -504,7 +504,7 @@ pub(crate) fn compile(
             .flatpak_remotes
             .keys()
             .filter(|name| !declared.packages.flatpak_remotes.contains_key(*name))
-            .map(|name| format!("/etc/flatpak/remotes.d/{name}.flatpakrepo"))
+            .map(|name| blocks::remote_file(name))
             .collect();
         if !gone.is_empty() {
             e.raw(&format!("RUN rm -f {}\n", gone.join(" ")));
@@ -525,15 +525,13 @@ pub(crate) fn compile(
     }
 
     // ---- input methods ----
-    // The profile's first layout follows the keymap, so a new keymap
-    // rewrites it too. dnf skips what the release already has.
-    // The order in the list changes nothing on the machine: the profile
-    // follows INPUT_METHODS's order, and waiting.rs compares them as sets.
+    // dnf skips what the release already has. The order in the list
+    // changes nothing on the machine: the profile follows INPUT_METHODS's
+    // order, and waiting.rs compares them as sets. The keymap isn't
+    // asked: Fcitx reads the machine's layout each time it starts.
     let declared_im = &declared.system.input_methods;
     let as_set = |names: &[String]| names.iter().cloned().collect::<BTreeSet<String>>();
-    if as_set(declared_im) != as_set(&baked.input_methods)
-        || (!declared_im.is_empty() && declared.system.keymap != baked.keymap)
-    {
+    if as_set(declared_im) != as_set(&baked.input_methods) {
         let packages = |names: &[String]| -> Vec<String> {
             if names.is_empty() {
                 return Vec::new();
@@ -544,9 +542,10 @@ pub(crate) fn compile(
         gone.retain(|package| !declared.packages.rpm.contains(package));
         if declared_im.is_empty() {
             e.raw(&format!(
-                "\nRUN systemctl --global disable kuma-fcitx5.service \\\n    && rm -f \
-                 /usr/lib/systemd/user/kuma-fcitx5.service {} {}\n",
+                "\nRUN systemctl --global disable kuma-fcitx5.service \\\n    && rm -f {} {} {} {}\n",
+                blocks::FCITX_UNIT,
                 blocks::FCITX_PROFILE,
+                blocks::FCITX_PROFILE_SCRIPT_PATH,
                 blocks::FCITX_ENVIRONMENT
             ));
         }
@@ -983,7 +982,7 @@ mod tests {
         let plan = compile_ok(BASE, &with("\"japanese\""));
         assert!(plan.text.contains("dnf -y remove fcitx5 fcitx5-gtk fcitx5-mozc"), "{}", plan.text);
         assert!(plan.text.contains("systemctl --global disable kuma-fcitx5.service"));
-        assert!(!plan.text.contains("fcitx5-profile"));
+        assert!(!plan.text.contains("COPY fcitx5-profile"));
         // The same list both sides: nothing to do.
         assert!(!compile_ok(&with("\"japanese\""), &with("\"japanese\"")).text.contains("fcitx5"));
         // The same names in another order: nothing to do either.

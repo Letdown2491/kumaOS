@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 // they were. The first group has live consumers outside this module;
 // the second is read only by this file's own tests.
 pub(crate) use blocks::regenerate_initramfs_run;
+pub(crate) use blocks::remote_file;
 #[cfg(test)]
 pub(crate) use blocks::{
     registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS, USER_SYNC_SCRIPT,
@@ -2905,6 +2906,8 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             "COPY orchard-rocks.flatpakrepo /etc/flatpak/remotes.d/orchard-rocks.flatpakrepo"
         ));
         assert!(blocks::ORCHARD_REPO.contains("\nUrl=oci+https://apps.orchard.rocks\n"));
+        // Unsigned, so Flatpak never takes another app's runtime from it.
+        assert!(blocks::ORCHARD_REPO.contains("\nNoDeps=true\n"));
 
         // Days since 1970-01-01 for a proleptic Gregorian date.
         fn days(y: i64, m: i64, d: i64) -> i64 {
@@ -3873,6 +3876,31 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let state = std::fs::read_to_string(&state).unwrap();
         assert!(state.contains("orchard:io.example.One"), "{state}");
         assert!(!state.contains("io.example.Three"), "{state}");
+
+        // A failed Flathub install fails the run, after the retry and
+        // with the other stores tried, and leaves the state file alone,
+        // so the next run tries again.
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *flathub*) exit 1 ;; esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(&log, "").unwrap();
+        let before = "org.gnome.Boxes\n";
+        std::fs::write(dir.path().join("state"), before).unwrap();
+        let ran = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .output()
+            .unwrap();
+        assert!(!ran.status.success());
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.matches(" orchard ").count(), 2, "{calls}");
+        assert!(calls.contains("--no-static-deltas"), "{calls}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("state")).unwrap(), before);
     }
 
     /// Every store kuma.toml names is written into the image beside
@@ -3893,7 +3921,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(out.contains(
             "curl -fsSL --proto =https --retry 3 -o \"$f\" 'https://example.com/store.flatpakrepo'"
         ));
-        assert!(out.contains("grep -q '^GPGKey=.' \"$f\""));
+        assert!(out.contains("flatpak remote-add --user --from probe \"$f\""));
         let dir = tempfile::tempdir().unwrap();
         context(
             "schema_version = 1\n[system]\ndesktop = \"niri\"\n\
@@ -3902,13 +3930,16 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("flatpak-store-oci.flatpakrepo")).unwrap(),
-            "[Flatpak Repo]\nTitle=oci\nUrl=oci+https://registry.example.com\n"
+            "[Flatpak Repo]\nTitle=oci\nUrl=oci+https://registry.example.com\nNoDeps=true\n"
         );
     }
 
     /// The build's check on a downloaded .flatpakrepo, run against a fake
-    /// `curl`: Flatpak adds a store whose file has no key, or points at
-    /// plain http, with signature checks off, so the build stops.
+    /// `curl` and a fake `flatpak` that answers what Flatpak made of the
+    /// file. The real Flatpak sets gpg-verify=false for a file whose key
+    /// is missing or in another group, and keeps the last Url=, so the
+    /// build stops unless the store it set up checks signatures and
+    /// uses https.
     #[test]
     fn a_flatpakrepo_needs_a_key_and_https() {
         let out = generate(&config(
@@ -3923,20 +3954,23 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             .replace("/etc/flatpak/remotes.d/repo.flatpakrepo", target.to_str().unwrap());
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        let served = dir.path().join("served");
-        let curl = bin.join("curl");
-        std::fs::write(
-            &curl,
-            format!(
-                "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\ncp '{}' \"$2\"\n",
-                served.display()
-            ),
-        )
-        .unwrap();
+        let answer = dir.path().join("answer");
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let run = |serve: &str| {
-            std::fs::write(&served, serve).unwrap();
+        let tool = |name: &str, body: String| {
+            let path = bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        tool("curl", "while [ \"$1\" != -o ]; do shift; done\necho served > \"$2\"\n".into());
+        tool(
+            "flatpak",
+            format!(
+                "mkdir -p \"$FLATPAK_USER_DIR/repo\"\ncp '{}' \"$FLATPAK_USER_DIR/repo/config\"\n",
+                answer.display()
+            ),
+        );
+        let run = |flatpak_made: &str| {
+            std::fs::write(&answer, flatpak_made).unwrap();
             let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
             let ok = std::process::Command::new("sh")
                 .args(["-c", &command])
@@ -3947,13 +3981,19 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
                 .success();
             (ok, target.exists())
         };
-        assert_eq!(run("[Flatpak Repo]\nUrl=https://repo.example/\n"), (false, false));
-        assert_eq!(run("[Flatpak Repo]\nUrl=http://repo.example/\nGPGKey=a2V5\n"), (false, false));
-        assert_eq!(run("[Flatpak Repo]\nUrl=https://repo.example/\nGPGKey=a2V5\n"), (true, true));
-        assert_eq!(
-            run("[Flatpak Repo]\nUrl=oci+https://repo.example/\nGPGKey=a2V5\n"),
-            (true, true)
-        );
+        let remote = |url: &str, verify: &str| {
+            format!("[remote \"probe\"]\nurl={url}\ngpg-verify={verify}\n")
+        };
+        assert_eq!(run(&remote("https://repo.example/", "false")), (false, false));
+        assert_eq!(run(&remote("http://repo.example/", "true")), (false, false));
+        assert_eq!(run(&remote("https://repo.example/", "true")), (true, true));
+        assert_eq!(run(&remote("oci+https://repo.example", "true")), (true, true));
+        // An oci+https address ending in .flatpakrepo is a registry.
+        let out = generate(&config(
+            "schema_version = 1\n[packages]\nflatpak = [\"oci:io.example.App\"]\n\
+             [packages.flatpak_remotes]\noci = \"oci+https://registry.example.com/x.flatpakrepo\"\n",
+        ));
+        assert!(!out.contains("curl -fsSL --proto =https --retry 3 -o \"$f\""));
     }
 
     #[test]
@@ -5539,20 +5579,50 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(checked >= 2, "expected the committed examples, found {checked}");
     }
 
+    /// Fcitx's first item is the plain keyboard and types with its own
+    /// layout, so the profile script fills in the layout niri types
+    /// with: the one in the keymap.kdl the installer, `kuma keymap apply`
+    /// and a declared keymap write, or us without one. Run for real
+    /// against the file kuma writes.
     #[test]
     fn fcitx_types_on_the_machines_own_layout_first() {
         let names = vec!["korean".to_string(), "chinese".to_string()];
-        let profile = blocks::fcitx_profile(Some("de"), &names);
-        // The first item is the plain keyboard, and it is niri's layout.
+        let template = blocks::fcitx_profile(&names);
+        // The engines follow in the table's order, the first one default.
+        assert!(template.contains("DefaultIM=pinyin\n"));
+        assert!(template.contains("[Groups/0/Items/1]\nName=pinyin\n"));
+        assert!(template.contains("[Groups/0/Items/2]\nName=hangul\n"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("template"), &template).unwrap();
+        let script = dir.path().join("script");
+        std::fs::write(&script, blocks::FCITX_PROFILE_SCRIPT).unwrap();
+        let written = |keymap: Option<&str>| {
+            let kdl = dir.path().join("keymap.kdl");
+            let _ = std::fs::remove_file(&kdl);
+            if let Some(layout) = keymap {
+                std::fs::write(&kdl, crate::keymap::stanza(layout)).unwrap();
+            }
+            let ran = std::process::Command::new("bash")
+                .arg(&script)
+                .env("KUMA_KEYMAP_KDL", &kdl)
+                .env("KUMA_FCITX_PROFILE", dir.path().join("template"))
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+            std::fs::read_to_string(dir.path().join("kuma-fcitx5/fcitx5/profile")).unwrap()
+        };
+        let profile = written(Some("de"));
         let first = profile.split("[Groups/0/Items/0]\n").nth(1).unwrap();
         assert!(first.starts_with("Name=keyboard-de\n"), "{profile}");
-        assert!(crate::keymap::stanza("de").contains("layout \"de\""));
         assert!(profile.contains("Default Layout=de\n"));
-        // The engines follow in the table's order, the first one default.
-        assert!(profile.contains("DefaultIM=pinyin\n"));
-        assert!(profile.contains("[Groups/0/Items/1]\nName=pinyin\n"));
-        assert!(profile.contains("[Groups/0/Items/2]\nName=hangul\n"));
-        assert!(blocks::fcitx_profile(None, &names).contains("Name=keyboard-us\n"));
+        assert!(!profile.contains("@LAYOUT@"));
+        assert!(written(None).contains("Name=keyboard-us\n"));
+        // The unit runs the script and reads what it wrote first.
+        assert!(blocks::FCITX_SERVICE.contains("ExecStartPre=/usr/libexec/kuma-fcitx5-profile\n"));
+        assert!(
+            blocks::FCITX_SERVICE.contains("Environment=XDG_CONFIG_DIRS=%t/kuma-fcitx5:/etc/xdg\n")
+        );
     }
 
     #[test]
@@ -5576,5 +5646,15 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         .unwrap();
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("\"japenese\"") && err.contains("chinese, japanese, korean"), "{err}");
+    }
+
+    #[test]
+    fn an_input_method_is_named_once() {
+        let config: crate::config::Config = toml::from_str(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\ninput_methods = [\"korean\", \"korean\"]\n",
+        )
+        .unwrap();
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("\"korean\" twice"), "{err}");
     }
 }

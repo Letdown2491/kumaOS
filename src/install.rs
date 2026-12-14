@@ -292,15 +292,49 @@ pub struct Answers {
     pub user: String,
     pub groups: Vec<String>,
     pub shell: Option<String>,
-    /// A Flathub id from [`BROWSERS`].
-    pub browser: String,
-    /// `[system] locale`, or None for English (US), which the published
-    /// image already speaks (#175).
+    /// A Flathub id from [`BROWSERS`], or None to keep the image's.
+    #[serde(default)]
+    pub browser: Option<String>,
+    /// The locale chosen (#175), or None to keep the image's. English
+    /// (US) is the published image's own, so it writes no `locale`.
     #[serde(default)]
     pub locale: Option<String>,
-    /// `[system] input_methods`, empty for none (#156).
+    /// The input methods chosen (#156), empty for none, or None to keep
+    /// the image's.
     #[serde(default)]
+    pub input_methods: Option<Vec<String>>,
+}
+
+/// What the image being installed already has, which pressing Enter
+/// keeps: its language, input methods and browser. Read from its own
+/// kuma.toml when the installer has it, otherwise the published image's.
+pub struct ImageDefaults {
+    pub locale: String,
     pub input_methods: Vec<String>,
+    pub browser: &'static str,
+}
+
+pub fn image_defaults(baked: Option<&str>) -> ImageDefaults {
+    let config = baked.and_then(|text| toml::from_str::<crate::config::Config>(text).ok());
+    let config = config.as_ref();
+    ImageDefaults {
+        locale: config
+            .and_then(|c| c.system.locale.clone())
+            .unwrap_or_else(|| LANGUAGES[0].0.to_string()),
+        input_methods: config.map(|c| c.system.input_methods.clone()).unwrap_or_default(),
+        browser: BROWSERS
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| config.is_some_and(|c| c.packages.flatpak.iter().any(|f| f == id)))
+            .unwrap_or(BROWSERS[0].0),
+    }
+}
+
+/// The same set of input methods, whatever the order.
+fn same_methods(a: &[String], b: &[String]) -> bool {
+    let set =
+        |list: &[String]| list.iter().cloned().collect::<std::collections::BTreeSet<String>>();
+    set(a) == set(b)
 }
 
 /// The input methods a person typed: none, or any of the names in
@@ -340,16 +374,22 @@ pub fn input_methods_name(names: &[String]) -> String {
         .join(", ")
 }
 
-/// Which languages besides the keyboard's own the person types.
-pub fn ask_input_methods() -> Result<Vec<String>> {
+/// Which languages besides the keyboard's own the person types, or None
+/// for Enter, which keeps `image`'s.
+pub fn ask_input_methods(image: &[String]) -> Result<Option<Vec<String>>> {
+    let names = crate::config::input_method_names().join(" ");
     loop {
-        let typed = ask_line(
+        let typed = ask_line(&format!(
             "\nDo you need to type Chinese, Japanese or Korean?\n\
-             Type none, or any of: chinese japanese korean [none]: ",
-        )?;
+             Type none, or any of: {names} [{}]: ",
+            input_methods_name(image).to_lowercase()
+        ))?;
+        if typed.is_empty() {
+            return Ok(None);
+        }
         match chosen_input_methods(&typed) {
-            Ok(names) => return Ok(names),
-            Err(_) => eprintln!("Type none, or any of: chinese japanese korean."),
+            Ok(chosen) => return Ok(Some(chosen)),
+            Err(_) => eprintln!("Type none, or any of: {names}."),
         }
     }
 }
@@ -428,11 +468,6 @@ pub fn check_language(typed: &str) -> Result<String> {
     })
 }
 
-/// What goes in kuma.toml for a language: nothing for English (US).
-pub fn locale_answer(locale: &str) -> Option<String> {
-    (locale != LANGUAGES[0].0).then(|| locale.to_string())
-}
-
 /// The language's name, for the summary.
 pub fn language_name(locale: &str) -> String {
     LANGUAGES
@@ -441,8 +476,9 @@ pub fn language_name(locale: &str) -> String {
         .map_or_else(|| locale.to_string(), |(_, name)| name.to_string())
 }
 
-/// Which language, from [`LANGUAGES`] or typed as a locale.
-pub fn ask_language() -> Result<String> {
+/// Which language, from [`LANGUAGES`] or typed as a locale, or None for
+/// Enter, which keeps `image`'s.
+pub fn ask_language(image: &str) -> Result<Option<String>> {
     eprintln!("\nWhich language do you want?\n");
     for (index, (_, name)) in LANGUAGES.iter().enumerate() {
         eprintln!("  {:>2}  {name}", index + 1);
@@ -450,13 +486,13 @@ pub fn ask_language() -> Result<String> {
     loop {
         let typed = ask_line(&format!(
             "\nType a number or a locale such as de_AT, or press Enter for {}: ",
-            LANGUAGES[0].1
+            language_name(image)
         ))?;
         if typed.is_empty() {
-            return Ok(LANGUAGES[0].0.to_string());
+            return Ok(None);
         }
         match chosen_language(&typed) {
-            Some(locale) => return Ok(locale),
+            Some(locale) => return Ok(Some(locale)),
             None => eprintln!(
                 "Type a number from 1 to {}, or a locale such as de_AT or pt_BR.",
                 LANGUAGES.len()
@@ -493,21 +529,25 @@ pub fn browser_name(id: &str) -> &str {
     BROWSERS.iter().find(|(known, _)| *known == id).map_or(id, |(_, name)| *name)
 }
 
-/// Which web browser, from [`BROWSERS`].
-pub fn ask_browser() -> Result<&'static str> {
+/// Which web browser, from [`BROWSERS`], or None for Enter, which keeps
+/// `image`'s.
+pub fn ask_browser(image: &str) -> Result<Option<&'static str>> {
     let names: Vec<String> = BROWSERS
         .iter()
         .enumerate()
         .map(|(index, (_, name))| format!("{}) {name}", index + 1))
         .collect();
     loop {
-        let typed =
-            ask_line(&format!("\nWhich web browser do you want? {}  [{}] ", names.join("  "), 1))?;
+        let typed = ask_line(&format!(
+            "\nWhich web browser do you want? {}  [{}] ",
+            names.join("  "),
+            browser_name(image)
+        ))?;
         if typed.is_empty() {
-            return Ok(BROWSERS[0].0);
+            return Ok(None);
         }
         match chosen_browser(&typed) {
-            Some(id) => return Ok(id),
+            Some(id) => return Ok(Some(id)),
             None => eprintln!("Type a number from 1 to {}.", BROWSERS.len()),
         }
     }
@@ -544,37 +584,73 @@ pub fn first_declaration(baked: &str, answers: &Answers) -> Result<String> {
     let flatpaks = packages.entry("flatpak").or_insert(value(Array::new()));
     let flatpaks = flatpaks.as_array_mut().context("packages.flatpak isn't a list")?;
     let listed = |id: &str| flatpaks.iter().any(|v| v.as_str() == Some(id));
-    if !listed(&answers.browser) {
+    if let Some(browser) = answers.browser.as_deref().filter(|id| !listed(id)) {
         let others: Vec<&str> = BROWSERS.iter().map(|(id, _)| *id).collect();
         let at = flatpaks.iter().position(|v| v.as_str().is_some_and(|id| others.contains(&id)));
         flatpaks.retain(|v| !v.as_str().is_some_and(|id| others.contains(&id)));
         match at {
-            Some(at) => flatpaks.insert(at, answers.browser.as_str()),
-            None => flatpaks.push(answers.browser.as_str()),
+            Some(at) => flatpaks.insert(at, browser),
+            None => flatpaks.push(browser),
         }
     }
-    if answers.locale.is_some() || !answers.input_methods.is_empty() {
+    // A language or input methods the image doesn't already have. English
+    // (US) on an image with its own language is written out too, since
+    // leaving `locale` out would keep the image's.
+    let image = image_defaults(Some(baked));
+    let locale = answers.locale.as_deref().filter(|l| *l != image.locale);
+    let methods =
+        answers.input_methods.as_deref().filter(|m| !same_methods(m, &image.input_methods));
+    if locale.is_some() || methods.is_some() {
         let system = doc.entry("system").or_insert_with(|| Item::Table(Table::new()));
         let system = system.as_table_like_mut().context("[system] isn't a table")?;
-        if let Some(locale) = &answers.locale {
-            system.insert("locale", value(locale.as_str()));
+        if let Some(locale) = locale {
+            system.insert("locale", value(locale));
         }
-        if !answers.input_methods.is_empty() {
-            let list: Array = answers.input_methods.iter().map(String::as_str).collect();
-            system.insert("input_methods", value(list));
+        match methods {
+            Some([]) => {
+                system.remove("input_methods");
+            }
+            Some(methods) => {
+                let list: Array = methods.iter().map(String::as_str).collect();
+                system.insert("input_methods", value(list));
+            }
+            None => {}
         }
     }
-    Ok(doc.to_string())
+    let text = doc.to_string();
+    // What a person chose has to make a declaration kuma accepts, such
+    // as no input methods on an image without a desktop.
+    let config: crate::config::Config =
+        toml::from_str(&text).context("the answers don't fit this image")?;
+    config.validate().context("the answers don't fit this image")?;
+    Ok(text)
 }
 
 /// Whether the answers ask for anything the image's own declaration
-/// doesn't already: a language, input methods, or a browser it doesn't
-/// list. Every default asks for nothing.
-pub fn answers_ask(baked: &str, answers: &Answers) -> bool {
-    let listed = toml::from_str::<crate::config::Config>(baked)
-        .map(|c| c.packages.flatpak.contains(&answers.browser))
-        .unwrap_or(false);
-    answers.locale.is_some() || !answers.input_methods.is_empty() || !listed
+/// doesn't already have. Every default asks for nothing.
+pub fn answers_ask(baked: Option<&str>, answers: &Answers) -> bool {
+    let image = image_defaults(baked);
+    answers.locale.as_deref().is_some_and(|l| l != image.locale)
+        || answers.input_methods.as_deref().is_some_and(|m| !same_methods(m, &image.input_methods))
+        || answers.browser.as_deref().is_some_and(|b| b != image.browser)
+}
+
+/// What stops an install whose answers an older image would lose.
+pub const OLDER_IMAGE: &str = "this image is older than the installer, so it would lose your \
+     answers (language, typing or browser). Install it with every default, or install kumaOS \
+     45.16.0 or newer.";
+
+/// Whether an image's version, as its org.opencontainers.image.version
+/// label gives it, is older than the first one that takes the
+/// installer's answers. A label that doesn't read as a version is not
+/// called older: the build's own check still stands behind this one.
+pub fn version_before_answers(version: &str) -> bool {
+    let numbers: Vec<u64> =
+        version.split(['.', '-', '+']).take(3).map_while(|part| part.parse().ok()).collect();
+    match numbers.as_slice() {
+        [major, minor, patch] => (*major, *minor, *patch) < (45, 16, 0),
+        _ => false,
+    }
 }
 
 /// Whether an image's `kuma-user-sync` hands the installer's kuma.toml
@@ -2548,11 +2624,17 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
             user: "me".into(),
             groups: vec!["wheel".into()],
             shell: None,
-            browser: browser.into(),
+            browser: Some(browser.into()),
             locale: None,
-            input_methods: Vec::new(),
+            input_methods: None,
         }
     }
+
+    /// An image built from somebody's own declaration, in German with
+    /// Japanese typing and Firefox.
+    const OWN_IMAGE: &str = "schema_version = 1\n\n[system]\ndesktop = \"niri\"\n\
+        locale = \"de_DE.UTF-8\"\ninput_methods = [\"japanese\"]\n\n\
+        [packages]\nflatpak = [\"org.mozilla.firefox\"]\n";
 
     const IMAGE: &str = "schema_version = 1\n\n[system]\ndesktop = \"niri\"\n\n\
         [packages]\nflatpak = [\n    \"org.gnome.Calculator\",\n    \"app.zen_browser.zen\",\n    \
@@ -2634,15 +2716,29 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
     /// none, since that machine would follow its image anyway.
     #[test]
     fn an_older_image_takes_no_answers() {
+        assert!(version_before_answers("45.15.0"));
+        assert!(version_before_answers("44.10.2"));
+        assert!(!version_before_answers("45.16.0"));
+        assert!(!version_before_answers("45.16.0-rc.1"));
+        assert!(!version_before_answers("46.0.0"));
+        assert!(!version_before_answers("latest"));
         assert!(takes_first_declaration(crate::containerfile::USER_SYNC_SCRIPT));
         assert!(!takes_first_declaration("#!/usr/bin/bash\n"));
         let mut defaults = answers(BROWSERS[0].0);
-        assert!(!answers_ask(IMAGE, &defaults));
-        defaults.browser = "org.mozilla.firefox".into();
-        assert!(answers_ask(IMAGE, &defaults));
+        assert!(!answers_ask(Some(IMAGE), &defaults));
+        // Without the image's declaration, the published image's stands in.
+        assert!(!answers_ask(None, &defaults));
+        defaults.browser = Some("org.mozilla.firefox".into());
+        assert!(answers_ask(Some(IMAGE), &defaults));
+        assert!(!answers_ask(Some(OWN_IMAGE), &defaults));
         let mut german = answers(BROWSERS[0].0);
         german.locale = Some("de_DE.UTF-8".into());
-        assert!(answers_ask(IMAGE, &german));
+        assert!(answers_ask(Some(IMAGE), &german));
+        // Pressing Enter at every question asks for nothing on any image.
+        let mut kept = answers(BROWSERS[0].0);
+        kept.browser = None;
+        assert!(!answers_ask(Some(OWN_IMAGE), &kept));
+        assert!(!answers_ask(None, &kept));
     }
 
     #[test]
@@ -2670,16 +2766,38 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         for (locale, _) in LANGUAGES {
             assert_eq!(chosen_language(locale).as_deref(), Some(*locale));
         }
-        // English (US) is what the image already speaks, so it writes nothing.
-        assert_eq!(locale_answer(LANGUAGES[0].0), None);
-        assert_eq!(locale_answer("de_DE.UTF-8").as_deref(), Some("de_DE.UTF-8"));
-        // Every listed locale passes kuma.toml's own check and has a langpack.
-        for (locale, _) in LANGUAGES {
-            let text = format!("schema_version = 1\n[system]\nlocale = \"{locale}\"\n");
-            let config: crate::config::Config = toml::from_str(&text).unwrap();
-            config.validate().unwrap();
-            assert!(crate::containerfile::langpack(locale).is_some(), "{locale}");
-        }
+    }
+
+    /// Enter keeps what the image has, and a different answer on an image
+    /// with its own language or typing is written out, English and none
+    /// included, since leaving them out would keep the image's.
+    #[test]
+    fn the_defaults_are_the_images_own() {
+        let own = image_defaults(Some(OWN_IMAGE));
+        assert_eq!(own.locale, "de_DE.UTF-8");
+        assert_eq!(own.input_methods, ["japanese"]);
+        assert_eq!(own.browser, "org.mozilla.firefox");
+        let published = image_defaults(None);
+        assert_eq!(published.locale, LANGUAGES[0].0);
+        assert!(published.input_methods.is_empty());
+        assert_eq!(published.browser, BROWSERS[0].0);
+        // English (US) on the published image writes nothing.
+        let mut english = answers(BROWSERS[0].0);
+        english.locale = Some(LANGUAGES[0].0.into());
+        english.input_methods = Some(Vec::new());
+        let out = first_declaration(IMAGE, &english).unwrap();
+        assert!(!out.contains("locale") && !out.contains("input_methods"), "{out}");
+        // The same answers on the German image are changes.
+        english.browser = None;
+        let out = first_declaration(OWN_IMAGE, &english).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(config.system.locale.as_deref(), Some(LANGUAGES[0].0));
+        assert!(config.system.input_methods.is_empty());
+        assert_eq!(config.packages.flatpak, ["org.mozilla.firefox"]);
+        // Answers kuma.toml wouldn't take stop here, not at first boot.
+        let mut typing = answers(BROWSERS[0].0);
+        typing.input_methods = Some(vec!["korean".into()]);
+        assert!(first_declaration("schema_version = 1\n", &typing).is_err());
     }
 
     #[test]
@@ -2706,7 +2824,7 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         assert!(chosen_input_methods("klingon").is_err());
         assert_eq!(input_methods_name(&["japanese".into(), "korean".into()]), "Japanese, Korean");
         let mut with = answers("app.zen_browser.zen");
-        with.input_methods = vec!["chinese".into()];
+        with.input_methods = Some(vec!["chinese".into()]);
         let out = first_declaration(IMAGE, &with).unwrap();
         let config: crate::config::Config = toml::from_str(&out).unwrap();
         config.validate().unwrap();

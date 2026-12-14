@@ -171,7 +171,28 @@ pub fn governing(axis: Axis) -> anyhow::Result<Governs> {
             // they are talking about. Reading by path and stating by
             // path left a gap a rename could drive a converger
             // through — vet one file, converge another.
-            let text = match std::fs::File::open(&path) {
+            // Root opens a path the account controls, and the path may
+            // be a symlink, which a dotfiles setup makes it, so it is
+            // followed. A symlink to a FIFO would hang the converger on
+            // the open, and one to a device would open it as root, so
+            // anything but a regular file is refused before the open,
+            // the open never blocks, and the handle is checked again.
+            if let Ok(meta) = std::fs::metadata(&path) {
+                if !meta.is_file() {
+                    return Err(anyhow::anyhow!(
+                        "the local declaration {} is not a regular file",
+                        path.display()
+                    ));
+                }
+            }
+            let opened = {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+                    .open(&path)
+            };
+            let text = match opened {
                 Ok(mut file) => {
                     // The opinion is about to be executed by a root
                     // converger, so the file speaking for the primary
@@ -225,6 +246,12 @@ fn refuse_foreign_opinion(
     // the verdict and the text that follows it answer for the same
     // inode.
     use std::os::unix::fs::MetadataExt;
+    if !meta.is_file() {
+        return Err(anyhow::anyhow!(
+            "the local declaration {} is not a regular file",
+            path.display()
+        ));
+    }
     if meta.mode() & 0o022 != 0 {
         return Err(anyhow::anyhow!(
             "the local declaration {} is group- or world-writable (mode {:o}); refusing it as an opinion any local account could rewrite",

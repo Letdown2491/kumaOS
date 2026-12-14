@@ -137,11 +137,11 @@ flatpak = ["org.mozilla.firefox", "example:io.example.App"]
 example = "oci+https://registry.example.com"
 ```
 
-The address is either an OCI registry, starting with `oci+https://`, or a `.flatpakrepo` file, starting with `https://`. The build downloads a `.flatpakrepo` file and stops if it has no signing key or no `https://` address, and Flatpak checks every app against that key. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. Orchard is one of those. **Only add a store you trust,** because its apps run on your computer.
+The address is either an OCI registry, starting with `oci+https://`, or a `.flatpakrepo` file, starting with `https://`. The build downloads a `.flatpakrepo` file and stops if it has no signing key or no `https://` address, and Flatpak checks every app against that key. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. Orchard is one of those. Apps from an OCI registry take the runtimes they need from Flathub, never from the registry itself. **Only add a store you trust,** because its apps run on your computer.
 
 Stores are built into the system like Flathub, so a new one arrives with the next update (`kuma update --yes`), which asks for your password. Until then, `kuma doctor` says the update is waiting, and the store's apps install once it's done. Copy your `kuma.toml` to another computer and its stores come along.
 
-kuma never removes a store, even if you take it out of this list, because Flatpak can't remove one while apps from it are installed. Flatpak also keeps a store's address once it's set up, so to change an address, or to move an app to another store, first run `sudo flatpak remote-delete <name>`, then update. Flatpak won't delete a store that still has apps installed from it, so uninstall those first.
+kuma never removes a store that's already set up, even if you take it out of this list, because Flatpak can't remove one while apps from it are installed. Flatpak also keeps a store's address once it's set up. To change an address, uninstall the store's apps, run `sudo flatpak remote-delete <name>`, then update. To move an app to another store, uninstall it first with `sudo flatpak uninstall <app.id>`, then change its line, and the sync installs it from the new store.
 
 ## [services]
 

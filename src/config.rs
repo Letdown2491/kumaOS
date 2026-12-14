@@ -489,10 +489,18 @@ pub fn input_method_names() -> Vec<&'static str> {
 
 /// The Flatpak stores every kumaOS system with Flatpak has built in.
 /// Flathub apps are listed bare; an Orchard app as `orchard-rocks:id`.
-pub const BUILT_IN_REMOTES: &[&str] = &["flathub", "orchard-rocks"];
+pub const BUILT_IN_REMOTES: &[&str] = &[FLATHUB, ORCHARD];
+
+/// Flathub's store name. Its apps are listed bare.
+pub const FLATHUB: &str = "flathub";
+
+/// Orchard's store name, which Orchard's own README uses: the Orchard
+/// app claims `orchard` for the store it runs locally.
+pub const ORCHARD: &str = "orchard-rocks";
 
 /// The remote a `[packages] flatpak` entry names, if it names one:
-/// `orchard:io.example.App` comes from `orchard`, a bare id from Flathub.
+/// `orchard-rocks:io.example.App` comes from `orchard-rocks`, a bare id
+/// from Flathub.
 pub fn flatpak_remote(entry: &str) -> Option<&str> {
     entry.split_once(':').map(|(remote, _)| remote)
 }
@@ -576,12 +584,13 @@ pub struct Packages {
     /// rebuild and no reboot.
     #[serde(default)]
     pub flatpak: Vec<String>,
-    /// Flatpak stores besides Flathub, by the name `flatpak` will know
-    /// them as: an OCI registry (`oci+https://…`) or a `.flatpakrepo`
-    /// file (`https://….flatpakrepo`, which carries the store's signing
-    /// key). An app in `flatpak` comes from one as `name:app.id`; a bare
-    /// id comes from Flathub. The converger adds each one before it
-    /// installs, and never takes one away.
+    /// Flatpak stores besides the built-in Flathub and Orchard, by the
+    /// name `flatpak` will know them as: an OCI registry (`oci+https://…`)
+    /// or a `.flatpakrepo` file (`https://….flatpakrepo`, which carries
+    /// the store's signing key). An app in `flatpak` comes from one as
+    /// `name:app.id`; a bare id comes from Flathub. Each is image content:
+    /// the build writes it to /etc/flatpak/remotes.d, and Flatpak sets it
+    /// up from there. Nothing takes a store away once it's set up.
     #[serde(default)]
     pub flatpak_remotes: BTreeMap<String, String>,
     /// Homebrew formulae, converged like flatpaks: additions install,
@@ -806,7 +815,10 @@ impl Config {
         if let Some(locale) = &self.system.locale {
             validate_name(locale, "system.locale", &['_', '.', '-', '@'])?;
         }
-        for name in &self.system.input_methods {
+        for (at, name) in self.system.input_methods.iter().enumerate() {
+            if self.system.input_methods[..at].contains(name) {
+                bail!("system.input_methods names {name:?} twice");
+            }
             if !input_method_names().contains(&name.as_str()) {
                 bail!(
                     "system.input_methods names {name:?}, which kuma doesn't know; use any of: {}",
@@ -911,7 +923,7 @@ impl Config {
         for entry in &self.packages.flatpak {
             if let Some(remote) = flatpak_remote(entry) {
                 validate_name(remote, "packages.flatpak", &['.', '-', '_'])?;
-                if remote == "flathub" {
+                if remote == FLATHUB {
                     bail!(
                         "packages.flatpak entry {entry:?} names flathub; list Flathub apps \
                          without a store, as {:?}",

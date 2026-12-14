@@ -230,7 +230,7 @@ fn parse_flatpak_list(out: &str) -> (BTreeSet<String>, BTreeMap<String, String>)
     for line in out.lines() {
         let mut words = line.split_whitespace();
         let Some(app) = words.next() else { continue };
-        if let Some(origin) = words.next().filter(|o| *o != "flathub") {
+        if let Some(origin) = words.next().filter(|o| *o != crate::config::FLATHUB) {
             origins.insert(app.to_string(), origin.to_string());
         }
         apps.insert(app.to_string());

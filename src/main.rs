@@ -232,12 +232,13 @@ enum Cmd {
         #[arg(long, value_name = "LOCALE")]
         language: Option<String>,
         /// Languages to type besides the keyboard's own: none, or any of
-        /// chinese, japanese and korean, separated by commas. Left off,
-        /// kuma asks in a terminal and adds none when nobody is there.
+        /// chinese, japanese and korean, separated by spaces or commas.
+        /// Left off, kuma asks in a terminal, and keeps the image's when
+        /// nobody is there.
         #[arg(long, value_name = "LIST")]
         input_methods: Option<String>,
         /// Web browser: zen, firefox or chromium. Left off, kuma asks in a
-        /// terminal, and uses Zen when nobody is there to ask.
+        /// terminal, and keeps the image's when nobody is there to ask.
         #[arg(long, value_name = "NAME")]
         browser: Option<String>,
         /// Bring your home folder back from an offsite backup the first time
@@ -1015,14 +1016,10 @@ fn run(
             // first-boot script is right here to ask.
             let user_sync =
                 std::fs::read_to_string("/usr/libexec/kuma-user-sync").unwrap_or_default();
-            if install::answers_ask(&baked, &answers)
+            if install::answers_ask(Some(&baked), &answers)
                 && !install::takes_first_declaration(&user_sync)
             {
-                bail!(
-                    "this image is older than the installer, so it would lose your answers \
-                     (language, typing or browser). Install it with every default, or install \
-                     kumaOS 45.16.0 or newer."
-                );
+                bail!(install::OLDER_IMAGE);
             }
             print!("{}", install::first_declaration(&baked, &answers)?);
             Ok(())
@@ -4844,6 +4841,25 @@ fn install_provenance(
     }
 }
 
+/// An image's version label, read from its registry without downloading
+/// it. None when it can't be read: the build's own check stands behind
+/// the one this feeds.
+fn image_version_label(image: &str) -> Option<String> {
+    let raw = host_output(&[
+        "skopeo",
+        "inspect",
+        "--command-timeout",
+        "20s",
+        &format!("docker://{image}"),
+    ])
+    .ok()?;
+    let inspect: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    inspect
+        .pointer("/Labels/org.opencontainers.image.version")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
 fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     use std::io::IsTerminal;
     let install::Request {
@@ -5361,27 +5377,40 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         None => None,
     };
+    // Reading the baked declaration runs the image. That is no new
+    // trust: this is the image about to become the machine. It is
+    // guarded on `local` because on live media the same read would mean
+    // a pull into RAM. Without it, the published image's own defaults
+    // stand in.
+    let baked = local
+        .then(|| {
+            host_output(&["podman", "run", "--rm", image, "cat", "/usr/lib/kuma/kuma.toml"]).ok()
+        })
+        .flatten();
+    // Enter keeps what the image already has, so a default answer
+    // changes nothing in the declaration.
+    let image_has = install::image_defaults(baked.as_deref());
     let language = match &language_flag {
-        Some(typed) => install::check_language(typed)?,
-        None if person => install::ask_language()?,
-        None => install::LANGUAGES[0].0.to_string(),
+        Some(typed) => Some(install::check_language(typed)?),
+        None if person => install::ask_language(&image_has.locale)?,
+        None => None,
     };
     let input_methods = match &input_methods_flag {
-        Some(typed) => install::chosen_input_methods(typed)?,
-        None if person => install::ask_input_methods()?,
-        None => Vec::new(),
+        Some(typed) => Some(install::chosen_input_methods(typed)?),
+        None if person => install::ask_input_methods(&image_has.input_methods)?,
+        None => None,
     };
     let browser = match &browser_flag {
-        Some(typed) => install::check_browser(typed)?,
-        None if person => install::ask_browser()?,
-        None => install::BROWSERS[0].0,
+        Some(typed) => Some(install::check_browser(typed)?),
+        None if person => install::ask_browser(image_has.browser)?,
+        None => None,
     };
     let answers = install::Answers {
         user: account.name.clone(),
         groups: account.groups.clone(),
         shell: account.shell.clone(),
-        browser: browser.to_string(),
-        locale: install::locale_answer(&language),
+        browser: browser.map(str::to_string),
+        locale: language.clone(),
         input_methods: input_methods.clone(),
     };
     // Live media only: that session's connection was joined to install
@@ -5421,22 +5450,34 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     // Both halves of "the image is already here", in the order they
     // matter: say what installing it carries before spending minutes
     // copying it anywhere.
-    //
-    // Reading the baked declaration runs the image. That is no new
-    // trust: this is the image about to become the machine. It is
-    // guarded on `local` because on live media the same read would mean
-    // a pull into RAM.
-    let mut baked = None;
-    if local {
-        baked =
-            host_output(&["podman", "run", "--rm", image, "cat", "/usr/lib/kuma/kuma.toml"]).ok();
+    if let Some(baked) = &baked {
+        if let Some(warning) = install::baked_user_warning(baked, &account.name) {
+            // note(), not println!(): in JSON mode this belongs on
+            // stderr with the rest of the progress, not inside the one
+            // document stdout promised.
+            note(&format!("\n{warning}\n"));
+        }
+    }
+    // Before anything is erased: an image older than this installer
+    // never hands the answers to the account, so they'd be lost. The
+    // build checks again from inside the image, but by then the disk is
+    // partitioned. A local image is asked directly; a registry image by
+    // its version label, which costs no download. Media installing its
+    // own image is as new as the installer.
+    if installing && carried.is_none() {
+        let asks = install::answers_ask(baked.as_deref(), &answers);
+        let older = asks
+            && if local {
+                host_output(&["podman", "run", "--rm", image, "cat", "/usr/libexec/kuma-user-sync"])
+                    .is_ok_and(|script| !install::takes_first_declaration(&script))
+            } else {
+                image_version_label(image).is_some_and(|v| install::version_before_answers(&v))
+            };
+        if older {
+            bail!(install::OLDER_IMAGE);
+        }
         if let Some(baked) = &baked {
-            if let Some(warning) = install::baked_user_warning(baked, &account.name) {
-                // note(), not println!(): in JSON mode this belongs on
-                // stderr with the rest of the progress, not inside the
-                // one document stdout promised.
-                note(&format!("\n{warning}\n"));
-            }
+            install::first_declaration(baked, &answers)?;
         }
     }
     if person {
@@ -5454,9 +5495,11 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             account: &account,
             hostname: &hostname,
             timezone: timezone.as_deref(),
-            language: install::language_name(&language),
-            input_methods: install::input_methods_name(&input_methods),
-            browser: install::browser_name(browser),
+            language: install::language_name(language.as_deref().unwrap_or(&image_has.locale)),
+            input_methods: install::input_methods_name(
+                input_methods.as_deref().unwrap_or(&image_has.input_methods),
+            ),
+            browser: install::browser_name(browser.unwrap_or(image_has.browser)),
             wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
             restore: restore.as_deref(),
             restore_host: restore_host.as_deref(),

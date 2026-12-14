@@ -3,3 +3,4 @@ Title=Orchard
 Url=oci+https://apps.orchard.rocks
 Homepage=https://orchard.rocks
 Comment=Flatpak apps published with Orchard
+NoDeps=true

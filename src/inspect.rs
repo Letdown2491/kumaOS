@@ -220,7 +220,11 @@ pub fn diff(config: &Config, config_path: &Path, json: bool) -> Result<()> {
         }
         None => skipped = Some("Flatpak isn't available, so this wasn't checked".to_string()),
     }
-    stale_image |= image_list_stale(BAKED_FLATPAKS, &declared);
+    // The baked list keeps each app's store, so it's compared with the
+    // entries as written, not the bare ids the machine is checked with.
+    let entries_written: BTreeSet<&str> =
+        config.packages.flatpak.iter().map(String::as_str).collect();
+    stale_image |= image_list_stale(BAKED_FLATPAKS, &entries_written);
     sections.push(DiffSection { name: "packages.flatpak", entries, skipped });
 
     let declared: BTreeSet<&str> = config.packages.brew.iter().map(String::as_str).collect();
@@ -2544,8 +2548,8 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                         .iter()
                         .map(|name| {
                             format!(
-                                "sudo flatpak remote-add --if-not-exists --from {name} \
-                                 /etc/flatpak/remotes.d/{name}.flatpakrepo"
+                                "sudo flatpak remote-add --if-not-exists --from {name} {}",
+                                crate::containerfile::remote_file(name)
                             )
                         })
                         .collect::<Vec<_>>()
@@ -3995,8 +3999,9 @@ fn needed_remotes(
     list: &[String],
 ) -> std::collections::BTreeSet<String> {
     let mut needed: std::collections::BTreeSet<String> = built.keys().cloned().collect();
-    if list.iter().any(|entry| crate::config::flatpak_remote(entry) == Some("orchard-rocks")) {
-        needed.insert("orchard-rocks".to_string());
+    let orchard = crate::config::ORCHARD;
+    if list.iter().any(|entry| crate::config::flatpak_remote(entry) == Some(orchard)) {
+        needed.insert(orchard.to_string());
     }
     needed
 }

@@ -91,9 +91,7 @@ There are three kinds of packages:
 | `brew` | command line tools, from Homebrew | right away, after `kuma sync` |
 | `rpm` | parts of the system, from Fedora | after you build and restart |
 
-**`kuma sync` only uses your file after you've built your system from it
-with your name in `[user]`.** Do that once, using the steps below. After
-that, changes to `flatpak` and `brew` don't need another build. A file the 45.16.0 installer made counts from the first start, so it needs no build first.
+**`kuma sync` only uses your file after you've built your system from it with your name in `[user]`.** Do that once, using the steps below. After that, changes to `flatpak` and `brew` don't need another build. A file the 45.16.0 installer made counts from the first start, so it needs no build first.
 
 The [settings reference](configuration.md) lists everything you can put
 in the file.
