@@ -114,7 +114,7 @@ Removing someone from this file doesn't delete their account or files.
 | Setting | Default | What it does |
 |---|---|---|
 | `rpm` | none | Fedora packages to include in the system. You need to build and restart after you change it. |
-| `flatpak` | none | Desktop apps to install, by ID. They come from Flathub, or from another store when you write them as `store:app.id`. |
+| `flatpak` | none | Desktop apps to install, by ID. They come from Flathub, or from another store when you write them as `store:app.id`, such as `orchard-rocks:io.github.Letdown2491.satori` for one from Orchard. |
 | `brew` | none | Homebrew tools to install. |
 
 Once your [system is set up to use your file](using.md#make-your-own-kumatoml),
@@ -127,7 +127,7 @@ works the same way.
 
 ### [packages.flatpak_remotes]
 
-Flatpak stores besides Flathub. Give each store a name and its address, and list its apps in `flatpak` as `name:app.id`. Apps without a name come from Flathub.
+Every system with Flatpak has two stores built in: Flathub, for apps listed without a store, and Orchard, for apps listed as `orchard-rocks:app.id`. For any other store, give it a name and its address here, and list its apps in `flatpak` as `name:app.id`.
 
 ```toml
 [packages]
@@ -137,9 +137,11 @@ flatpak = ["org.mozilla.firefox", "example:io.example.App"]
 example = "oci+https://registry.example.com"
 ```
 
-The address is either an OCI registry, starting with `oci+https://`, or a `.flatpakrepo` file, starting with `https://`. A `.flatpakrepo` file carries the store's signing key, and Flatpak checks every app against it. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. **Only add a store you trust,** because its apps run on your computer.
+The address is either an OCI registry, starting with `oci+https://`, or a `.flatpakrepo` file, starting with `https://`. The build downloads a `.flatpakrepo` file and stops if it has no signing key or no `https://` address, and Flatpak checks every app against that key. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. Orchard is one of those. **Only add a store you trust,** because its apps run on your computer.
 
-`kuma sync` adds each store before it installs, and `kuma doctor` checks that they're all set up. kuma never removes a store, even if you take it out of this list, because Flatpak can't remove one while apps from it are installed. To remove one yourself, run `sudo flatpak remote-delete <name>`.
+Stores are built into the system like Flathub, so a new one arrives with the next update (`kuma update --yes`), which asks for your password. Until then, `kuma doctor` says the update is waiting, and the store's apps install once it's done. Copy your `kuma.toml` to another computer and its stores come along.
+
+kuma never removes a store, even if you take it out of this list, because Flatpak can't remove one while apps from it are installed. Flatpak also keeps a store's address once it's set up, so to change an address, or to move an app to another store, first run `sudo flatpak remote-delete <name>`, then update. Flatpak won't delete a store that still has apps installed from it, so uninstall those first.
 
 ## [services]
 

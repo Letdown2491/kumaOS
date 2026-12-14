@@ -93,8 +93,10 @@ flatpak = [
 # yourself alone, and `kuma capture` can add them here.
 brew = ["ripgrep", "fd", "jq", "gh", "lazygit", "nano"]
 
-# Flatpak stores besides Flathub. Give each one a name and its address,
-# then list its apps in flatpak above as "name:app.id".
+# Flatpak stores besides Flathub and Orchard, which every system has.
+# List an Orchard app above as "orchard-rocks:app.id". For another
+# store, give it a name and its address here, then list its apps above
+# as "name:app.id". The next update builds it in.
 # [packages.flatpak_remotes]
 # example = "oci+https://registry.example.com"
 

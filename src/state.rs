@@ -104,10 +104,21 @@ pub struct Governs {
     /// baked list — so a report can name it.
     pub path: std::path::PathBuf,
     pub list: Vec<String>,
-    /// The Flatpak remotes besides Flathub that the same declaration
-    /// names (`[packages.flatpak_remotes]`), so an app list and the
-    /// stores it comes from always speak for one file. Empty for brew.
-    pub remotes: std::collections::BTreeMap<String, String>,
+}
+
+/// The Flatpak stores besides Flathub and Orchard that the system was
+/// built with: `[packages.flatpak_remotes]` in the baked declaration.
+/// The build writes them to /etc/flatpak/remotes.d, so only these are
+/// set up, never ones the account's own kuma.toml names first. That
+/// file is the account's to write, and so is any program the account
+/// runs, so a store it adds waits for an update, which asks for a
+/// password, rather than for the next boot.
+pub fn baked_remotes() -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(BAKED_CONFIG)
+        .ok()
+        .and_then(|text| parse_toml::<Config>(&text).ok())
+        .map(|c| c.packages.flatpak_remotes)
+        .unwrap_or_default()
 }
 
 /// Whether a convergent axis is governed by the machine's own local
@@ -149,7 +160,7 @@ pub fn governing(axis: Axis) -> anyhow::Result<Governs> {
         anyhow::anyhow!("{BAKED_CONFIG} is missing, so this doesn't look like a kumaOS system")
     })?;
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let local = primary_record(&Some(baked_text.clone()), installed_account().as_deref(), &passwd);
+    let local = primary_record(&Some(baked_text), installed_account().as_deref(), &passwd);
     match local {
         Some((primary_uid, home)) => {
             let path = home.join(".config/kuma/kuma.toml");
@@ -196,22 +207,9 @@ pub fn governing(axis: Axis) -> anyhow::Result<Governs> {
                 }
             };
             governing_core(axis, text.as_deref(), &path, Path::new(axis.baked_list()))
-                .map(|g| with_baked_remotes(g, axis, &baked_text))
         }
-        None => governing_core(axis, None, Path::new(""), Path::new(axis.baked_list()))
-            .map(|g| with_baked_remotes(g, axis, &baked_text)),
+        None => governing_core(axis, None, Path::new(""), Path::new(axis.baked_list())),
     }
-}
-
-/// A list the image governs comes from the stores the image's own
-/// declaration names.
-fn with_baked_remotes(mut g: Governs, axis: Axis, baked_text: &str) -> Governs {
-    if g.source == Source::Baked && axis == Axis::Flatpak {
-        g.remotes = parse_toml::<Config>(baked_text)
-            .map(|c| c.packages.flatpak_remotes)
-            .unwrap_or_default();
-    }
-    g
 }
 
 /// The declaration's mode and ownership, checked before its text is
@@ -358,25 +356,17 @@ fn governing_core(
                     local_path.display()
                 )
             })?;
-            let remotes = match axis {
-                Axis::Flatpak => parsed.packages.flatpak_remotes,
-                Axis::Brew => Default::default(),
-            };
             axis_opinion(text, axis)
                 .map_err(|e| anyhow::anyhow!("{}: {e}", local_path.display()))?
-                .map(|list| (list, remotes))
         }
     };
     Ok(match local {
-        Some((list, remotes)) => {
-            Governs { source: Source::Local, path: local_path.to_path_buf(), list, remotes }
-        }
+        Some(list) => Governs { source: Source::Local, path: local_path.to_path_buf(), list },
         None => Governs {
             source: Source::Baked,
             path: baked_list_path.to_path_buf(),
             list: std::fs::read_to_string(baked_list_path)
                 .map_or_else(|_| Vec::new(), |t| entries(&t)),
-            remotes: Default::default(),
         },
     })
 }

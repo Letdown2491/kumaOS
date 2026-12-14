@@ -2900,6 +2900,11 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(blocks::FLATHUB_REPO.starts_with("[Flatpak Repo]\n"));
         assert!(blocks::FLATHUB_REPO.contains("\nUrl=https://dl.flathub.org/repo/\n"));
         assert!(blocks::FLATHUB_REPO.contains("\nGPGKey=mQINBFlD2sABEADsiUZUOYBg1UdDaWkEdJYkTSZD"));
+        // Orchard's store ships beside it, from the repository too.
+        assert!(out.contains(
+            "COPY orchard-rocks.flatpakrepo /etc/flatpak/remotes.d/orchard-rocks.flatpakrepo"
+        ));
+        assert!(blocks::ORCHARD_REPO.contains("\nUrl=oci+https://apps.orchard.rocks\n"));
 
         // Days since 1970-01-01 for a proleptic Gregorian date.
         fn days(y: i64, m: i64, d: i64) -> i64 {
@@ -3714,7 +3719,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             assert!(FLATPAK_SYNC_SCRIPT.contains(path), "missing download path: {path}");
         }
         let update = FLATPAK_SYNC_SCRIPT
-            .split("cp \"$declared\" \"$state\"")
+            .split("reachable > \"$state\"")
             .nth(1)
             .expect("the update runs after the state file is written");
         assert!(
@@ -3807,23 +3812,28 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
 
     /// The sync's install and uninstall passes, run against a fake
     /// `flatpak` that records its arguments: one install per store, the
-    /// store last, and an uninstall that compares bare ids, so an app
-    /// moving between stores isn't removed.
+    /// stores in order, a store this system lacks skipped, and an
+    /// uninstall that compares bare ids, so an app moved between stores
+    /// isn't removed.
     #[test]
     fn flatpak_sync_installs_per_store_and_uninstalls_by_id() {
         let start = FLATPAK_SYNC_SCRIPT.find("install_declared() {").unwrap();
         let end = FLATPAK_SYNC_SCRIPT[start..].find("\n# The state file is written").unwrap();
         let functions = &FLATPAK_SYNC_SCRIPT[start..start + end];
         let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
         let log = dir.path().join("log");
-        let declared = dir.path().join("declared");
-        let state = dir.path().join("state");
-        std::fs::write(
-            &declared,
+        let declared = file(
+            "declared",
             "org.mozilla.firefox\norchard:io.example.One\norg.gnome.Loupe\norchard:io.example.Two\nmine:io.example.Three\n",
-        )
-        .unwrap();
-        std::fs::write(&state, "io.example.One\norg.gnome.Boxes\norg.mozilla.firefox\n").unwrap();
+        );
+        let state = file("state", "io.example.One\norg.gnome.Boxes\norg.mozilla.firefox\n");
+        // `mine` waits for an update, so this system doesn't have it.
+        let stores = file("stores", "flathub\norchard\n");
         // xargs runs a program, so the fake is a file on PATH.
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -3832,9 +3842,10 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let script = format!(
-            "set -euo pipefail\ndeclared='{declared}'\nstate='{state}'\n{functions}\nconverge\n",
-            declared = declared.display(),
-            state = state.display(),
+            "set -euo pipefail\ndeclared='{}'\nstate='{}'\nstores='{}'\n{functions}\nconverge\n",
+            declared.display(),
+            state.display(),
+            stores.display(),
         );
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
         let ran = std::process::Command::new("bash")
@@ -3846,19 +3857,103 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let calls = std::fs::read_to_string(&log).unwrap();
         let calls: Vec<&str> = calls.lines().collect();
         let install = "install --system --assumeyes --noninteractive --or-update";
+        let uninstall = "uninstall --system --assumeyes --noninteractive";
         assert_eq!(
             calls,
             [
                 format!("{install} flathub org.mozilla.firefox org.gnome.Loupe").as_str(),
-                format!("{install} mine io.example.Three").as_str(),
                 format!("{install} orchard io.example.One io.example.Two").as_str(),
                 // io.example.One was a Flathub app and is now orchard's:
                 // still declared, so only Boxes goes.
-                "uninstall --system --assumeyes --noninteractive org.gnome.Boxes",
+                format!("{uninstall} org.gnome.Boxes").as_str(),
             ]
         );
-        // The state file keeps the qualified lines.
-        assert!(std::fs::read_to_string(&state).unwrap().contains("orchard:io.example.One"));
+        // The state file keeps the qualified lines, but not the waiting
+        // store's, so the run after it arrives installs them.
+        let state = std::fs::read_to_string(&state).unwrap();
+        assert!(state.contains("orchard:io.example.One"), "{state}");
+        assert!(!state.contains("io.example.Three"), "{state}");
+    }
+
+    /// Every store kuma.toml names is written into the image beside
+    /// Flathub and Orchard. An OCI registry becomes a file naming it; a
+    /// .flatpakrepo is downloaded, and the build stops unless it has a
+    /// signing key and an https address.
+    #[test]
+    fn declared_flatpak_stores_are_built_in() {
+        let out = generate(&config(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\n[packages]\n\
+             flatpak = [\"oci:io.example.One\", \"repo:io.example.Two\"]\n\
+             [packages.flatpak_remotes]\noci = \"oci+https://registry.example.com\"\n\
+             repo = \"https://example.com/store.flatpakrepo\"\n",
+        ));
+        assert!(out
+            .contains("COPY flatpak-store-oci.flatpakrepo /etc/flatpak/remotes.d/oci.flatpakrepo"));
+        assert!(out.contains("RUN f='/etc/flatpak/remotes.d/repo.flatpakrepo'"));
+        assert!(out.contains(
+            "curl -fsSL --proto =https --retry 3 -o \"$f\" 'https://example.com/store.flatpakrepo'"
+        ));
+        assert!(out.contains("grep -q '^GPGKey=.' \"$f\""));
+        let dir = tempfile::tempdir().unwrap();
+        context(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\n\
+             [packages.flatpak_remotes]\noci = \"oci+https://registry.example.com\"\n",
+            dir.path(),
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("flatpak-store-oci.flatpakrepo")).unwrap(),
+            "[Flatpak Repo]\nTitle=oci\nUrl=oci+https://registry.example.com\n"
+        );
+    }
+
+    /// The build's check on a downloaded .flatpakrepo, run against a fake
+    /// `curl`: Flatpak adds a store whose file has no key, or points at
+    /// plain http, with signature checks off, so the build stops.
+    #[test]
+    fn a_flatpakrepo_needs_a_key_and_https() {
+        let out = generate(&config(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\n\
+             [packages.flatpak_remotes]\nrepo = \"https://example.com/store.flatpakrepo\"\n",
+        ));
+        let start = out.find("RUN f='").unwrap() + "RUN ".len();
+        let end = out[start..].find("exit 1; }").unwrap() + "exit 1; }".len();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("store.flatpakrepo");
+        let command = out[start..start + end]
+            .replace("/etc/flatpak/remotes.d/repo.flatpakrepo", target.to_str().unwrap());
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let served = dir.path().join("served");
+        let curl = bin.join("curl");
+        std::fs::write(
+            &curl,
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\ncp '{}' \"$2\"\n",
+                served.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |serve: &str| {
+            std::fs::write(&served, serve).unwrap();
+            let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+            let ok = std::process::Command::new("sh")
+                .args(["-c", &command])
+                .env("PATH", path)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            (ok, target.exists())
+        };
+        assert_eq!(run("[Flatpak Repo]\nUrl=https://repo.example/\n"), (false, false));
+        assert_eq!(run("[Flatpak Repo]\nUrl=http://repo.example/\nGPGKey=a2V5\n"), (false, false));
+        assert_eq!(run("[Flatpak Repo]\nUrl=https://repo.example/\nGPGKey=a2V5\n"), (true, true));
+        assert_eq!(
+            run("[Flatpak Repo]\nUrl=oci+https://repo.example/\nGPGKey=a2V5\n"),
+            (true, true)
+        );
     }
 
     #[test]
@@ -3919,7 +4014,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             !line.contains("declared") && !line.contains("xargs"),
             "the update must be unscoped, or undeclared apps and runtimes never move: {line}"
         );
-        let (flatpak_state, _) = line_of(FLATPAK_SYNC_SCRIPT, r#"cp "$declared" "$state""#);
+        let (flatpak_state, _) = line_of(FLATPAK_SYNC_SCRIPT, r#"reachable > "$state""#);
         assert!(
             flatpak_state < flatpak_update,
             "authority must be recorded before the update, so a failed update cannot strand it"
@@ -4715,7 +4810,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             .expect("the declared list has to be installed by something");
         assert!(install.contains("--or-update"));
         assert!(
-            install.trim_end().ends_with("flathub"),
+            install.trim_end().trim_end_matches('\\').trim_end().ends_with("flathub"),
             "the install must name exactly one remote: {install}"
         );
     }

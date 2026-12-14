@@ -495,6 +495,22 @@ pub(crate) fn compile(
         }
         blocks::ca_anchors(&mut e);
     }
+    // A store the release doesn't have is written like a full build
+    // writes it. One the file drops loses its file, but Flatpak keeps a
+    // store it already set up, as it does after a full build.
+    if declared.packages.flatpak_remotes != baked.packages.flatpak_remotes {
+        let gone: Vec<String> = baked
+            .packages
+            .flatpak_remotes
+            .keys()
+            .filter(|name| !declared.packages.flatpak_remotes.contains_key(*name))
+            .map(|name| format!("/etc/flatpak/remotes.d/{name}.flatpakrepo"))
+            .collect();
+        if !gone.is_empty() {
+            e.raw(&format!("RUN rm -f {}\n", gone.join(" ")));
+        }
+        blocks::flatpak_stores(&mut e);
+    }
     if declared.system.keymap != baked.keymap {
         match &declared.system.keymap {
             Some(keymap) => {
@@ -967,6 +983,21 @@ mod tests {
         assert!(!plan.text.contains("fcitx5-profile"));
         // The same list both sides: nothing to do.
         assert!(!compile_ok(&with("\"japanese\""), &with("\"japanese\"")).text.contains("fcitx5"));
+    }
+
+    /// A Flatpak store the file names arrives with the upgrade, like a
+    /// full build's; one it drops loses its file.
+    #[test]
+    fn flatpak_stores_come_with_the_upgrade() {
+        let with = |stores: &str| format!("{BASE}\n[packages.flatpak_remotes]\n{stores}");
+        let one = "mine = \"oci+https://registry.example.com\"\n";
+        let plan = compile_ok(&with(one), BASE);
+        assert!(plan.text.contains(
+            "COPY flatpak-store-mine.flatpakrepo /etc/flatpak/remotes.d/mine.flatpakrepo"
+        ));
+        let plan = compile_ok(BASE, &with(one));
+        assert!(plan.text.contains("RUN rm -f /etc/flatpak/remotes.d/mine.flatpakrepo"));
+        assert!(!compile_ok(&with(one), &with(one)).text.contains("flatpakrepo"));
     }
 
     /// The RUN step that edits the default apps, run on a real file.

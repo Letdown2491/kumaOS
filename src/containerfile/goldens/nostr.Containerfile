@@ -123,6 +123,7 @@ RUN systemctl set-default graphical.target && systemctl enable greetd.service fi
 RUN systemctl enable polkit-agent-helper.socket \
     && chmod u-s /usr/lib/polkit-1/polkit-agent-helper-1
 COPY flathub.flatpakrepo /etc/flatpak/remotes.d/flathub.flatpakrepo
+COPY orchard-rocks.flatpakrepo /etc/flatpak/remotes.d/orchard-rocks.flatpakrepo
 RUN systemctl mask flatpak-add-fedora-repos.service
 COPY flatpaks /usr/lib/kuma/flatpaks
 COPY --chmod=755 kuma-flatpak-sync /usr/libexec/kuma-flatpak-sync

@@ -4,17 +4,17 @@
 
 ### Added
 
-- **The installer asks which web browser you want,** Zen, Firefox or Chromium, and writes your own `kuma.toml` on the new computer at `~/.config/kuma/kuma.toml`, with your account and your answers. It counts from the first start, so the browser you chose installs then, with no update. `--browser` answers the question without asking. The default-app list names all three browsers, so links open in whichever one you have ([#176](https://github.com/Letdown2491/kumaOS/issues/176)).
-
+- **The installer asks which web browser you want,** Zen, Firefox or Chromium, and writes your own `kuma.toml` on the new computer at `~/.config/kuma/kuma.toml`, with your account and your answers. It counts from the first start, so the browser you chose installs then, with no update. `--browser` answers the question without asking. The default-app list names all three browsers, so links open in whichever one you have. Because that file lists your apps, a new computer keeps the apps it started with when a later release changes the defaults ([#176](https://github.com/Letdown2491/kumaOS/issues/176)).
 - **The installer asks which language you want,** from a list or as any locale such as `de_AT`, and `--language` answers it without asking. Your choice goes into your `kuma.toml` as `[system] locale`. The new computer starts in English, and one update adds your language ([#175](https://github.com/Letdown2491/kumaOS/issues/175)).
 - **You can type Chinese, Japanese and Korean.** Add any of them to the new `input_methods` setting in `[system]`, or pick them in the installer (`--input-methods`), and kumaOS adds Fcitx 5 with the Pinyin, Mozc or Hangul engine, started with the desktop. Ctrl+Space switches between your keyboard layout and the engines. `kuma doctor` checks that Fcitx is running ([#156](https://github.com/Letdown2491/kumaOS/issues/156)).
-- **Flatpak apps can come from stores besides Flathub.** Name a store and its address in the new `[packages.flatpak_remotes]`, an OCI registry or a `.flatpakrepo` file, and list its apps in `flatpak` as `name:app.id`. `kuma sync` adds the store before it installs, `kuma edit flatpak add` checks names against that store's list, and `kuma doctor` checks that every store is set up ([#115](https://github.com/Letdown2491/kumaOS/issues/115)).
-- **`kuma doctor` and `kuma update --check` say when an update is waiting** to build in a setting from your `kuma.toml`, such as a language or input methods, and `kuma update --check --json` lists them in `waiting`.
+- **Orchard is built in beside Flathub.** List an Orchard app in `flatpak` as `orchard-rocks:app.id`, such as `orchard-rocks:io.github.Letdown2491.satori`, and it installs like a Flathub app ([#115](https://github.com/Letdown2491/kumaOS/issues/115)).
+- **Flatpak apps can come from other stores too.** Name a store and its address in the new `[packages.flatpak_remotes]`, an OCI registry or a signed `.flatpakrepo` file, and list its apps in `flatpak` as `name:app.id`. Stores are built into the system like Flathub, so a new one arrives with the next update, which asks for your password, and its apps install after that. The build checks that a `.flatpakrepo` file has a signing key. `kuma edit flatpak add` checks names against each store's list, and `kuma doctor` checks that every store is set up ([#115](https://github.com/Letdown2491/kumaOS/issues/115)).
+- **`kuma doctor` and `kuma update --check` say when an update is waiting** to build in a setting from your `kuma.toml`, such as a language, input methods or a Flatpak store, and `kuma update --check --json` lists them in `waiting`.
 
 ### Changed
 
 - **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
-- **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings. kuma never ran the affected code ([#136](https://github.com/Letdown2491/kumaOS/issues/136)).
+- **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings ([#136](https://github.com/Letdown2491/kumaOS/issues/136)).
 
 ## v45.15.0 (2026-12-14)
 

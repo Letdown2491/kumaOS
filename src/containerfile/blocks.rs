@@ -1845,20 +1845,15 @@ fi
 # fails the run rather than converging to a list nothing vouched for:
 # converging faithfully to the wrong authority is the nano incident.
 declared=$(mktemp)
-remotes=$(mktemp)
-trap 'rm -f "$declared" "$remotes"' EXIT
+stores=$(mktemp)
+trap 'rm -f "$declared" "$stores"' EXIT
 /usr/bin/kuma sync --print-flatpaks > "$declared"
-# Stores besides Flathub, one "name url" per line, from the same
-# declaration as the list. Added before anything installs, never taken
-# away: a store that still has apps installed from it can't be removed,
-# and one that has none costs nothing.
-/usr/bin/kuma sync --print-flatpak-remotes > "$remotes"
-while read -r name url; do
-    case $url in
-        *.flatpakrepo) flatpak remote-add --system --if-not-exists --from "$name" "$url" ;;
-        *) flatpak remote-add --system --if-not-exists "$name" "$url" ;;
-    esac
-done < "$remotes"
+# The stores this system has. The image carries them in
+# /etc/flatpak/remotes.d: Flathub, Orchard, and the ones its kuma.toml
+# names, so a store arrives with a build, which asks for a password,
+# never with the account's own file at boot. An app from a store that
+# isn't here yet waits for that build.
+flatpak remotes --system --columns=name > "$stores"
 state=/var/lib/kuma/flatpaks-installed
 mkdir -p /var/lib/kuma
 [ -f "$state" ] || : > "$state"
@@ -1883,15 +1878,23 @@ install_declared() {
     # this is the boundary saying so.
     #
     # One install per store: a bare line is a Flathub app, `remote:app`
-    # one from that store. awk, not grep: it exits 0 when nothing
-    # matches, and it compares the store's name as a string.
+    # one from that store, if this system has it. awk, not grep: it
+    # exits 0 when nothing matches, and it compares the store's name as
+    # a string.
     awk -F: 'NF == 1' "$declared" \
         | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" flathub
     local remote
     while read -r remote; do
         awk -F: -v r="$remote" '$1 == r { print $2 }' "$declared" \
             | xargs -r -d '\n' flatpak install --system --assumeyes --noninteractive --or-update "$@" "$remote"
-    done < <(awk -F: 'NF > 1 { print $1 }' "$declared" | sort -u)
+    done < <(awk -F: 'NF > 1 { print $1 }' "$declared" | sort -u \
+        | awk 'FILENAME == ARGV[1] { have[$1]; next } $1 in have' "$stores" -)
+}
+# The list without the apps of a store this system doesn't have yet.
+# The state file records it, so those apps don't make every boot
+# converge, and the first run after their store arrives installs them.
+reachable() {
+    awk -F: 'FILENAME == ARGV[1] { have[$1]; next } NF == 1 || $1 in have' "$stores" "$declared"
 }
 # The app ids alone. Flatpak lists apps by id, so the uninstall compares
 # ids: an app moved from one store to another is still declared.
@@ -1907,13 +1910,13 @@ converge() {
     # skips the empty case (a declaration that dropped nothing).
     comm -23 <(ids "$state") <(ids "$declared") \
         | xargs -r -d '\n' flatpak uninstall --system --assumeyes --noninteractive || true
-    cp "$declared" "$state"
+    reachable > "$state"
 }
 # The state file is written only by a run that finished, so equal lists
 # mean the last run converged and this one has nothing to do. An
 # unequal pair is either a declaration that changed or a run that
 # died; both are what converging is for.
-if ! cmp -s "$declared" "$state"; then
+if ! cmp -s <(reachable) "$state"; then
     converge
 fi
 if [ "${1:-}" = full ]; then
@@ -2058,6 +2061,14 @@ pub(crate) const FLATHUB_REPO: &str = include_str!("../../assets/flathub/flathub
 /// date reads it.
 #[cfg(test)]
 pub(crate) const FLATHUB_KEY_EXPIRES: &str = "2027-06-14";
+
+/// Orchard's hosted store, built in beside Flathub so `orchard-rocks:`
+/// apps need no store of their own in kuma.toml. It's an OCI registry
+/// with no signing key: Flatpak trusts it over TLS, which SECURITY.md
+/// says. The name is the one Orchard's own README uses, because the
+/// Orchard app claims `orchard` for the store it runs locally.
+pub(crate) const ORCHARD_REPO: &str =
+    include_str!("../../assets/orchard/orchard-rocks.flatpakrepo");
 
 /// `kuma vm` passes the host's timezone over qemu's fw_cfg channel
 /// (bootc-image-builder silently ignores [customizations.timezone] for
@@ -4565,13 +4576,41 @@ fn flatpak_remote(e: &mut Emitter<'_>) {
         e.raw(&dnf_install("flatpak"));
     }
     // Preconfigured-remote mechanism: flatpak reads /etc/flatpak/remotes.d,
-    // so Flathub (with its GPG key) ships as image content. Flathub is
-    // Kuma's only app source — mask the unit that injects Fedora's
-    // registry remote at boot, or non-interactive installs become
-    // ambiguous between the two.
+    // so Flathub (with its GPG key) and Orchard ship as image content.
+    // Fedora's registry carries much of what Flathub does, so the unit
+    // that injects it at boot is masked, or non-interactive installs
+    // become ambiguous between the two. Orchard carries apps Flathub
+    // doesn't, so it doesn't make the same names ambiguous.
     let flathub = e.stage("flathub.flatpakrepo", FLATHUB_REPO);
     e.copy(&flathub, "/etc/flatpak/remotes.d/flathub.flatpakrepo");
+    let orchard = e.stage("orchard-rocks.flatpakrepo", ORCHARD_REPO);
+    e.copy(&orchard, "/etc/flatpak/remotes.d/orchard-rocks.flatpakrepo");
+    flatpak_stores(e);
     e.raw("RUN systemctl mask flatpak-add-fedora-repos.service\n");
+}
+
+/// The other stores kuma.toml names, written to /etc/flatpak/remotes.d
+/// like Flathub and Orchard, so Flatpak sets them up itself and a store
+/// only arrives with a build. An OCI registry becomes a file naming it.
+/// A .flatpakrepo file is downloaded, and the build stops if it has no
+/// signing key or doesn't point at https, because Flatpak would add
+/// that store with signature checks off. The names and addresses are
+/// validated, so they need no quoting beyond the single quotes.
+pub(crate) fn flatpak_stores(e: &mut Emitter<'_>) {
+    for (name, url) in &e.config.packages.flatpak_remotes {
+        let path = format!("/etc/flatpak/remotes.d/{name}.flatpakrepo");
+        if url.ends_with(".flatpakrepo") {
+            e.raw(&format!(
+                "RUN f='{path}' \\\n    && curl -fsSL --proto =https --retry 3 -o \"$f\" '{url}' \\\n    \
+                 && grep -q '^GPGKey=.' \"$f\" \\\n    && grep -Eq '^Url=(oci\\+)?https://' \"$f\" \\\n    \
+                 || {{ rm -f \"$f\"; echo \"{url} has no signing key or no https address, so kuma won't add the store {name}\" >&2; exit 1; }}\n"
+            ));
+        } else {
+            let file = format!("flatpak-store-{name}.flatpakrepo");
+            let staged = e.stage(&file, format!("[Flatpak Repo]\nTitle={name}\nUrl={url}\n"));
+            e.copy(&staged, &path);
+        }
+    }
 }
 
 fn flatpak_sync(e: &mut Emitter<'_>) {

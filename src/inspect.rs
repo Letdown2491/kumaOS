@@ -2510,14 +2510,20 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
     }
     if Path::new(BAKED_FLATPAKS).exists() {
         let configured = host_output(&["flatpak", "remotes", "--system", "--columns=name"]);
-        // The other stores kuma.toml names, which the sync adds before it
-        // installs: one missing means its apps can't install.
-        let declared = crate::state::governing(crate::state::Axis::Flatpak)
-            .map(|g| g.remotes)
+        // The stores the system was built with, and Orchard when an app
+        // comes from it: one missing means its apps can't install. The
+        // image carries each one's file in /etc/flatpak/remotes.d, so a
+        // missing one was removed by hand. A store only the account's
+        // own kuma.toml names is waiting for an update, which the setup
+        // check reports.
+        let built = crate::state::baked_remotes();
+        let list = crate::state::governing(crate::state::Axis::Flatpak)
+            .map(|g| g.list)
             .unwrap_or_default();
-        if let (Ok(out), false) = (&configured, declared.is_empty()) {
-            let missing: Vec<&str> = declared
-                .keys()
+        let needed = needed_remotes(&built, &list);
+        if let (Ok(out), false) = (&configured, needed.is_empty()) {
+            let missing: Vec<&str> = needed
+                .iter()
                 .filter(|name| !out.lines().any(|l| l.trim() == name.as_str()))
                 .map(String::as_str)
                 .collect();
@@ -2525,19 +2531,36 @@ fn check_convergence(report: &mut impl FnMut(Grade, &str, String, Option<Action>
                 report(
                     Grade::Ok,
                     "flatpak remotes",
-                    format!("Every Flatpak store kuma.toml names is set up ({})", declared.len()),
+                    format!(
+                        "Every other Flatpak store kuma.toml uses is set up ({})",
+                        needed.len()
+                    ),
                     None,
                 );
             } else {
+                let fix = Action::new(
+                    "add-remote",
+                    missing
+                        .iter()
+                        .map(|name| {
+                            format!(
+                                "sudo flatpak remote-add --if-not-exists --from {name} \
+                                 /etc/flatpak/remotes.d/{name}.flatpakrepo"
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" && "),
+                    "adds them back from the files the system has",
+                );
                 report(
                     Grade::Fail,
                     "flatpak remotes",
                     format!(
-                        "kuma.toml names Flatpak stores that aren't set up: {}. Their apps can't \
+                        "kuma.toml uses Flatpak stores that aren't set up: {}. Their apps can't \
                          install until they are",
                         missing.join(", ")
                     ),
-                    Some(Action::new("sync", "kuma sync", "adds them, then installs their apps")),
+                    Some(fix),
                 );
             }
         }
@@ -3962,6 +3985,20 @@ fn sed_bre(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// The Flatpak stores besides Flathub this machine needs: every store
+/// the system was built with, and Orchard when an app in `list` comes
+/// from it.
+fn needed_remotes(
+    built: &std::collections::BTreeMap<String, String>,
+    list: &[String],
+) -> std::collections::BTreeSet<String> {
+    let mut needed: std::collections::BTreeSet<String> = built.keys().cloned().collect();
+    if list.iter().any(|entry| crate::config::flatpak_remote(entry) == Some("orchard-rocks")) {
+        needed.insert("orchard-rocks".to_string());
+    }
+    needed
 }
 
 #[cfg(test)]
@@ -6920,6 +6957,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// Doctor wants every store the system was built with, and Orchard
+    /// only when an app comes from it. A store only the account's file
+    /// names is waiting for an update, which the setup check reports.
+    #[test]
+    fn doctor_wants_the_built_stores_and_orchard_when_used() {
+        let built: std::collections::BTreeMap<String, String> =
+            [("mine".to_string(), "oci+https://registry.example.com".to_string())].into();
+        let list = vec!["org.mozilla.firefox".to_string(), "other:io.example.App".to_string()];
+        assert_eq!(needed_remotes(&built, &list), ["mine".to_string()].into());
+        let list = vec!["orchard-rocks:io.github.Letdown2491.satori".to_string()];
+        assert_eq!(
+            needed_remotes(&Default::default(), &list),
+            ["orchard-rocks".to_string()].into()
+        );
+        assert!(needed_remotes(&Default::default(), &[]).is_empty());
+    }
 
     fn set(items: &[&str]) -> BTreeSet<String> {
         items.iter().map(|s| s.to_string()).collect()

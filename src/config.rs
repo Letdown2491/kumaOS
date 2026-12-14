@@ -472,6 +472,10 @@ pub const INPUT_METHODS: &[(&str, &str, &str)] = &[
     ("korean", "fcitx5-hangul", "hangul"),
 ];
 
+/// The Flatpak stores every kumaOS system with Flatpak has built in.
+/// Flathub apps are listed bare; an Orchard app as `orchard-rocks:id`.
+pub const BUILT_IN_REMOTES: &[&str] = &["flathub", "orchard-rocks"];
+
 /// The remote a `[packages] flatpak` entry names, if it names one:
 /// `orchard:io.example.App` comes from `orchard`, a bare id from Flathub.
 pub fn flatpak_remote(entry: &str) -> Option<&str> {
@@ -869,10 +873,11 @@ impl Config {
         }
         for (name, url) in &self.packages.flatpak_remotes {
             validate_name(name, "packages.flatpak_remotes", &['.', '-', '_'])?;
-            if name == "flathub" {
+            if BUILT_IN_REMOTES.contains(&name.as_str()) {
                 bail!(
-                    "packages.flatpak_remotes names flathub, which every kumaOS system already \
-                     has: take it out, and list Flathub apps without a remote"
+                    "packages.flatpak_remotes names {name}, which every kumaOS system already \
+                     has: take it out. Flathub apps are listed without a store, and Orchard's \
+                     as orchard-rocks:app.id"
                 );
             }
             let oci = url.strip_prefix("oci+https://");
@@ -892,7 +897,16 @@ impl Config {
         for entry in &self.packages.flatpak {
             if let Some(remote) = flatpak_remote(entry) {
                 validate_name(remote, "packages.flatpak", &['.', '-', '_'])?;
-                if !self.packages.flatpak_remotes.contains_key(remote) {
+                if remote == "flathub" {
+                    bail!(
+                        "packages.flatpak entry {entry:?} names flathub; list Flathub apps \
+                         without a store, as {:?}",
+                        flatpak_app(entry)
+                    );
+                }
+                if !BUILT_IN_REMOTES.contains(&remote)
+                    && !self.packages.flatpak_remotes.contains_key(remote)
+                {
                     bail!(
                         "packages.flatpak entry {entry:?} comes from {remote:?}, which \
                          [packages.flatpak_remotes] doesn't name; add its URL there"
@@ -3073,6 +3087,12 @@ pub(crate) mod tests {
         let err = with(store, "\"io.example.App\", \"store:io.example.App\"").unwrap_err();
         assert!(err.contains("twice"), "{err}");
         assert!(with(store, "\"store:-io.example.App\"").is_err());
+        // Orchard is built in, like Flathub: its apps need no store here.
+        assert!(with("", "\"orchard-rocks:io.github.Letdown2491.satori\"").is_ok());
+        let err = with("orchard-rocks = \"oci+https://apps.orchard.rocks\"\n", "").unwrap_err();
+        assert!(err.contains("already has"), "{err}");
+        let err = with("", "\"flathub:org.mozilla.firefox\"").unwrap_err();
+        assert!(err.contains("\"org.mozilla.firefox\""), "{err}");
     }
 
     /// Two fields turn their value straight into a path component: an

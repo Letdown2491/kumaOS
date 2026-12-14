@@ -4,7 +4,9 @@
 //! settings only take effect when the system is built from it. A machine
 //! fresh from `kuma install` runs the published image, and the kuma.toml
 //! the installer wrote may already ask for a language (#175) or an input
-//! method (#156) that image doesn't have. Until an update builds them in,
+//! method (#156) that image doesn't have. A Flatpak store the file adds
+//! waits too: the sync adds only the stores the system was built with
+//! (see `state::baked_remotes`). Until an update builds them in,
 //! `kuma doctor` and `kuma update --check` say so, instead of leaving
 //! the person to wonder why the answer they gave did nothing.
 //!
@@ -20,9 +22,11 @@ use crate::config::Config;
 pub struct Waiting {
     /// The key, as kuma.toml spells it.
     pub setting: &'static str,
-    /// What the file asks for, as it's written there, or None when the
-    /// file leaves out a setting the system has.
-    pub wants: Option<String>,
+    /// What the file asks for, as it's written there, or null when the
+    /// file leaves out a setting the system has: a string for the
+    /// language, a list of names for input methods, and an object of
+    /// name and address for Flatpak stores.
+    pub wants: serde_json::Value,
     /// The same, for a person: "the language de_DE.UTF-8".
     pub words: String,
 }
@@ -31,11 +35,11 @@ pub struct Waiting {
 pub fn waiting(declared: &Config, built: &Config) -> Vec<Waiting> {
     let mut out = Vec::new();
     if declared.system.locale != built.system.locale {
-        let wants = declared.system.locale.clone();
-        let words = match &wants {
+        let words = match &declared.system.locale {
             Some(locale) => format!("the language {locale}"),
             None => "the default language".to_string(),
         };
+        let wants = serde_json::json!(declared.system.locale);
         out.push(Waiting { setting: "system.locale", wants, words });
     }
     let mut wanted = declared.system.input_methods.clone();
@@ -48,8 +52,28 @@ pub fn waiting(declared: &Config, built: &Config) -> Vec<Waiting> {
         } else {
             format!("typing {}", wanted.join(", "))
         };
-        let wants = (!wanted.is_empty()).then(|| wanted.join(","));
+        let wants = if wanted.is_empty() { serde_json::Value::Null } else { wanted.into() };
         out.push(Waiting { setting: "system.input_methods", wants, words });
+    }
+    // Only a store the system doesn't have, or has at another address:
+    // one the file drops stays, because the sync never removes a store.
+    let stores: std::collections::BTreeMap<&String, &String> = declared
+        .packages
+        .flatpak_remotes
+        .iter()
+        .filter(|(name, url)| built.packages.flatpak_remotes.get(*name) != Some(*url))
+        .collect();
+    if !stores.is_empty() {
+        let names: Vec<&str> = stores.keys().map(|n| n.as_str()).collect();
+        let words = match names.as_slice() {
+            [one] => format!("the Flatpak store {one}"),
+            _ => format!("the Flatpak stores {}", names.join(", ")),
+        };
+        out.push(Waiting {
+            setting: "packages.flatpak_remotes",
+            wants: serde_json::json!(stores),
+            words,
+        });
     }
     out
 }
@@ -105,7 +129,7 @@ mod tests {
         let list = waiting(&declared, &built);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].setting, "system.locale");
-        assert_eq!(list[0].wants.as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(list[0].wants, "de_DE.UTF-8");
         assert_eq!(words(&list), "the language de_DE.UTF-8");
         assert_eq!(to_json(&list)[0]["wants"], "de_DE.UTF-8");
     }
@@ -127,15 +151,39 @@ mod tests {
             config("schema_version = 1\n[system]\ninput_methods = [\"korean\", \"japanese\"]\n");
         let list = waiting(&declared, &config("schema_version = 1\n"));
         assert_eq!(words(&list), "typing japanese, korean");
-        assert_eq!(list[0].wants.as_deref(), Some("japanese,korean"));
+        assert_eq!(list[0].wants, serde_json::json!(["japanese", "korean"]));
+        assert_eq!(to_json(&list)[0]["wants"][1], "korean");
         let built =
             config("schema_version = 1\n[system]\ninput_methods = [\"japanese\", \"korean\"]\n");
         assert!(waiting(&declared, &built).is_empty());
     }
 
+    /// A store the account's file adds waits for an update, because the
+    /// sync adds only the ones the system was built with. One it drops
+    /// doesn't: the sync never removes a store.
+    #[test]
+    fn a_new_flatpak_store_waits_for_an_update() {
+        let store = "[packages.flatpak_remotes]\nexample = \"oci+https://registry.example.com\"\n";
+        let with = config(&format!("schema_version = 1\n{store}"));
+        let without = config("schema_version = 1\n");
+        let list = waiting(&with, &without);
+        assert_eq!(words(&list), "the Flatpak store example");
+        assert_eq!(list[0].wants["example"], "oci+https://registry.example.com");
+        assert!(waiting(&with, &with).is_empty());
+        assert!(waiting(&without, &with).is_empty());
+        let moved = config(
+            "schema_version = 1\n[packages.flatpak_remotes]\nexample = \"oci+https://other.example.com\"\n",
+        );
+        assert_eq!(waiting(&moved, &with).len(), 1);
+    }
+
     #[test]
     fn the_words_join_like_a_sentence() {
-        let w = |words: &str| Waiting { setting: "x", wants: None, words: words.into() };
+        let w = |words: &str| Waiting {
+            setting: "x",
+            wants: serde_json::Value::Null,
+            words: words.into(),
+        };
         assert_eq!(words(&[w("a"), w("b")]), "a and b");
         assert_eq!(words(&[w("a"), w("b"), w("c")]), "a, b and c");
     }

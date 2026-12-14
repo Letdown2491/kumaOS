@@ -161,7 +161,7 @@ groups = []</pre>
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
 <tbody>
 <tr><td><code>rpm</code></td><td>none</td><td>Fedora packages to include in the system. You need to build and restart after you change it.</td></tr>
-<tr><td><code>flatpak</code></td><td>none</td><td>Desktop apps to install, by ID. They come from Flathub, or from another store when you write them as <code>store:app.id</code>.</td></tr>
+<tr><td><code>flatpak</code></td><td>none</td><td>Desktop apps to install, by ID. They come from Flathub, or from another store when you write them as <code>store:app.id</code>, such as <code>orchard-rocks:io.github.Letdown2491.satori</code> for one from Orchard.</td></tr>
 <tr><td><code>brew</code></td><td>none</td><td>Homebrew tools to install.</td></tr>
 </tbody></table></div>
 <p>Once your <a href="using.html#make-your-own-kumatoml">system is set up to use your file</a>,
@@ -171,14 +171,15 @@ uninstalls the Homebrew tools it installed. If you remove the whole
 <code>brew</code> line, kuma uses the list your system was built with. <code>flatpak</code>
 works the same way.</p>
 <h3 id="packagesflatpak_remotes">[packages.flatpak_remotes]</h3>
-<p>Flatpak stores besides Flathub. Give each store a name and its address, and list its apps in <code>flatpak</code> as <code>name:app.id</code>. Apps without a name come from Flathub.</p>
+<p>Every system with Flatpak has two stores built in: Flathub, for apps listed without a store, and Orchard, for apps listed as <code>orchard-rocks:app.id</code>. For any other store, give it a name and its address here, and list its apps in <code>flatpak</code> as <code>name:app.id</code>.</p>
 <pre tabindex="0">[packages]
 flatpak = ["org.mozilla.firefox", "example:io.example.App"]
 
 [packages.flatpak_remotes]
 example = "oci+https://registry.example.com"</pre>
-<p>The address is either an OCI registry, starting with <code>oci+https://</code>, or a <code>.flatpakrepo</code> file, starting with <code>https://</code>. A <code>.flatpakrepo</code> file carries the store’s signing key, and Flatpak checks every app against it. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. <strong>Only add a store you trust,</strong> because its apps run on your computer.</p>
-<p><code>kuma sync</code> adds each store before it installs, and <code>kuma doctor</code> checks that they’re all set up. kuma never removes a store, even if you take it out of this list, because Flatpak can’t remove one while apps from it are installed. To remove one yourself, run <code>sudo flatpak remote-delete &lt;name&gt;</code>.</p>
+<p>The address is either an OCI registry, starting with <code>oci+https://</code>, or a <code>.flatpakrepo</code> file, starting with <code>https://</code>. The build downloads a <code>.flatpakrepo</code> file and stops if it has no signing key or no <code>https://</code> address, and Flatpak checks every app against that key. An OCI registry has no signing key, so you trust it the way you trust any website over HTTPS. Orchard is one of those. <strong>Only add a store you trust,</strong> because its apps run on your computer.</p>
+<p>Stores are built into the system like Flathub, so a new one arrives with the next update (<code>kuma update --yes</code>), which asks for your password. Until then, <code>kuma doctor</code> says the update is waiting, and the store’s apps install once it’s done. Copy your <code>kuma.toml</code> to another computer and its stores come along.</p>
+<p>kuma never removes a store, even if you take it out of this list, because Flatpak can’t remove one while apps from it are installed. Flatpak also keeps a store’s address once it’s set up, so to change an address, or to move an app to another store, first run <code>sudo flatpak remote-delete &lt;name&gt;</code>, then update. Flatpak won’t delete a store that still has apps installed from it, so uninstall those first.</p>
 <h2 id="services">[services]</h2>
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
 <tbody>

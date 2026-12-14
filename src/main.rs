@@ -343,12 +343,8 @@ enum Cmd {
         print_brews: bool,
         /// Print the Flatpak apps kuma installs, one per line, and change
         /// nothing. An app from a store besides Flathub is `remote:app.id`.
-        #[arg(long, conflicts_with_all = ["print_brews", "print_flatpak_remotes"])]
+        #[arg(long, conflicts_with = "print_brews")]
         print_flatpaks: bool,
-        /// Print the Flatpak stores besides Flathub that kuma adds, one
-        /// `name url` pair per line, and change nothing
-        #[arg(long, conflicts_with_all = ["print_brews", "print_flatpaks"])]
-        print_flatpak_remotes: bool,
     },
     /// Delete what builds leave behind
     ///
@@ -896,7 +892,7 @@ fn run(
             let path = read_config_path(config_path, explicit, !json);
             upgrade(&path, check, yes, json)
         }
-        Cmd::Sync { json, print_brews, print_flatpaks, print_flatpak_remotes } => {
+        Cmd::Sync { json, print_brews, print_flatpaks } => {
             // The print road answers the authority question instead of
             // running convergence: the convergers themselves call this,
             // so it must not depend on a caller, a working directory, or
@@ -906,17 +902,6 @@ fn run(
             }
             if print_flatpaks {
                 return print_governs(state::Axis::Flatpak, json);
-            }
-            if print_flatpak_remotes {
-                let g = state::governing(state::Axis::Flatpak)?;
-                if json {
-                    println!("{}", serde_json::json!({ "remotes": g.remotes }));
-                } else {
-                    for (name, url) in &g.remotes {
-                        println!("{name} {url}");
-                    }
-                }
-                return Ok(());
             }
             // Resolved the same way diff resolves it: sync converges to
             // what the image baked, so whether the file being edited is
