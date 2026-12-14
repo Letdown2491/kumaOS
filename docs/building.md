@@ -82,15 +82,10 @@ $ git clone https://github.com/Letdown2491/kumaUI
 $ cd kumaUI
 $ git checkout <commit>
 $ bash scripts/vendor-gpui.sh
-$ podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/
 $ ./scripts/build.sh build --release
 ```
 
-The build runs in a container. It puts kumaUI's programs, icons and
-launcher files in `~/.local/bin`, with the programs from step 1. It also
-adds kumaUI's apps to your app menu and **makes its file manager the
-default for opening folders**. To avoid that, use a separate user account
-for all these steps.
+The build runs in a container, which the script sets up the first time. It puts kumaUI's programs, icons and launcher files in `~/.local/bin`, with the programs from step 1. It also adds kumaUI's apps to your app menu and **makes its file manager the default for opening folders**. To avoid that, use a separate user account for all these steps.
 
 kumaUI's build container has to use the same version of Fedora as your
 image. If kuma says the kumaUI version is wrong, check that you used the

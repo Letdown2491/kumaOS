@@ -110,15 +110,8 @@ of Fedora, kuma tells you before you restart into it.
 `kuma upgrade` gets a newer version of kumaOS. It doesn't edit your
 `kuma.toml`. It works in one of two ways:
 
-- **If your current system came from a registry,** such as our published
-  niri image, it downloads the newest version of that image. In its
-  messages, kuma calls this the **fetch lane**. It doesn't use your
-  `kuma.toml`.
-- **If you built your current system,** kuma starts with our new image,
-  then adds everything in your `kuma.toml` that's different. It also
-  removes anything that only our image asks for. This is the **delta
-  lane**. If kuma can't do this safely, it stops, changes nothing and
-  tells you what to do.
+- **If your current system came from a registry,** such as our published niri image, it downloads the newest version of that image. It doesn't use your `kuma.toml`. With `--json`, kuma calls this the `fetch` lane.
+- **If you built your current system,** kuma starts with our new image, then adds everything in your `kuma.toml` that's different. It also removes anything that only our image asks for. With `--json`, kuma calls this the `delta` lane. If kuma can't do this safely, it stops, changes nothing and tells you what to do.
 
 The second way uses the kuma you already have. It may not know about
 every package or script that's new in this version. After you restart,
@@ -343,7 +336,7 @@ These things stay when you update, but they aren't in the file:
   machine ID and disk layout. Don't copy these to another computer.
 - **Passwords and other secrets,** including saved Wi-Fi networks in
   `/etc/NetworkManager/system-connections`.
-- **App and desktop settings,** including dconf and GSettings. This also
+- **App and desktop settings,** including the desktop's own settings in `~/.config/kuma-shell` and its apps' folders beside it, and dconf and GSettings. [Moving](moving.md#from-another-kumaos-computer) lists the desktop's folders. This also
   includes the portal permission store, which remembers your answers when
   apps ask for things like your location.
 - **Bluetooth and other device pairings.**

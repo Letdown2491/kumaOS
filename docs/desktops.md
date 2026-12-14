@@ -27,6 +27,8 @@ your screen may call it `Mod`.
 | `Super + Page Up` or `Page Down` | go to the workspace above or below |
 | `Super + 1` to `9` | go to that workspace |
 | `Super + O` | see all your windows and workspaces |
+| `Alt + Tab` | switch to another app, most recently used first |
+| ``Alt + ` `` | switch between one app's windows |
 | `Super + F` | make the window as wide as the screen |
 | `Super + Shift + F` | make the window full screen |
 | `Super + V` | make a window float above the others, or put it back in the row |
@@ -55,7 +57,7 @@ There are also separate apps for:
 - **Sound for each app:** Volume Control (`pavucontrol`)
 - **Printers:** Print Settings (`system-config-printer`)
 
-Your desktop settings are in `~/.config/kuma-shell/config.toml`. Changes you make to your displays are in `~/.config/niri/local.kdl`, along with the app switcher's keys. The desktop rewrites that file, so don't edit it. Put your own niri settings, such as keyboard shortcuts, in `~/.config/niri/user.kdl` instead. niri reads it last, so your settings win over the system's and the desktop's. System updates don't change any of these files.
+Your desktop settings are in `~/.config/kuma-shell/config.toml`, and kumaUI's apps keep theirs nearby. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) lists them all. Changes you make to your displays are in `~/.config/niri/local.kdl`, along with the app switcher's keys. The desktop rewrites that file, so don't edit it. Put your own niri settings, such as keyboard shortcuts, in `~/.config/niri/user.kdl` instead. niri reads it last, so your settings win over the system's and the desktop's. System updates don't change any of these files.
 
 If you change a display's mode, scale or rotation, or turn a display off, and can't see the screen anymore, wait 15 seconds. The change is undone unless you keep it.
 

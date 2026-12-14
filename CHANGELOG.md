@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Building kumaUI for your own image no longer needs an extra container step.** [Building your own image](docs/building.md#2-build-kumaui-if-you-want-niri) had you build a container by hand, but kumaUI's build script now sets up its own. Skip that step if you saved the commands.
+
 ### Changed
 
 - **The guides say where your desktop's settings are.** [Moving](docs/moving.md#from-another-kumaos-computer) explains how to take them to another kumaOS computer, and [Backups](docs/backups.md#whats-included) says backups include them. They aren't part of `kuma.toml`, so a fresh install starts without them ([#162](https://github.com/Letdown2491/kumaOS/issues/162)).

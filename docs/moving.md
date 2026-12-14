@@ -39,7 +39,7 @@ How you move depends on the system you have now.
 
 Don't copy `~/.config/niri/local.kdl`. It holds the old computer's display settings. If you put your own niri settings in `~/.config/niri/user.kdl`, copy that.
 
-The settings keep working when the new computer has the same kumaOS or a newer one. On an older one, kumaOS 45.15.0 or later ignores settings it doesn't know and keeps them in the file. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) has the details.
+The settings keep working when the new computer has the same version of kumaOS or a newer one. If it has an older version, use 45.15.0 or later, which ignores settings it doesn't know and keeps them in the file. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) has the details.
 
 ## Switch without erasing the disk
 

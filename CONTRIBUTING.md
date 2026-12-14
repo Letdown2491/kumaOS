@@ -143,13 +143,7 @@ The files in `.github/workflows/` are the full reference:
 - **`rolling.yml`** tests making a release each time something other
   than a Markdown file, the license or `site/` changes on `main`. It
   doesn't publish anything.
-- **`site.yml`** checks the website in `site/` for broken links, missing
-  images, private names, and anything loaded from another site. Pull
-  requests are never published. Changes on `main` are published to
-  getkumaos.com only if the repository variable `PUBLISH_SITE` is
-  `true`. To check it yourself, run
-  `python3 -I scripts/check-site.py site`. This doesn't check for
-  private names, so look for those before you push.
+- **`site.yml`** checks the website in `site/` for broken links, missing images, private names, and anything loaded from another site. Pull requests are never published. Changes on `main` are published to getkumaos.com only if the repository variable `PUBLISH_SITE` is `true`, and only once every file the site links to in our releases can be downloaded. A new version's site waits for its release page, and publishes when `release.yml` or `publish.yml` finishes. To check it yourself, run `python3 -I scripts/check-site.py site`. This doesn't check for private names, so look for those before you push.
 - **`release.yml`** makes the release files.
 - **`publish-tag.yml`** and **`publish.yml`** build, test and publish
   the niri image for each version tag.
@@ -216,15 +210,19 @@ Before you tag a version:
    people using kumaOS will notice. Say what changed, and what they need
    to do differently. If they won't notice anything, say that in one
    line.
-3. Commit all three files. Once you have approval, push to `main`.
-4. Wait for every check to pass. Then run `ci.yml` by hand **on the exact
-   commit you'll tag**, with the longer tests turned on. Wait for those
-   too. Pushes and tags don't run the hibernation test.
-5. Once you have approval, add the tag and push it. For example:
+3. Commit all three files. Once you have approval, push them to a branch named after the version, such as `release-45.15.0`.
+4. Run `ci.yml` by hand on that branch, with the longer tests turned on, and wait for every check to pass. Pushes and tags don't run the hibernation test.
 
    ```console
-   $ git tag -a v0.4.0 -m "kuma v0.4.0"
-   $ git push origin v0.4.0
+   $ gh workflow run ci.yml --ref release-45.15.0 -f heavy=true
+   ```
+
+5. Once you have approval, push the same commit to `main`, then add the tag and push it. Delete the branch once the release is out. For example:
+
+   ```console
+   $ git push origin release-45.15.0:main
+   $ git tag v45.15.0
+   $ git push origin v45.15.0
    ```
 
 The tag has to match the version in `Cargo.toml`, and that version needs

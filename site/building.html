@@ -127,13 +127,8 @@ can stop the build or cause video problems. If you already have the
 cd kumaUI
 git checkout &lt;commit&gt;
 bash scripts/vendor-gpui.sh
-podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/
 ./scripts/build.sh build --release</pre>
-<p>The build runs in a container. It puts kumaUI’s programs, icons and
-launcher files in <code>~/.local/bin</code>, with the programs from step 1. It also
-adds kumaUI’s apps to your app menu and <strong>makes its file manager the
-default for opening folders</strong>. To avoid that, use a separate user account
-for all these steps.</p>
+<p>The build runs in a container, which the script sets up the first time. It puts kumaUI’s programs, icons and launcher files in <code>~/.local/bin</code>, with the programs from step 1. It also adds kumaUI’s apps to your app menu and <strong>makes its file manager the default for opening folders</strong>. To avoid that, use a separate user account for all these steps.</p>
 <p>kumaUI’s build container has to use the same version of Fedora as your
 image. If kuma says the kumaUI version is wrong, check that you used the
 right code in <code>git checkout</code>, then build kumaUI again.</p>

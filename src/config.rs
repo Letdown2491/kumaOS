@@ -2240,7 +2240,6 @@ pub(crate) mod tests {
         ("cd kumaUI", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("git checkout <commit>", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("bash scripts/vendor-gpui.sh", Proof::Unexecuted("the kuma-shell action runs it, in kumaUI's checkout")),
-        ("podman build -t localhost/kuma-dev-gcc -f containers/kuma-dev-gcc.containerfile containers/", Proof::Unexecuted("not a kuma command; nothing here runs it")),
         ("./scripts/build.sh build --release", Proof::Unexecuted("kumaUI's own script; CI builds the same commit with cargo directly")),
         ("kuma init", Proof::Unexecuted("a test parses it; no smoke stage runs it")),
         ("kuma vm", Proof::Unexecuted("smoke.sh runs vm --no-run and boots the disk with qemu itself")),
