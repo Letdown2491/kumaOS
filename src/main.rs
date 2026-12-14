@@ -27,6 +27,7 @@ mod snapshot;
 mod state;
 mod timezone;
 mod updates;
+mod waiting;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -225,6 +226,11 @@ enum Cmd {
         /// terminal, and uses the system's own when nobody is there to ask.
         #[arg(long, value_name = "ZONE")]
         timezone: Option<String>,
+        /// Language, as a locale such as de_DE or pt_BR. Left off, kuma
+        /// asks in a terminal, and uses English (US) when nobody is there
+        /// to ask. The first update after the install builds it in.
+        #[arg(long, value_name = "LOCALE")]
+        language: Option<String>,
         /// Web browser: zen, firefox or chromium. Left off, kuma asks in a
         /// terminal, and uses Zen when nobody is there to ask.
         #[arg(long, value_name = "NAME")]
@@ -807,6 +813,7 @@ fn run(
             boot,
             keymap,
             timezone,
+            language,
             browser,
             restore,
             restore_host,
@@ -853,6 +860,7 @@ fn run(
                 keymap,
                 timezone,
                 browser,
+                language,
                 restore,
                 restore_host,
                 config_path: config_path.to_path_buf(),
@@ -2054,12 +2062,17 @@ fn updates_json(source: &str, moved: Result<&Vec<updates::Move>, String>) -> Val
 /// no lock yet, and a declared base with a lock that may have moved.
 /// Assembled apart from the prints so the shape tests can hold their
 /// exact keys without a registry round trip.
+///
+/// Each carries `waiting`: the settings in kuma.toml that only a build
+/// brings and the running system doesn't have yet (see waiting.rs), so
+/// the desktop's updates panel can say an update finishes the setup.
 fn check_composed_response(
     base: &str,
     locked: bool,
     manifest_changed: bool,
     fedora_release: Value,
     updates: Value,
+    waiting: Value,
     actions: &[Action],
 ) -> response::Response {
     response::Response::new()
@@ -2069,14 +2082,21 @@ fn check_composed_response(
         .field("manifest_changed", manifest_changed)
         .field("fedora_release", fedora_release)
         .field("updates", updates)
+        .field("waiting", waiting)
         .actions(actions)
 }
 
-fn check_unlocked_response(base: &str, fedora_release: Value, build: Action) -> response::Response {
+fn check_unlocked_response(
+    base: &str,
+    fedora_release: Value,
+    waiting: Value,
+    build: Action,
+) -> response::Response {
     response::Response::new()
         .field("locked", false)
         .field("base", base)
         .field("fedora_release", fedora_release)
+        .field("waiting", waiting)
         .action(build)
 }
 
@@ -2085,6 +2105,7 @@ fn check_locked_response(
     moved: bool,
     digest: &str,
     fedora_release: Value,
+    waiting: Value,
     actions: &[Action],
 ) -> response::Response {
     response::Response::new()
@@ -2093,6 +2114,7 @@ fn check_locked_response(
         .field("moved", moved)
         .field("digest", serde_json::json!({ "locked": digest }))
         .field("fedora_release", fedora_release)
+        .field("waiting", waiting)
         .actions(actions)
 }
 
@@ -2114,6 +2136,14 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
     // upgrade) that story names a Fedora the machine does not run (#69).
     // The running system is asked instead.
     let release_now = fedora_release_of_system();
+    let waiting = waiting::here(config_path);
+    let waiting_json = waiting::to_json(&waiting);
+    if !json && !waiting.is_empty() {
+        println!(
+            "Your kuma.toml asks for {}, which this system doesn't have yet. `kuma update --yes` builds it in.\n",
+            waiting::words(&waiting)
+        );
+    }
 
     if config.system.base.is_none() {
         // A composed base has no registry tag whose movement can be
@@ -2145,6 +2175,7 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
                 manifest_changed,
                 release_move_json(None, &release_now),
                 updates,
+                waiting_json,
                 &actions,
             )
             .print(true, "");
@@ -2180,8 +2211,13 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
             Action::new("build", "kuma build", "builds it and records the versions it used")
         };
         if json {
-            check_unlocked_response(base.as_str(), release_move_json(None, &release_now), build)
-                .print(true, "");
+            check_unlocked_response(
+                base.as_str(),
+                release_move_json(None, &release_now),
+                waiting_json,
+                build,
+            )
+            .print(true, "");
         } else {
             println!("There's nothing to compare yet: no build of {base} has been recorded.");
             println!();
@@ -2200,6 +2236,7 @@ fn update_check(config_path: &Path, json: bool) -> Result<()> {
             moved,
             &lock.base.digest,
             release_move_json(None, &release_now),
+            waiting_json,
             &actions,
         )
         .print(true, "");
@@ -4209,6 +4246,7 @@ struct Summary<'a> {
     account: &'a install::Account,
     hostname: &'a str,
     timezone: Option<&'a str>,
+    language: String,
     browser: &'a str,
     wifi: Option<&'a str>,
     restore: Option<&'a Path>,
@@ -4241,6 +4279,7 @@ fn print_install_summary(view: &Summary) {
     row("Username", &view.account.name);
     row("Computer name", view.hostname);
     row("Time zone", view.timezone.unwrap_or("not set (UTC, unless the system sets one)"));
+    row("Language", &view.language);
     row("Web browser", view.browser);
     if let Some(name) = view.wifi {
         row("Keep Wi-Fi", name);
@@ -4800,6 +4839,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         keymap: keymap_flag,
         timezone: timezone_flag,
         browser: browser_flag,
+        language: language_flag,
         restore,
         restore_host,
         config_path,
@@ -4842,6 +4882,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     }
     if let Some(keymap) = &keymap_flag {
         install::check_keymap(keymap)?;
+    }
+    if let Some(language) = &language_flag {
+        install::check_language(language)?;
     }
     if let Some(browser) = &browser_flag {
         install::check_browser(browser)?;
@@ -5137,6 +5180,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         if let Some(zone) = &timezone_flag {
             flags.push_str(&format!(" --timezone {zone}"));
         }
+        if let Some(language) = &language_flag {
+            flags.push_str(&format!(" --language {}", state::shell_quote(language)));
+        }
         if let Some(browser) = &browser_flag {
             flags.push_str(&format!(" --browser {}", state::shell_quote(browser)));
         }
@@ -5187,6 +5233,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         if timezone_flag.is_none() {
             asks.push("time zone");
+        }
+        if language_flag.is_none() {
+            asks.push("language");
         }
         if browser_flag.is_none() {
             asks.push("web browser");
@@ -5280,6 +5329,11 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         None => None,
     };
+    let language = match &language_flag {
+        Some(typed) => install::check_language(typed)?,
+        None if person => install::ask_language()?,
+        None => install::LANGUAGES[0].0.to_string(),
+    };
     let browser = match &browser_flag {
         Some(typed) => install::check_browser(typed)?,
         None if person => install::ask_browser()?,
@@ -5290,6 +5344,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         groups: account.groups.clone(),
         shell: account.shell.clone(),
         browser: browser.to_string(),
+        locale: install::locale_answer(&language),
     };
     // Live media only: that session's connection was joined to install
     // this machine. Anywhere else, it belongs to another computer.
@@ -5361,6 +5416,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             account: &account,
             hostname: &hostname,
             timezone: timezone.as_deref(),
+            language: install::language_name(&language),
             browser: install::browser_name(browser),
             wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
             restore: restore.as_deref(),
@@ -6638,12 +6694,14 @@ mod tests {
                 false,
                 Value::Null,
                 Value::Null,
+                serde_json::json!([]),
                 &[],
             )
             .document(),
             check_unlocked_response(
                 "quay.io/fedora/fedora-bootc:44",
                 Value::Null,
+                serde_json::json!([]),
                 Action::new("build", "kuma build", "record what this declaration resolves to"),
             )
             .document(),
@@ -6652,6 +6710,7 @@ mod tests {
                 false,
                 "sha256:abc",
                 Value::Null,
+                serde_json::json!([]),
                 &[],
             )
             .document(),
@@ -6743,7 +6802,16 @@ mod tests {
             &["ok", "staged", "up_to_date", "tag", "changes", "fedora_release", "actions"],
         );
         shape(
-            &check_composed_response("b", true, false, Value::Null, Value::Null, &[]).document(),
+            &check_composed_response(
+                "b",
+                true,
+                false,
+                Value::Null,
+                Value::Null,
+                serde_json::json!([]),
+                &[],
+            )
+            .document(),
             &[
                 "ok",
                 "composed",
@@ -6752,17 +6820,31 @@ mod tests {
                 "manifest_changed",
                 "fedora_release",
                 "updates",
+                "waiting",
                 "actions",
             ],
         );
         shape(
-            &check_unlocked_response("b", Value::Null, Action::new("build", "kuma build", "w"))
-                .document(),
-            &["ok", "locked", "base", "fedora_release", "actions"],
+            &check_unlocked_response(
+                "b",
+                Value::Null,
+                serde_json::json!([]),
+                Action::new("build", "kuma build", "w"),
+            )
+            .document(),
+            &["ok", "locked", "base", "fedora_release", "waiting", "actions"],
         );
         shape(
-            &check_locked_response("b", false, "sha256:abc", Value::Null, &[]).document(),
-            &["ok", "locked", "base", "moved", "digest", "fedora_release", "actions"],
+            &check_locked_response(
+                "b",
+                false,
+                "sha256:abc",
+                Value::Null,
+                serde_json::json!([]),
+                &[],
+            )
+            .document(),
+            &["ok", "locked", "base", "moved", "digest", "fedora_release", "waiting", "actions"],
         );
         shape(
             &install_preview_response(

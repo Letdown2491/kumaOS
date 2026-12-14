@@ -140,11 +140,13 @@ anyone who gets the disk could read what it saved. You can change this
 later with <code>kuma hibernate</code>.</li>
 <li><strong>Your username and password,</strong> and a name for the computer.</li>
 <li><strong>Your city or country,</strong> to set the clock.</li>
+<li><strong>Your language.</strong> It also decides how dates and numbers look. English (US) is the suggested answer. For any other, the new computer starts in English, and <code>kuma doctor</code> says an update is waiting to add your language. Run <code>kuma update --yes</code>, which needs the internet and a few minutes, then restart. kumaOS uses your language from then on.</li>
+<li><strong>Your web browser:</strong> Zen, Firefox or Chromium. Zen is the suggested answer. You can add others later.</li>
 <li><strong>Your Wi-Fi,</strong> if you’re using it. If you keep the connection, the
 new system can use it on the first start. Its password is saved on the
 new disk, where only an administrator can read it.</li>
 </ol>
-<p>If there’s a suggested answer, press Enter to use it. At the end, you’ll
+<p>If there’s a suggested answer, press Enter to use it. Your username, language and web browser go into your own <code>kuma.toml</code> on the new computer, at <code>~/.config/kuma/kuma.toml</code>, where you can change them later. At the end, you’ll
 see everything you chose. <strong>Nothing is erased until you type <code>erase</code>.</strong>
 Type anything else to cancel.</p>
 <p>kuma checks the disk again just before it erases it. It stops if the

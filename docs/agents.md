@@ -125,6 +125,8 @@ Its `lane` says how the upgrade would be installed:
 
 When kuma builds the base itself, `kuma update --check --json` has `updates`. If `checked` is true, `moved` lists each package that would change, with `name`, `from`, `to` and `severity`, and `security` counts the ones with a security fix. `severity` is null when no security advisory covers the package. If `checked` is false, kuma couldn't check, `error` says why, and there's no `moved`, so don't show that as "no updates".
 
+`kuma update --check --json` has `waiting`: a list of the settings in `kuma.toml` that only a build brings and the running system doesn't have yet, each with `setting` (such as `system.locale`) and `wants` (the value the file asks for, or null when the file leaves out one the system has). On a computer the installer just made, this is the language and typing support it was told. An empty list means nothing is waiting. `kuma update --yes` builds them in.
+
 `kuma update` and `kuma update --check` have a `fedora_release` field,
 with `current`, `changed`, `from` and `to`. **If `changed` is true, ask a
 person before you install it, even if you normally install updates

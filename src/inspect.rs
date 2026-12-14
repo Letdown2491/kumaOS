@@ -1071,6 +1071,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
         check_etc_drift(&mut report, baked.as_ref());
         check_faillock(Path::new("/usr"), Path::new("/"), &mut report);
         check_keymap(config_path, &mut report);
+        check_waiting(config_path, &mut report);
         check_mime_defaults(&mut report);
         check_oo7_posture(&mut report);
         check_dev_install(&mut report);
@@ -1393,6 +1394,7 @@ fn check_meta(name: &str) -> Option<(Group, &'static str, &'static str)> {
     Some(match name {
         "deployment" => (System, "Your system", "rollback"),
         "release" => (System, "kumaOS release", "updates"),
+        "setup" => (System, "Waiting for an update", "updates"),
         "firmware" => (System, "Firmware updates", "firmware"),
         "units" => (System, "System services", "services"),
         "user units" => (System, "Your services", "services"),
@@ -4477,6 +4479,33 @@ fn check_keymap(config_path: &Path, report: &mut impl FnMut(Grade, &str, String,
     for drift in &drifts {
         report(Grade::Warn, "keymap", drift.detail.clone(), Some(drift.action(config_path)));
     }
+}
+
+/// Settings in kuma.toml that only a build brings, and that the running
+/// system doesn't have yet: on a new machine, the language and typing the
+/// installer was told (#175, #156). Quiet when there's no kuma.toml.
+fn check_waiting(config_path: &Path, report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
+    if !config_path.exists() {
+        return;
+    }
+    let list = crate::waiting::here(config_path);
+    if list.is_empty() {
+        report(Grade::Ok, "setup", "Nothing in kuma.toml is waiting for an update".into(), None);
+        return;
+    }
+    report(
+        Grade::Warn,
+        "setup",
+        format!(
+            "Your kuma.toml asks for {}, which this system doesn't have yet. One update adds it.",
+            crate::waiting::words(&list)
+        ),
+        Some(Action::new(
+            "update",
+            "kuma update --yes",
+            "builds it in; restart afterwards to use it",
+        )),
+    );
 }
 
 /// Boot health: is the greenboot auto-rollback machinery in the image,

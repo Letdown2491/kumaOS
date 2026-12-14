@@ -99,13 +99,11 @@ you trust the first one.</p>
 <p>kumaOS keeps apps you install this way, and updates them with the others.</p>
 <p>To get the same apps on your next computer, keep them in your <code>kuma.toml</code> file. Make the file once, and <code>kuma capture</code> adds what you install from then on. The next two sections show you how.</p>
 <h2 id="make-your-own-kumatoml">Make your own kuma.toml</h2>
-<p>Your system was built from a file called <code>kuma.toml</code>. Make your own copy,
-in the place kuma looks for it:</p>
-<pre tabindex="0">kuma init --config ~/.config/kuma/kuma.toml</pre>
-<p>Open it:</p>
+<p>Your system was built from a file called <code>kuma.toml</code>. If you installed kumaOS with kuma 45.16.0 or newer, the installer already made your own copy at <code>~/.config/kuma/kuma.toml</code>, with your account and the browser you chose. Open it:</p>
 <pre tabindex="0">kuma edit</pre>
-<p>If you installed kumaOS from the USB installer, the file doesn’t have
-your account in it. Find the <code>[user]</code> lines, remove the <code>#</code> in front of
+<p>If you don’t have one yet, make a copy in the place kuma looks for it:</p>
+<pre tabindex="0">kuma init --config ~/.config/kuma/kuma.toml</pre>
+<p>A copy made this way doesn’t have your account in it. Find the <code>[user]</code> lines, remove the <code>#</code> in front of
 <code>[user]</code> and <code>name</code>, and use your own username:</p>
 <pre tabindex="0">schema_version = 1
 
@@ -130,7 +128,7 @@ account, this doesn’t change its password.</p>
 </tbody></table></div>
 <p><strong><code>kuma sync</code> only uses your file after you’ve built your system from it
 with your name in <code>[user]</code>.</strong> Do that once, using the steps below. After
-that, changes to <code>flatpak</code> and <code>brew</code> don’t need another build.</p>
+that, changes to <code>flatpak</code> and <code>brew</code> don’t need another build. A file the 45.16.0 installer made counts from the first start, so it needs no build first.</p>
 <p>The <a href="settings.html">settings reference</a> lists everything you can put
 in the file.</p>
 <h2 id="keep-what-youve-installed">Keep what you’ve installed</h2>

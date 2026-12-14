@@ -817,7 +817,7 @@ smoke_install() {
     printf '%s\n%s\n' "$pass" "$pass" \
         | "$KUMA" install --disk "$dir/disk-link" --image "$tag" \
             --update-from ghcr.io/example/kuma:niri \
-            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --browser firefox --yes >/dev/null \
+            --user "$user" --encrypt --swap 1G --esp 1G --boot 3G --browser firefox --language de_DE --yes >/dev/null \
         || bad "install failed"
     ok "installed"
 
@@ -887,10 +887,11 @@ smoke_install() {
     sudo grep -q '"org.mozilla.firefox"' "$first" || bad "the installer's kuma.toml has no Firefox"
     ! sudo grep -q '"app.zen_browser.zen"' "$first" || bad "the installer's kuma.toml still has Zen"
     sudo grep -q "^name = \"$user\"" "$first" || bad "the installer's kuma.toml doesn't name $user"
+    sudo grep -q '^locale = "de_DE.UTF-8"' "$first" || bad "the installer's kuma.toml doesn't ask for de_DE"
     account_file=$(sudo find "$mnt/ostree/deploy" -maxdepth 5 -path '*/var/lib/kuma/account' -print -quit)
     [ "$(sudo cat "$account_file" 2>/dev/null)" = "$user" ] \
         || bad "/var/lib/kuma/account doesn't name $user"
-    ok "the installer wrote the new machine's kuma.toml, with Firefox instead of Zen"
+    ok "the installer wrote the new machine's kuma.toml, with Firefox instead of Zen and German"
 
     local host_file
     host_file=$(sudo find "$mnt/ostree/deploy" -maxdepth 5 -path '*/var/lib/kuma/hostname' -print -quit)

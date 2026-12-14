@@ -86,6 +86,9 @@ pub struct Request {
     /// The web browser as it was typed, asked for on a terminal when
     /// absent and Zen anywhere else.
     pub browser: Option<String>,
+    /// The language as it was typed, asked for on a terminal when absent
+    /// and English (US) anywhere else.
+    pub language: Option<String>,
     /// A file naming the repository and its credentials, written onto
     /// the target so its first boot puts the home directory back.
     pub restore: Option<std::path::PathBuf>,
@@ -288,6 +291,115 @@ pub struct Answers {
     pub shell: Option<String>,
     /// A Flathub id from [`BROWSERS`].
     pub browser: String,
+    /// `[system] locale`, or None for English (US), which the published
+    /// image already speaks (#175).
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// The languages the installer lists, as locales and the names a person
+/// knows them by, in English and in their own words. Any other locale can
+/// be typed. English (US) comes first and writes nothing, because it is
+/// what the published image already uses.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en_US.UTF-8", "English (US)"),
+    ("en_GB.UTF-8", "English (UK)"),
+    ("de_DE.UTF-8", "German (Deutsch)"),
+    ("es_ES.UTF-8", "Spanish (Español)"),
+    ("es_MX.UTF-8", "Spanish, Mexico (Español, México)"),
+    ("fr_FR.UTF-8", "French (Français)"),
+    ("it_IT.UTF-8", "Italian (Italiano)"),
+    ("nl_NL.UTF-8", "Dutch (Nederlands)"),
+    ("pt_BR.UTF-8", "Portuguese, Brazil (Português, Brasil)"),
+    ("pt_PT.UTF-8", "Portuguese (Português)"),
+    ("pl_PL.UTF-8", "Polish (Polski)"),
+    ("sv_SE.UTF-8", "Swedish (Svenska)"),
+    ("tr_TR.UTF-8", "Turkish (Türkçe)"),
+    ("ru_RU.UTF-8", "Russian (Русский)"),
+    ("uk_UA.UTF-8", "Ukrainian (Українська)"),
+    ("ja_JP.UTF-8", "Japanese (日本語)"),
+    ("ko_KR.UTF-8", "Korean (한국어)"),
+    ("zh_CN.UTF-8", "Chinese, simplified (简体中文)"),
+    ("zh_TW.UTF-8", "Chinese, traditional (繁體中文)"),
+    ("hi_IN.UTF-8", "Hindi (हिन्दी)"),
+];
+
+/// A language by its number in the list, its name, or a locale such as
+/// de_DE or de_AT.UTF-8. Locales are written the way glibc names them,
+/// with .UTF-8 added when it's left off.
+pub fn chosen_language(typed: &str) -> Option<String> {
+    if let Ok(number) = typed.parse::<usize>() {
+        return number.checked_sub(1).and_then(|at| LANGUAGES.get(at)).map(|(l, _)| l.to_string());
+    }
+    if let Some((locale, _)) = LANGUAGES.iter().find(|(locale, name)| {
+        locale.eq_ignore_ascii_case(typed)
+            || name.eq_ignore_ascii_case(typed)
+            || name.split(" (").next().is_some_and(|english| english.eq_ignore_ascii_case(typed))
+    }) {
+        return Some(locale.to_string());
+    }
+    let (base, modifier) = match typed.split_once('@') {
+        Some((base, modifier)) => (base, Some(modifier)),
+        None => (typed, None),
+    };
+    let base = base.strip_suffix(".UTF-8").or_else(|| base.strip_suffix(".utf8")).unwrap_or(base);
+    let (lang, region) = base.split_once('_')?;
+    let ok = (2..=3).contains(&lang.len())
+        && lang.chars().all(|c| c.is_ascii_lowercase())
+        && region.len() == 2
+        && region.chars().all(|c| c.is_ascii_uppercase())
+        && modifier.is_none_or(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_lowercase()));
+    ok.then(|| match modifier {
+        Some(m) => format!("{lang}_{region}.UTF-8@{m}"),
+        None => format!("{lang}_{region}.UTF-8"),
+    })
+}
+
+/// Refuse a language the installer can't make sense of.
+pub fn check_language(typed: &str) -> Result<String> {
+    chosen_language(typed).with_context(|| {
+        format!(
+            "the installer doesn't know the language {typed:?}.\n\nUse a locale such as de_DE or \
+             pt_BR, or one of the languages it lists in a terminal."
+        )
+    })
+}
+
+/// What goes in kuma.toml for a language: nothing for English (US).
+pub fn locale_answer(locale: &str) -> Option<String> {
+    (locale != LANGUAGES[0].0).then(|| locale.to_string())
+}
+
+/// The language's name, for the summary.
+pub fn language_name(locale: &str) -> String {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == locale)
+        .map_or_else(|| locale.to_string(), |(_, name)| name.to_string())
+}
+
+/// Which language, from [`LANGUAGES`] or typed as a locale.
+pub fn ask_language() -> Result<String> {
+    eprintln!("\nWhich language do you want?\n");
+    for (index, (_, name)) in LANGUAGES.iter().enumerate() {
+        eprintln!("  {:>2}  {name}", index + 1);
+    }
+    loop {
+        let typed = ask_line(&format!(
+            "\nType a number or a locale such as de_AT, or press Enter for {}: ",
+            LANGUAGES[0].1
+        ))?;
+        if typed.is_empty() {
+            return Ok(LANGUAGES[0].0.to_string());
+        }
+        match chosen_language(&typed) {
+            Some(locale) => return Ok(locale),
+            None => eprintln!(
+                "Type a number from 1 to {}, or a locale such as de_AT or pt_BR.",
+                LANGUAGES.len()
+            ),
+        }
+    }
 }
 
 /// A browser by its number in the list, its name or its id.
@@ -377,6 +489,11 @@ pub fn first_declaration(baked: &str, answers: &Answers) -> Result<String> {
             Some(at) => flatpaks.insert(at, answers.browser.as_str()),
             None => flatpaks.push(answers.browser.as_str()),
         }
+    }
+    if let Some(locale) = &answers.locale {
+        let system = doc.entry("system").or_insert_with(|| Item::Table(Table::new()));
+        let system = system.as_table_like_mut().context("[system] isn't a table")?;
+        system.insert("locale", value(locale.as_str()));
     }
     Ok(doc.to_string())
 }
@@ -2346,6 +2463,7 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
             groups: vec!["wheel".into()],
             shell: None,
             browser: browser.into(),
+            locale: None,
         }
     }
 
@@ -2422,5 +2540,39 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
         let sync = crate::containerfile::USER_SYNC_SCRIPT;
         assert!(sync.contains("first=/var/lib/kuma/kuma.toml"));
         assert!(crate::state::INSTALLED_ACCOUNT == "/var/lib/kuma/account");
+    }
+
+    #[test]
+    fn a_language_is_chosen_by_number_name_or_locale() {
+        assert_eq!(chosen_language("3").as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(chosen_language("german").as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(chosen_language("de_AT").as_deref(), Some("de_AT.UTF-8"));
+        assert_eq!(chosen_language("sr_RS@latin").as_deref(), Some("sr_RS.UTF-8@latin"));
+        assert_eq!(chosen_language("fil_PH.UTF-8").as_deref(), Some("fil_PH.UTF-8"));
+        assert_eq!(chosen_language("klingon"), None);
+        assert_eq!(chosen_language("de_de"), None);
+        // English (US) is what the image already speaks, so it writes nothing.
+        assert_eq!(locale_answer(LANGUAGES[0].0), None);
+        assert_eq!(locale_answer("de_DE.UTF-8").as_deref(), Some("de_DE.UTF-8"));
+        // Every listed locale passes kuma.toml's own check and has a langpack.
+        for (locale, _) in LANGUAGES {
+            let text = format!("schema_version = 1\n[system]\nlocale = \"{locale}\"\n");
+            let config: crate::config::Config = toml::from_str(&text).unwrap();
+            config.validate().unwrap();
+            assert!(crate::containerfile::langpack(locale).is_some(), "{locale}");
+        }
+    }
+
+    #[test]
+    fn the_language_goes_in_system() {
+        let mut with = answers("app.zen_browser.zen");
+        with.locale = Some("pt_BR.UTF-8".into());
+        let out = first_declaration(IMAGE, &with).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        assert_eq!(config.system.locale.as_deref(), Some("pt_BR.UTF-8"));
+        assert_eq!(
+            config.system.desktop,
+            toml::from_str::<crate::config::Config>(IMAGE).unwrap().system.desktop
+        );
     }
 }

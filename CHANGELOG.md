@@ -6,6 +6,9 @@
 
 - **The installer asks which web browser you want,** Zen, Firefox or Chromium, and writes your own `kuma.toml` on the new computer at `~/.config/kuma/kuma.toml`, with your account and your answers. It counts from the first start, so the browser you chose installs then, with no update. `--browser` answers the question without asking. The default-app list names all three browsers, so links open in whichever one you have ([#176](https://github.com/Letdown2491/kumaOS/issues/176)).
 
+- **The installer asks which language you want,** from a list or as any locale such as `de_AT`, and `--language` answers it without asking. Your choice goes into your `kuma.toml` as `[system] locale`. The new computer starts in English, and one update adds your language ([#175](https://github.com/Letdown2491/kumaOS/issues/175)).
+- **`kuma doctor` and `kuma update --check` say when an update is waiting** to build in a setting from your `kuma.toml`, such as a language, and `kuma update --check --json` lists them in `waiting`.
+
 ### Changed
 
 - **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
