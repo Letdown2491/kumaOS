@@ -1946,6 +1946,10 @@ pub(crate) mod tests {
             let other = workflow(&format!("workflows/{name}.yml"));
             assert!(workflow_job(&other, "release").contains("actions: write\n"), "{name}");
         }
+        // A called workflow cannot ask for more than its caller grants: the
+        // run fails before it starts. rolling.yml calls release.yml.
+        assert!(workflow_job(&workflow("workflows/rolling.yml"), "rolling")
+            .contains("actions: write\n"));
     }
 
     /// With FFmpeg built in, kuma-files never gets the image's updates.

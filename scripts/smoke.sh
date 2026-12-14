@@ -1737,9 +1737,18 @@ smoke_published() {
         # kuma-term.desktop joined the image and read "expected 8, found
         # 9" on a healthy machine; the Exec selects exactly the generated
         # verbs no matter how many baked apps ship beside them.
-        local seam_entries
+        # The publish gate's laps boot the previous release first, and
+        # before 45.15.0 the seam had eight entries, so the count is held
+        # only on a machine running 45.15.0 or later.
+        local seam_entries seam_version
         seam_entries=$(guest 'grep -l "^Exec=/usr/libexec/kuma-launch" /usr/share/applications/kuma-*.desktop 2>/dev/null | wc -l' || echo 0)
-        [ "$seam_entries" -eq 6 ] || bad "expected 6 seam entries, found $seam_entries"
+        seam_version=$(guest "kuma --version" | awk '{print $2}')
+        [ -n "$seam_version" ] || bad "cannot read the booted machine's kuma version"
+        if [ "$(printf '%s\n%s\n' "$seam_version" 45.15.0 | sort -V | head -1)" != 45.15.0 ]; then
+            echo "   ok   kuma $seam_version predates the six entries of 45.15.0, so the count is not held"
+        else
+            [ "$seam_entries" -eq 6 ] || bad "expected 6 seam entries, found $seam_entries"
+        fi
         guest 'desktop-file-validate /usr/share/applications/kuma-*.desktop' \
             || bad "kuma's desktop entries do not validate on the booted machine"
         guest test -x /usr/libexec/kuma-launch \

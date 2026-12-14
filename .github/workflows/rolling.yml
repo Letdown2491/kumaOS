@@ -26,3 +26,6 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      # release.yml's release job asks for it to start the website. A
+      # called workflow cannot ask for more than this grants.
+      actions: write
