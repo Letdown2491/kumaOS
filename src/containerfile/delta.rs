@@ -82,6 +82,7 @@ struct Baked {
     hostname: Option<String>,
     ca_certificates: BTreeMap<String, String>,
     keymap: Option<String>,
+    input_methods: Vec<String>,
     brew_flag: bool,
     packages: config::Packages,
     services: config::Services,
@@ -139,6 +140,7 @@ impl Baked {
             hostname: system.hostname.clone(),
             ca_certificates: system.ca_certificates.clone(),
             keymap: system.keymap.clone(),
+            input_methods: system.input_methods.clone(),
             brew_flag: system.brew,
             packages: section(root, "packages", Default::default)?,
             services: section(root, "services", Default::default)?,
@@ -503,6 +505,36 @@ pub(crate) fn compile(
                 blocks::keymap(&mut e);
             }
             None => e.raw(&format!("RUN rm -f /etc/vconsole.conf {}\n", crate::keymap::KEYMAP_KDL)),
+        }
+    }
+
+    // ---- input methods ----
+    // The profile's first layout follows the keymap, so a new keymap
+    // rewrites it too. dnf skips what the release already has.
+    let declared_im = &declared.system.input_methods;
+    if *declared_im != baked.input_methods
+        || (!declared_im.is_empty() && declared.system.keymap != baked.keymap)
+    {
+        let packages = |names: &[String]| -> Vec<String> {
+            if names.is_empty() {
+                return Vec::new();
+            }
+            blocks::fcitx_packages(names).iter().map(|p| p.to_string()).collect()
+        };
+        let mut gone = diff_sets(&packages(&baked.input_methods), &packages(declared_im));
+        gone.retain(|package| !declared.packages.rpm.contains(package));
+        if declared_im.is_empty() {
+            e.raw(&format!(
+                "\nRUN systemctl --global disable kuma-fcitx5.service \\\n    && rm -f \
+                 /usr/lib/systemd/user/kuma-fcitx5.service {} {}\n",
+                blocks::FCITX_PROFILE,
+                blocks::FCITX_ENVIRONMENT
+            ));
+        }
+        remove_packages(&mut e, &gone);
+        if !declared_im.is_empty() {
+            enter(&mut e, "input-methods");
+            blocks::input_methods(&mut e);
         }
     }
 
@@ -906,6 +938,32 @@ mod tests {
 
     fn compile_ok(declared_toml: &str, base: &str) -> emit::Plan {
         compile(declared_toml, base, &release(), units()).unwrap()
+    }
+
+    #[test]
+    fn input_methods_come_and_go_with_the_file() {
+        let with = |list: &str| {
+            format!("{BASE}\n").replace(
+                "shell = \"fish\"\n",
+                &format!("shell = \"fish\"\ninput_methods = [{list}]\n"),
+            )
+        };
+        // Asked for on a release without them: Fcitx, the engine, the unit.
+        let plan = compile_ok(&with("\"japanese\""), BASE);
+        assert!(plan.text.contains("install_weak_deps=False fcitx5 fcitx5-gtk fcitx5-mozc"));
+        assert!(plan.text.contains("RUN systemctl --global enable kuma-fcitx5.service"));
+        assert!(plan.text.contains(blocks::FCITX_PROFILE));
+        // One engine swapped for another: the old engine goes, Fcitx stays.
+        let plan = compile_ok(&with("\"korean\""), &with("\"japanese\""));
+        assert!(plan.text.contains("dnf -y remove fcitx5-mozc"), "{}", plan.text);
+        assert!(plan.text.contains("fcitx5-hangul"));
+        // Taken out of the file: everything goes.
+        let plan = compile_ok(BASE, &with("\"japanese\""));
+        assert!(plan.text.contains("dnf -y remove fcitx5 fcitx5-gtk fcitx5-mozc"), "{}", plan.text);
+        assert!(plan.text.contains("systemctl --global disable kuma-fcitx5.service"));
+        assert!(!plan.text.contains("fcitx5-profile"));
+        // The same list both sides: nothing to do.
+        assert!(!compile_ok(&with("\"japanese\""), &with("\"japanese\"")).text.contains("fcitx5"));
     }
 
     /// The RUN step that edits the default apps, run on a real file.

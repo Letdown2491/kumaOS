@@ -454,7 +454,23 @@ pub struct System {
     /// Machine-level at runtime via `kuma keymap apply`.
     #[serde(default)]
     pub keymap: Option<String>,
+    /// Typing Chinese, Japanese or Korean: any of "chinese", "japanese"
+    /// and "korean". Naming one adds the Fcitx 5 input method, started
+    /// with the desktop, and that language's engine. Left out, the image
+    /// has no input method at all. Taking a name out and rebuilding
+    /// removes its engine; your Fcitx settings in ~/.config/fcitx5 stay.
+    #[serde(default)]
+    pub input_methods: Vec<String>,
 }
+
+/// The input methods `[system] input_methods` can name: each one's
+/// Fedora package and the name Fcitx 5 knows its engine by. Mozc for
+/// Japanese, Hangul for Korean, and Pinyin from the Chinese add-ons.
+pub const INPUT_METHODS: &[(&str, &str, &str)] = &[
+    ("chinese", "fcitx5-chinese-addons", "pinyin"),
+    ("japanese", "fcitx5-mozc", "mozc"),
+    ("korean", "fcitx5-hangul", "hangul"),
+];
 
 impl Config {
     /// The image the Containerfile builds FROM: the declared base, or —
@@ -743,6 +759,18 @@ impl Config {
         }
         if let Some(locale) = &self.system.locale {
             validate_name(locale, "system.locale", &['_', '.', '-', '@'])?;
+        }
+        for name in &self.system.input_methods {
+            if !INPUT_METHODS.iter().any(|(known, _, _)| known == name) {
+                let known: Vec<&str> = INPUT_METHODS.iter().map(|(n, _, _)| *n).collect();
+                bail!(
+                    "system.input_methods names {name:?}, which kuma doesn't know; use any of: {}",
+                    known.join(", ")
+                );
+            }
+        }
+        if !self.system.input_methods.is_empty() && self.system.desktop != Desktop::Niri {
+            bail!("system.input_methods needs a desktop: set system.desktop = \"niri\"");
         }
         // The keymap's vocabulary is the console's own (crate::keymap
         // owns the rule, the same one `kuma keymap apply` enforces at

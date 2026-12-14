@@ -1072,6 +1072,7 @@ pub fn doctor(json: bool, as_report: bool, all: bool, config_path: &Path) -> Res
         check_faillock(Path::new("/usr"), Path::new("/"), &mut report);
         check_keymap(config_path, &mut report);
         check_waiting(config_path, &mut report);
+        check_input_methods(&mut report);
         check_mime_defaults(&mut report);
         check_oo7_posture(&mut report);
         check_dev_install(&mut report);
@@ -1419,6 +1420,7 @@ fn check_meta(name: &str) -> Option<(Group, &'static str, &'static str)> {
         "idle lock" => (Desktop, "Screen lock", "screen lock"),
         "niri config" => (Desktop, "niri settings", "niri"),
         "keymap" => (Desktop, "Keyboard layout", "keyboard"),
+        "input methods" => (Desktop, "Typing other languages", "keyboard"),
         "gpu" => (Desktop, "Graphics", "graphics"),
         "encryption" => (Security, "Disk encryption", "encryption"),
         "signatures" => (Security, "Update signatures", "update signatures"),
@@ -4478,6 +4480,59 @@ fn check_keymap(config_path: &Path, report: &mut impl FnMut(Grade, &str, String,
     }
     for drift in &drifts {
         report(Grade::Warn, "keymap", drift.detail.clone(), Some(drift.action(config_path)));
+    }
+}
+
+/// Typing Chinese, Japanese or Korean: the input methods this system was
+/// built with have their engines installed, and Fcitx is running to use
+/// them. Silent on an image that names none, and outside a desktop
+/// session, where there's no Fcitx to ask about.
+fn check_input_methods(report: &mut impl FnMut(Grade, &str, String, Option<Action>)) {
+    let built: Vec<String> = std::fs::read_to_string(crate::state::BAKED_CONFIG)
+        .ok()
+        .and_then(|text| toml::from_str::<crate::config::Config>(&text).ok())
+        .map(|config| config.system.input_methods)
+        .unwrap_or_default();
+    if built.is_empty() || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return;
+    }
+    let missing: Vec<&str> = crate::config::INPUT_METHODS
+        .iter()
+        .filter(|(name, _, _)| built.iter().any(|b| b == name))
+        .filter(|(_, _, engine)| {
+            !Path::new(&format!("/usr/share/fcitx5/inputmethod/{engine}.conf")).exists()
+        })
+        .map(|(name, _, _)| *name)
+        .collect();
+    if !missing.is_empty() {
+        report(
+            Grade::Fail,
+            "input methods",
+            format!(
+                "This system was built to type {}, but the engine isn't installed",
+                missing.join(" and ")
+            ),
+            Some(Action::new("update", "kuma update --yes", "builds the system again")),
+        );
+        return;
+    }
+    match host_output_any(&["systemctl", "--user", "is-active", "kuma-fcitx5.service"]) {
+        Ok(state) if state.trim() == "active" => report(
+            Grade::Ok,
+            "input methods",
+            format!("Fcitx is running, ready to type {}", built.join(", ")),
+            None,
+        ),
+        _ => report(
+            Grade::Warn,
+            "input methods",
+            format!("Fcitx isn't running, so you can't type {} right now", built.join(", ")),
+            Some(Action::new(
+                "start",
+                "systemctl --user restart kuma-fcitx5.service",
+                "starts it; `journalctl --user -u kuma-fcitx5` says why it stopped",
+            )),
+        ),
     }
 }
 

@@ -231,6 +231,11 @@ enum Cmd {
         /// to ask. The first update after the install builds it in.
         #[arg(long, value_name = "LOCALE")]
         language: Option<String>,
+        /// Languages to type besides the keyboard's own: none, or any of
+        /// chinese, japanese and korean, separated by commas. Left off,
+        /// kuma asks in a terminal and adds none when nobody is there.
+        #[arg(long, value_name = "LIST")]
+        input_methods: Option<String>,
         /// Web browser: zen, firefox or chromium. Left off, kuma asks in a
         /// terminal, and uses Zen when nobody is there to ask.
         #[arg(long, value_name = "NAME")]
@@ -814,6 +819,7 @@ fn run(
             keymap,
             timezone,
             language,
+            input_methods,
             browser,
             restore,
             restore_host,
@@ -861,6 +867,7 @@ fn run(
                 timezone,
                 browser,
                 language,
+                input_methods,
                 restore,
                 restore_host,
                 config_path: config_path.to_path_buf(),
@@ -4247,6 +4254,7 @@ struct Summary<'a> {
     hostname: &'a str,
     timezone: Option<&'a str>,
     language: String,
+    input_methods: String,
     browser: &'a str,
     wifi: Option<&'a str>,
     restore: Option<&'a Path>,
@@ -4280,6 +4288,7 @@ fn print_install_summary(view: &Summary) {
     row("Computer name", view.hostname);
     row("Time zone", view.timezone.unwrap_or("not set (UTC, unless the system sets one)"));
     row("Language", &view.language);
+    row("Typing", &view.input_methods);
     row("Web browser", view.browser);
     if let Some(name) = view.wifi {
         row("Keep Wi-Fi", name);
@@ -4840,6 +4849,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         timezone: timezone_flag,
         browser: browser_flag,
         language: language_flag,
+        input_methods: input_methods_flag,
         restore,
         restore_host,
         config_path,
@@ -4885,6 +4895,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
     }
     if let Some(language) = &language_flag {
         install::check_language(language)?;
+    }
+    if let Some(typed) = &input_methods_flag {
+        install::chosen_input_methods(typed)?;
     }
     if let Some(browser) = &browser_flag {
         install::check_browser(browser)?;
@@ -5183,6 +5196,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         if let Some(language) = &language_flag {
             flags.push_str(&format!(" --language {}", state::shell_quote(language)));
         }
+        if let Some(typed) = &input_methods_flag {
+            flags.push_str(&format!(" --input-methods {}", state::shell_quote(typed)));
+        }
         if let Some(browser) = &browser_flag {
             flags.push_str(&format!(" --browser {}", state::shell_quote(browser)));
         }
@@ -5236,6 +5252,9 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         }
         if language_flag.is_none() {
             asks.push("language");
+        }
+        if input_methods_flag.is_none() {
+            asks.push("typing other languages");
         }
         if browser_flag.is_none() {
             asks.push("web browser");
@@ -5334,6 +5353,11 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         None if person => install::ask_language()?,
         None => install::LANGUAGES[0].0.to_string(),
     };
+    let input_methods = match &input_methods_flag {
+        Some(typed) => install::chosen_input_methods(typed)?,
+        None if person => install::ask_input_methods()?,
+        None => Vec::new(),
+    };
     let browser = match &browser_flag {
         Some(typed) => install::check_browser(typed)?,
         None if person => install::ask_browser()?,
@@ -5345,6 +5369,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
         shell: account.shell.clone(),
         browser: browser.to_string(),
         locale: install::locale_answer(&language),
+        input_methods: input_methods.clone(),
     };
     // Live media only: that session's connection was joined to install
     // this machine. Anywhere else, it belongs to another computer.
@@ -5417,6 +5442,7 @@ fn install(disk: Option<&Path>, request: install::Request) -> Result<()> {
             hostname: &hostname,
             timezone: timezone.as_deref(),
             language: install::language_name(&language),
+            input_methods: install::input_methods_name(&input_methods),
             browser: install::browser_name(browser),
             wifi: wifi.as_ref().map(|(name, _)| name.as_str()),
             restore: restore.as_deref(),

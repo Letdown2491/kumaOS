@@ -296,6 +296,13 @@ COPY kuma-sshd-keys.conf /etc/ssh/sshd_config.d/40-kuma-keys.conf
 
 COPY hostname /etc/hostname
 
+RUN --mount=type=cache,target=/var/cache/libdnf5 \
+    dnf -y install --setopt=keepcache=1 --setopt=install_weak_deps=False fcitx5 fcitx5-gtk fcitx5-mozc
+COPY kuma-fcitx5.service /usr/lib/systemd/user/kuma-fcitx5.service
+COPY fcitx5-profile /etc/xdg/fcitx5/profile
+COPY kuma-fcitx5.conf /usr/lib/environment.d/60-kuma-fcitx5.conf
+RUN systemctl --global enable kuma-fcitx5.service
+
 RUN . /usr/lib/os-release \
     && case "${VERSION_ID}" in \
         44) CODENAME="Beorn" ;; \

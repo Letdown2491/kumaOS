@@ -3230,7 +3230,7 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
     /// branches against declarations that never entered them.
     const EVERYTHING_ON: &str = "schema_version = 1\n\
          [system]\ndesktop = \"niri\"\nbrew = true\nhostname = \"probe\"\n\
-         timezone = \"Pacific/Auckland\"\n\
+         timezone = \"Pacific/Auckland\"\ninput_methods = [\"japanese\"]\n\
          [packages]\nflatpak = [\"org.mozilla.firefox\"]\nbrew = [\"ripgrep\"]\n\
          [services]\nenable = [\"sshd.service\", \"tailscaled.service\"]\n\
          [snapshots]\nenable = true\n\
@@ -5385,5 +5385,44 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
             checked += 1;
         }
         assert!(checked >= 2, "expected the committed examples, found {checked}");
+    }
+
+    #[test]
+    fn fcitx_types_on_the_machines_own_layout_first() {
+        let names = vec!["korean".to_string(), "chinese".to_string()];
+        let profile = blocks::fcitx_profile(Some("de"), &names);
+        // The first item is the plain keyboard, and it is niri's layout.
+        let first = profile.split("[Groups/0/Items/0]\n").nth(1).unwrap();
+        assert!(first.starts_with("Name=keyboard-de\n"), "{profile}");
+        assert!(crate::keymap::stanza("de").contains("layout \"de\""));
+        assert!(profile.contains("Default Layout=de\n"));
+        // The engines follow in the table's order, the first one default.
+        assert!(profile.contains("DefaultIM=pinyin\n"));
+        assert!(profile.contains("[Groups/0/Items/1]\nName=pinyin\n"));
+        assert!(profile.contains("[Groups/0/Items/2]\nName=hangul\n"));
+        assert!(blocks::fcitx_profile(None, &names).contains("Name=keyboard-us\n"));
+    }
+
+    #[test]
+    fn input_methods_are_opt_in() {
+        let none = generate(&config("schema_version = 1\n[system]\ndesktop = \"niri\"\n"));
+        assert!(!none.contains("fcitx5"), "an image that names none carries no Fcitx");
+        let some = generate(&config(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\ninput_methods = [\"japanese\"]\n",
+        ));
+        assert!(some.contains("fcitx5 fcitx5-gtk fcitx5-mozc"));
+        assert!(some.contains("COPY kuma-fcitx5.service /usr/lib/systemd/user/kuma-fcitx5.service"));
+        assert!(some.contains("RUN systemctl --global enable kuma-fcitx5.service"));
+        assert!(some.contains(blocks::FCITX_ENVIRONMENT));
+    }
+
+    #[test]
+    fn a_misspelt_input_method_names_the_real_ones() {
+        let config: crate::config::Config = toml::from_str(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\ninput_methods = [\"japenese\"]\n",
+        )
+        .unwrap();
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("\"japenese\"") && err.contains("chinese, japanese, korean"), "{err}");
     }
 }

@@ -41,6 +41,10 @@ shell = "fish"
 # disk passphrase.
 # keymap = "de"
 
+# Type Chinese, Japanese or Korean, with any of "chinese", "japanese"
+# and "korean". Ctrl+Space switches between them and your keyboard.
+# input_methods = ["japanese"]
+
 # Your account. kuma creates it when the computer first starts. After
 # that, it keeps the shell and SSH keys the same as this file, and adds
 # any missing groups.

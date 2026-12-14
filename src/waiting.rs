@@ -38,6 +38,19 @@ pub fn waiting(declared: &Config, built: &Config) -> Vec<Waiting> {
         };
         out.push(Waiting { setting: "system.locale", wants, words });
     }
+    let mut wanted = declared.system.input_methods.clone();
+    let mut have = built.system.input_methods.clone();
+    wanted.sort();
+    have.sort();
+    if wanted != have {
+        let words = if wanted.is_empty() {
+            "no input methods".to_string()
+        } else {
+            format!("typing {}", wanted.join(", "))
+        };
+        let wants = (!wanted.is_empty()).then(|| wanted.join(","));
+        out.push(Waiting { setting: "system.input_methods", wants, words });
+    }
     out
 }
 
@@ -106,6 +119,18 @@ mod tests {
             "schema_version = 1\n[user]\nname = \"me\"\n[packages]\nflatpak = [\"org.mozilla.firefox\"]\n",
         );
         assert!(waiting(&declared, &config("schema_version = 1\n")).is_empty());
+    }
+
+    #[test]
+    fn input_methods_wait_until_built_in_any_order() {
+        let declared =
+            config("schema_version = 1\n[system]\ninput_methods = [\"korean\", \"japanese\"]\n");
+        let list = waiting(&declared, &config("schema_version = 1\n"));
+        assert_eq!(words(&list), "typing japanese, korean");
+        assert_eq!(list[0].wants.as_deref(), Some("japanese,korean"));
+        let built =
+            config("schema_version = 1\n[system]\ninput_methods = [\"japanese\", \"korean\"]\n");
+        assert!(waiting(&declared, &built).is_empty());
     }
 
     #[test]

@@ -86,6 +86,9 @@ pub struct Request {
     /// The web browser as it was typed, asked for on a terminal when
     /// absent and Zen anywhere else.
     pub browser: Option<String>,
+    /// The input methods as they were typed, asked for on a terminal
+    /// when absent and none anywhere else.
+    pub input_methods: Option<String>,
     /// The language as it was typed, asked for on a terminal when absent
     /// and English (US) anywhere else.
     pub language: Option<String>,
@@ -295,6 +298,60 @@ pub struct Answers {
     /// image already speaks (#175).
     #[serde(default)]
     pub locale: Option<String>,
+    /// `[system] input_methods`, empty for none (#156).
+    #[serde(default)]
+    pub input_methods: Vec<String>,
+}
+
+/// The input methods a person typed: none, or any of the names in
+/// [`crate::config::INPUT_METHODS`], split on spaces or commas. Each
+/// comes out once, in the table's order.
+pub fn chosen_input_methods(typed: &str) -> Result<Vec<String>> {
+    let known: Vec<&str> = crate::config::INPUT_METHODS.iter().map(|(n, _, _)| *n).collect();
+    let mut chosen = Vec::new();
+    for word in typed.split([' ', ',']).filter(|w| !w.is_empty()) {
+        let word = word.to_lowercase();
+        if word == "none" {
+            continue;
+        }
+        if !known.contains(&word.as_str()) {
+            bail!(
+                "the installer doesn't know the input method {word:?}.\n\nUse none, or any of: {}",
+                known.join(" ")
+            );
+        }
+        chosen.push(word);
+    }
+    Ok(known.iter().filter(|k| chosen.iter().any(|c| c == *k)).map(|k| k.to_string()).collect())
+}
+
+/// For the summary: "None", or "Japanese, Korean".
+pub fn input_methods_name(names: &[String]) -> String {
+    if names.is_empty() {
+        return "None".to_string();
+    }
+    names
+        .iter()
+        .map(|n| {
+            let mut c = n.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+        .collect::<Vec<String>>()
+        .join(", ")
+}
+
+/// Which languages besides the keyboard's own the person types.
+pub fn ask_input_methods() -> Result<Vec<String>> {
+    loop {
+        let typed = ask_line(
+            "\nDo you need to type Chinese, Japanese or Korean?\n\
+             Type none, or any of: chinese japanese korean [none]: ",
+        )?;
+        match chosen_input_methods(&typed) {
+            Ok(names) => return Ok(names),
+            Err(_) => eprintln!("Type none, or any of: chinese japanese korean."),
+        }
+    }
 }
 
 /// The languages the installer lists, as locales and the names a person
@@ -490,10 +547,16 @@ pub fn first_declaration(baked: &str, answers: &Answers) -> Result<String> {
             None => flatpaks.push(answers.browser.as_str()),
         }
     }
-    if let Some(locale) = &answers.locale {
+    if answers.locale.is_some() || !answers.input_methods.is_empty() {
         let system = doc.entry("system").or_insert_with(|| Item::Table(Table::new()));
         let system = system.as_table_like_mut().context("[system] isn't a table")?;
-        system.insert("locale", value(locale.as_str()));
+        if let Some(locale) = &answers.locale {
+            system.insert("locale", value(locale.as_str()));
+        }
+        if !answers.input_methods.is_empty() {
+            let list: Array = answers.input_methods.iter().map(String::as_str).collect();
+            system.insert("input_methods", value(list));
+        }
     }
     Ok(doc.to_string())
 }
@@ -2464,6 +2527,7 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
             shell: None,
             browser: browser.into(),
             locale: None,
+            input_methods: Vec::new(),
         }
     }
 
@@ -2574,5 +2638,23 @@ Boot0008* Kuma\tHD(1,GPT,b0180ce6)/\\EFI\\fedora\\shimx64.efi
             config.system.desktop,
             toml::from_str::<crate::config::Config>(IMAGE).unwrap().system.desktop
         );
+    }
+
+    #[test]
+    fn input_methods_are_chosen_by_name() {
+        assert!(chosen_input_methods("").unwrap().is_empty());
+        assert!(chosen_input_methods("none").unwrap().is_empty());
+        assert_eq!(
+            chosen_input_methods("Korean, japanese korean").unwrap(),
+            ["japanese", "korean"]
+        );
+        assert!(chosen_input_methods("klingon").is_err());
+        assert_eq!(input_methods_name(&["japanese".into(), "korean".into()]), "Japanese, Korean");
+        let mut with = answers("app.zen_browser.zen");
+        with.input_methods = vec!["chinese".into()];
+        let out = first_declaration(IMAGE, &with).unwrap();
+        let config: crate::config::Config = toml::from_str(&out).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.system.input_methods, ["chinese"]);
     }
 }

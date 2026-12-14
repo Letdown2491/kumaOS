@@ -5523,6 +5523,106 @@ fn locale(e: &mut Emitter<'_>) {
     e.raw(&format!("RUN echo 'LANG={locale}' > /etc/locale.conf\n"));
 }
 
+/// Fcitx 5, started with the desktop. Fedora's fcitx5 ships no
+/// autostart entry, so the image starts it the way it starts the shell:
+/// a supervised user unit, which can restart where a spawn-at-startup
+/// can't. `--replace` lets a person run `fcitx5` by hand to try a
+/// setting without two copies fighting over the keyboard.
+pub(crate) const FCITX_SERVICE: &str = r#"[Unit]
+Description=Fcitx 5 input method
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/fcitx5 --replace
+Restart=on-failure
+RestartSec=5
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target
+"#;
+
+/// Where the image's Fcitx settings live. Fcitx reads its profile from
+/// the user's folder first and the system's second, so this is the
+/// starting point and a person's own changes in ~/.config/fcitx5 win.
+pub(crate) const FCITX_PROFILE: &str = "/etc/xdg/fcitx5/profile";
+
+/// The session's environment, for every user unit and everything niri
+/// starts. Wayland apps talk to Fcitx through the compositor and need
+/// nothing; X11 apps under xwayland-satellite find it through
+/// XMODIFIERS. GTK_IM_MODULE stays unset on purpose: on Wayland it
+/// would pull GTK apps off the compositor's protocol.
+pub(crate) const FCITX_ENVIRONMENT: &str = "/usr/lib/environment.d/60-kuma-fcitx5.conf";
+const FCITX_ENVIRONMENT_TEXT: &str = "XMODIFIERS=@im=fcitx\n";
+
+/// The packages the declared input methods need: Fcitx itself, its GTK
+/// module, and one engine per language.
+pub(crate) fn fcitx_packages(names: &[String]) -> Vec<&'static str> {
+    let mut packages = vec!["fcitx5", "fcitx5-gtk"];
+    for (name, package, _) in crate::config::INPUT_METHODS {
+        if names.iter().any(|n| n == name) {
+            packages.push(package);
+        }
+    }
+    packages
+}
+
+/// Fcitx's starting profile: one group whose first item is the keyboard
+/// layout the rest of the machine uses, then each engine. Fcitx treats
+/// the first item as the plain keyboard, so it has to match the layout
+/// niri types with, or switching back from an engine changes the
+/// layout under the person's fingers.
+pub(crate) fn fcitx_profile(keymap: Option<&str>, names: &[String]) -> String {
+    let layout = keymap.unwrap_or("us");
+    let engines: Vec<&str> = crate::config::INPUT_METHODS
+        .iter()
+        .filter(|(name, _, _)| names.iter().any(|n| n == name))
+        .map(|(_, _, engine)| *engine)
+        .collect();
+    let mut text = format!(
+        "[Groups/0]\nName=Default\nDefault Layout={layout}\nDefaultIM={}\n\n\
+         [Groups/0/Items/0]\nName=keyboard-{layout}\nLayout=\n",
+        engines.first().copied().unwrap_or("")
+    );
+    for (at, engine) in engines.iter().enumerate() {
+        text.push_str(&format!("\n[Groups/0/Items/{}]\nName={engine}\nLayout=\n", at + 1));
+    }
+    text.push_str("\n[GroupOrder]\n0=Default\n");
+    text
+}
+
+/// `[system] input_methods`: Fcitx 5 and the named engines, started
+/// with the desktop. Nothing at all when the list is empty.
+pub(super) fn input_methods(e: &mut Emitter<'_>) {
+    let config = e.config;
+    if config.system.input_methods.is_empty() {
+        return;
+    }
+    let unit = e.stage("kuma-fcitx5.service", FCITX_SERVICE);
+    let profile = e.stage(
+        "fcitx5-profile",
+        fcitx_profile(config.system.keymap.as_deref(), &config.system.input_methods),
+    );
+    let environment = e.stage("kuma-fcitx5.conf", FCITX_ENVIRONMENT_TEXT);
+    e.raw("\n");
+    // Without what Fcitx recommends: that is its Qt settings tool and Qt
+    // module, which nearly triple the size (Korean grows from 28 MiB to
+    // 168, measured on the 45.15.0 image). The settings tool is one
+    // `[packages] rpm` line away for anyone who wants it.
+    e.raw(&dnf_install(&format!(
+        "--setopt=install_weak_deps=False {}",
+        fcitx_packages(&config.system.input_methods).join(" ")
+    )));
+    e.copy(&unit, "/usr/lib/systemd/user/kuma-fcitx5.service");
+    e.copy(&profile, FCITX_PROFILE);
+    e.copy(&environment, FCITX_ENVIRONMENT);
+    e.enable_global(&["kuma-fcitx5.service"]);
+}
+
 /// The keymap's TTY and boot layers in one write: /etc/vconsole.conf is
 /// the console's setting AND the initramfs's — dracut copies it into the
 /// initrd, and the initrd is what the LUKS passphrase prompt speaks.
@@ -6355,6 +6455,11 @@ pub(super) static BLOCKS: &[Block] = &[
     Block { name: "system-shell", emit: system_shell, units: &[] },
     Block { name: "hostname", emit: hostname, units: &[] },
     Block { name: "locale", emit: locale, units: &[] },
+    Block {
+        name: "input-methods",
+        emit: input_methods,
+        units: &[("kuma-fcitx5.service", Live::Runs("typing in the declared languages is part of the desktop a live session shows"))],
+    },
     Block { name: "ca-anchors", emit: ca_anchors, units: &[] },
     Block { name: "branding", emit: branding_span, units: &[] },
     Block { name: "kuma-binary", emit: kuma_binary, units: &[] },

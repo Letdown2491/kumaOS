@@ -29,6 +29,7 @@ schema_version = 1
 | `timezone` | the computer's own | Sets the same time zone on every computer, such as `"America/Denver"`. Usually, leave it out. |
 | `locale` | `C.UTF-8` | Sets the language and the format of dates and numbers, such as `"en_US.UTF-8"`. |
 | `keymap` | the computer's own | Sets the keyboard layout, such as `"de"`. If you chose a layout in the installer, the disk passphrase screen keeps using it. |
+| `input_methods` | none | Lets you type Chinese, Japanese or Korean, such as `["japanese"]`. Use any of `"chinese"`, `"japanese"` and `"korean"`. Each adds the Fcitx 5 input method, started with the desktop, with that language's engine: Pinyin, Mozc or Hangul. Press Ctrl+Space to switch between your keyboard layout and the engines. Chinese adds about 500 MiB to the system, Japanese about 80 MiB and Korean about 30 MiB. Some apps need more before they can use it: see [Typing other languages](desktops.md#typing-other-languages). |
 | `firmware` | all of it | Includes only the hardware firmware you list, to save space. **Without the right firmware, your Wi-Fi, sound or graphics may not work.** Doesn't work with `base`. |
 | `base` | built by kuma | Builds on another bootc image. Most people should leave this out. |
 
