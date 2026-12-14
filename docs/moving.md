@@ -33,7 +33,7 @@ How you move depends on the system you have now.
 3. Copy your desktop's settings. They aren't part of `kuma.toml`, so a fresh install starts without them. They're in these folders in your home folder:
    - `~/.config/kuma-shell`: the bar, dock, launcher and other desktop settings, and bar widgets of your own
    - `~/.config/kuma-term`: Higuma's settings
-   - `~/.config/kuma-files` and `~/.config/kuma-monitor`: Koguma's and Kamuy's open tabs and views
+   - `~/.config/kuma-files` and `~/.config/kuma-monitor`: Koguma's open folders and Kamuy's view
    - `~/.local/state/kuma-shell`: how often you open each app, which sets the launcher's order
 4. Sign out and back in, so the desktop reads them.
 

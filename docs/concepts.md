@@ -336,9 +336,7 @@ These things stay when you update, but they aren't in the file:
   machine ID and disk layout. Don't copy these to another computer.
 - **Passwords and other secrets,** including saved Wi-Fi networks in
   `/etc/NetworkManager/system-connections`.
-- **App and desktop settings,** including the desktop's own settings in `~/.config/kuma-shell` and its apps' folders beside it, and dconf and GSettings. [Moving](moving.md#from-another-kumaos-computer) lists the desktop's folders. This also
-  includes the portal permission store, which remembers your answers when
-  apps ask for things like your location.
+- **App and desktop settings,** including the desktop's own settings in `~/.config/kuma-shell` and its apps' folders beside it, and dconf and GSettings. [Moving](moving.md#from-another-kumaos-computer) lists the desktop's folders. This also includes the portal permission store, which remembers your answers when apps ask for things like your location.
 - **Bluetooth and other device pairings.**
 - **Services that you turned on just for yourself,** with
   `systemd --user`. `[services]` only controls services for the whole

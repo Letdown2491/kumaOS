@@ -226,7 +226,7 @@ month old.</p>
 <pre tabindex="0">kuma rollback --yes</pre>
 <p>This changes the system, not your personal files. Run the same command
 again to switch back to the newer system.</p>
-<p>Your desktop’s settings stay too. From kumaOS 45.15.0, an older desktop keeps settings it doesn’t know, so they’re still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has.</p>
+<p>Your desktop’s settings stay too. Going back to 45.12.0 or later keeps settings the older desktop doesn’t know, so they’re still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has, and going back to 45.11.0 or older also drops the settings it doesn’t know. If you change a list in the older version, such as the widgets on one side of the bar, anything in it that version didn’t know is lost.</p>
 <p>Don’t use this just to cancel an update that’s waiting for a restart. It
 cancels the update, but your next restart also starts the previous
 system, not the one you’re using now.</p>
@@ -303,7 +303,7 @@ kuma commands. For fish, turn it on in the current terminal with:</p>
 <tr><td>Kuma Health</td><td><code>kuma doctor</code></td><td>checks your computer for problems</td></tr>
 <tr><td>Kuma Build</td><td><code>kuma build</code></td><td>builds a new system from your file</td></tr>
 <tr><td>Kuma Rollback</td><td><code>kuma rollback</code></td><td>shows what going back to the previous system would do</td></tr>
-<tr><td>Kuma Snapshots</td><td><code>kuma snapshot</code></td><td>lists your snapshots</td></tr>
+<tr><td>Kuma Snapshots</td><td><code>kuma snapshot</code></td><td>lists your snapshots; <code>kuma snapshot --restore</code> gets a file back</td></tr>
 </tbody></table></div>
 <p>Kuma Capture and Kuma Rollback only show what would happen. To go ahead, run the same command in a terminal with <code>--yes</code>. For updates, use Kuma Updates on the bar.</p>
 </div>

@@ -284,7 +284,7 @@ $ kuma rollback --yes
 This changes the system, not your personal files. Run the same command
 again to switch back to the newer system.
 
-Your desktop's settings stay too. From kumaOS 45.15.0, an older desktop keeps settings it doesn't know, so they're still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has.
+Your desktop's settings stay too. Going back to 45.12.0 or later keeps settings the older desktop doesn't know, so they're still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has, and going back to 45.11.0 or older also drops the settings it doesn't know. If you change a list in the older version, such as the widgets on one side of the bar, anything in it that version didn't know is lost.
 
 Don't use this just to cancel an update that's waiting for a restart. It
 cancels the update, but your next restart also starts the previous
@@ -421,6 +421,6 @@ Press `Super + D` and type `kuma`. Each entry opens a terminal and runs one kuma
 | Kuma Health | `kuma doctor` | checks your computer for problems |
 | Kuma Build | `kuma build` | builds a new system from your file |
 | Kuma Rollback | `kuma rollback` | shows what going back to the previous system would do |
-| Kuma Snapshots | `kuma snapshot` | lists your snapshots |
+| Kuma Snapshots | `kuma snapshot` | lists your snapshots; `kuma snapshot --restore` gets a file back |
 
 Kuma Capture and Kuma Rollback only show what would happen. To go ahead, run the same command in a terminal with `--yes`. For updates, use Kuma Updates on the bar.

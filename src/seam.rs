@@ -61,10 +61,10 @@ pub(crate) struct Entry {
 ///
 /// **Nothing here writes the declaration without asking.** `capture` is
 /// the one entry whose verb can write, and without `--yes` it only
-/// previews; the rest read, or change machine state that a person can see
-/// change. An
-/// entry is one click with no diff in front of it, which is the same
-/// reason the menu had this rule.
+/// previews. Rollback previews the same way, doctor and snapshot only
+/// read, and build writes an image, never the declaration. An entry is
+/// one click with no diff in front of it, which is the same reason the
+/// menu had this rule.
 pub(crate) const ENTRIES: &[Entry] = &[
     Entry {
         id: "kuma-edit",
@@ -72,7 +72,16 @@ pub(crate) const ENTRIES: &[Entry] = &[
         comment: "Edit kuma.toml, the file your system is built from",
         icon: "text-editor-symbolic",
         argv: &["edit"],
-        keywords: &["kuma", "setup", "edit", "kuma.toml", "config", "declaration", "system"],
+        keywords: &[
+            "kuma",
+            "setup",
+            "edit",
+            "kuma.toml",
+            "toml",
+            "config",
+            "declaration",
+            "system",
+        ],
     },
     Entry {
         id: "kuma-proposals",
@@ -112,7 +121,8 @@ pub(crate) const ENTRIES: &[Entry] = &[
     Entry {
         id: "kuma-snapshots",
         name: "Kuma Snapshots",
-        comment: "List the snapshots of your home folder, and get files back from them",
+        comment:
+            "List the snapshots of your home folder. kuma snapshot --restore gets a file back.",
         icon: "drive-harddisk-symbolic",
         argv: &["snapshot"],
         keywords: &["kuma", "snapshot", "restore", "backup", "files", "btrfs"],
@@ -232,7 +242,7 @@ mod tests {
             ("capture", "prints the proposal; --yes is the only writer and is not passed"),
             ("doctor", "read-only"),
             ("build", "writes an image, never the declaration"),
-            ("rollback", "changes the boot order, never the declaration"),
+            ("rollback", "prints what going back would do; --yes is not passed"),
             ("snapshot", "lists; restoring a path is asked for on the command line"),
         ];
         for entry in ENTRIES {
