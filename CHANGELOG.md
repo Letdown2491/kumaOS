@@ -14,7 +14,7 @@
 ### Changed
 
 - **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
-- **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings ([#136](https://github.com/Letdown2491/kumaOS/issues/136)).
+- **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings ([#136](https://github.com/Letdown2491/kumaOS/issues/136)). The newer faster-hex needs Rust 1.95, so building kuma from source now needs Rust 1.95 or newer, up from 1.89.
 
 ## v45.15.0 (2026-12-14)
 
