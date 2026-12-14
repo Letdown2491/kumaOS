@@ -143,7 +143,7 @@ The files in `.github/workflows/` are the full reference:
 - **`rolling.yml`** tests making a release each time something other
   than a Markdown file, the license or `site/` changes on `main`. It
   doesn't publish anything.
-- **`site.yml`** checks the website in `site/` for broken links, missing images, private names, and anything loaded from another site. Pull requests are never published. Changes on `main` are published to getkumaos.com only if the repository variable `PUBLISH_SITE` is `true`, and only once every file the site links to in our releases can be downloaded. A new version's site waits for its release page, and publishes when `release.yml` or `publish.yml` finishes. To check it yourself, run `python3 -I scripts/check-site.py site`. This doesn't check for private names, so look for those before you push.
+- **`site.yml`** checks the website in `site/` for broken links, missing images, private names, and anything loaded from another site. Pull requests are never published. Changes on `main` are published to getkumaos.com only if the repository variable `PUBLISH_SITE` is `true`, and only once every file the site links to in our releases can be downloaded. A new version's site waits for its release page, and publishes when that page goes up, which starts `site.yml` on `main`. To check it yourself, run `python3 -I scripts/check-site.py site`. This doesn't check for private names, so look for those before you push.
 - **`release.yml`** makes the release files.
 - **`publish-tag.yml`** and **`publish.yml`** build, test and publish
   the niri image for each version tag.

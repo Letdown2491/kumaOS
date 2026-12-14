@@ -11,6 +11,11 @@ description: >-
 # by then. So whichever is second finds the other half there, whatever
 # the order, and a publish started by hand finishes the release too.
 #
+# Publishing the page also starts site.yml on main, whose download links
+# only work from then on. A run started by another workflow's token may
+# not set off site.yml's workflow_run, so this starts it directly, the
+# way publish-tag.yml starts publish.yml.
+#
 # A half that is not there yet is a notice. A question that could not be
 # asked is a failure, because the page must not stay hidden in silence.
 # Run the failed job again.
@@ -21,8 +26,9 @@ inputs:
     required: true
   token:
     description: >-
-      A token with `contents: write`. Without it a draft cannot be seen,
-      which looks the same as no release.
+      A token with `contents: write`, and `actions: write` to start
+      site.yml. Without contents a draft cannot be seen, which looks the
+      same as no release.
     required: true
 
 runs:
@@ -59,8 +65,16 @@ runs:
           echo "::error::cannot read the $tag release: $release"
           exit 1
         fi
+        # Running the job again after the website failed to start starts
+        # it again: publishing the same site twice changes nothing.
+        start_site() {
+          gh workflow run site.yml --ref main
+          echo "started site.yml on main"
+        }
+
         if [ "$(jq -r .isDraft <<<"$release")" = false ]; then
           echo "$tag is already published"
+          start_site
           exit 0
         fi
 
@@ -85,3 +99,4 @@ runs:
 
         gh release edit "$tag" --draft=false
         echo "published $tag"
+        start_site

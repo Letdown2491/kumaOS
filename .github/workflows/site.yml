@@ -6,9 +6,10 @@ name: site
 #
 # A release puts its website on main first, and its downloads only exist
 # once its release page is published. So nothing is published while a
-# download the site links to is missing, and this runs again when either
-# workflow that can publish that page ends. It asks whatever way they
-# ended: the page can be out when a later step failed.
+# download the site links to is missing. The publish-release action
+# starts this on main when it publishes the page. As a backup, this also
+# runs when either workflow that can publish that page ends, whatever way
+# it ended: the page can be out when a later step failed.
 on:
   push:
     branches:

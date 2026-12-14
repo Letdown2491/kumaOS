@@ -1935,6 +1935,17 @@ pub(crate) mod tests {
             assert!(other.lines().any(|l| l == format!("name: {name}")), "{name}.yml's name");
             assert!(other.contains("uses: ./.github/actions/publish-release\n"), "{name}");
         }
+
+        // A run another workflow started may not set off workflow_run, so
+        // publishing the page starts the website directly, and both jobs
+        // that publish it may.
+        let action = workflow("actions/publish-release/action.yml");
+        assert_eq!(action.matches("gh workflow run site.yml --ref main\n").count(), 1);
+        assert_eq!(action.matches("start_site\n").count(), 2, "published, and already published");
+        for name in ["release", "publish"] {
+            let other = workflow(&format!("workflows/{name}.yml"));
+            assert!(workflow_job(&other, "release").contains("actions: write\n"), "{name}");
+        }
     }
 
     /// With FFmpeg built in, kuma-files never gets the image's updates.
