@@ -6053,6 +6053,23 @@ const VM_SSH_OPTS: &[&str] = &[
     "LogLevel=ERROR",
 ];
 
+/// The script that loads the streamed image into the VM's root podman.
+/// It holds no single quote, so it can travel inside one.
+const VM_REMOTE_LOAD: &str = r##"f=$(mktemp); printf "#!/bin/sh\necho kuma\n" > "$f"; chmod 700 "$f"; SUDO_ASKPASS="$f" sudo -A podman load; rc=$?; rm -f "$f"; exit $rc"##;
+
+/// The pipe that streams an image into the VM. The guest runs the
+/// account's own shell, which is fish on the published example, so the
+/// script goes to `sh -c` there: fish refused `f=$(mktemp)`, and `kuma
+/// vm --apply` failed on every fish image. `'\''` closes the local
+/// quote, adds a quote, and reopens it, so ssh is handed
+/// `sh -c '<script>'`.
+fn vm_load_command(tag: &str, ssh_opts: &str) -> String {
+    format!(
+        r"podman save {} | ssh -p 2222 {ssh_opts} kuma@localhost 'sh -c '\''{VM_REMOTE_LOAD}'\'''",
+        shell_quote(tag)
+    )
+}
+
 /// The dev-loop update: stream the built image into the running VM and
 /// `bootc switch` inside it. Unlike a disk rebuild this keeps /var —
 /// flatpaks, brew, homes — and exercises the real update path (staged
@@ -6074,15 +6091,7 @@ fn vm_apply(tag: &str) -> Result<()> {
     // The password must arrive out-of-band (askpass): `echo kuma | sudo -S`
     // would make the password pipe podman's stdin and starve it of the
     // image stream coming over ssh.
-    let remote_load = r##"f=$(mktemp); printf "#!/bin/sh\necho kuma\n" > "$f"; chmod 700 "$f"; SUDO_ASKPASS="$f" sudo -A podman load; rc=$?; rm -f "$f"; exit $rc"##;
-    run_host(&[
-        "sh",
-        "-c",
-        &format!(
-            "podman save {} | ssh -p 2222 {ssh_opts} kuma@localhost '{remote_load}'",
-            shell_quote(tag)
-        ),
-    ])?;
+    run_host(&["sh", "-c", &vm_load_command(tag, &ssh_opts)])?;
 
     println!("Setting the virtual machine to start the new system...");
     let mut switch = vec!["ssh", "-p", "2222"];
@@ -7542,6 +7551,22 @@ mod tests {
                    window-rule {\n    match app-id=\"^kuma-term$\"\n    draw-border-with-background false\n}\n";
         assert!(!has_switcher_blocks(old));
         assert!(!has_switcher_blocks(""));
+    }
+
+    /// The load runs under sh in the guest whatever its login shell is:
+    /// the local sh unquotes the command, and ssh hands the guest
+    /// `sh -c '<script>'`.
+    #[test]
+    fn the_vm_load_runs_under_sh_in_the_guest() {
+        assert!(!VM_REMOTE_LOAD.contains('\''));
+        let command = vm_load_command("localhost/kuma:latest", "");
+        let remote = command.split("kuma@localhost ").nth(1).unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf %s {remote}")])
+            .output()
+            .unwrap();
+        let handed = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(handed, format!("sh -c '{VM_REMOTE_LOAD}'"));
     }
 
     #[test]
