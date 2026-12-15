@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **`kuma rollback` says what going back past named workspaces needs.** kumaUI 0.19.0 keeps the workspace names you give from the bar in `~/.config/niri/local.kdl`, and the desktop in kumaOS 45.15.0 or older can't read them. When that file has any, rollback explains how to remove them before restarting.
 - **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
 - **nostr moves from 0.45.10 to 0.45.11.** It accepts a newer faster-hex, so the build no longer includes heapless 0.8.0, and `cargo audit` stops reporting its nine warnings ([#136](https://github.com/Letdown2491/kumaOS/issues/136)). The newer faster-hex needs Rust 1.95, so building kuma from source now needs Rust 1.95 or newer, up from 1.89.
 

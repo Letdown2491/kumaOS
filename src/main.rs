@@ -3430,17 +3430,42 @@ fn rollback(yes: bool, json: bool) -> Result<()> {
 /// shell writes them back at its next start.
 const SWITCHER_ROLLBACK_NOTE: &str = "If the system you're going back to is kumaOS 45.12.0 or older, remove two blocks from ~/.config/niri/local.kdl before you restart: recent-windows, and the binds block that runs \"kuma-shell\" \"msg\" \"switcher\". Its desktop can't read them, so it would stop saving display settings and Alt+Tab would do nothing. A newer desktop adds them back by itself.";
 
-/// Prints the note above, if it applies, on both of rollback's paths.
+/// What going back past kumaUI 0.19.0 needs by hand. That shell keeps
+/// the names given to workspaces from the bar as `workspace` blocks in
+/// niri's local.kdl, and an older one refuses the file the same way.
+/// Unlike the switcher's keys, no shell writes these back: they are the
+/// person's own names, so the note says they go.
+const WORKSPACE_ROLLBACK_NOTE: &str = "If the system you're going back to is kumaOS 45.15.0 or older, remove the workspace blocks from ~/.config/niri/local.kdl before you restart. They hold the names you gave workspaces from the bar, and its desktop can't read them, so it would stop saving display settings. You can name the workspaces again after a later update.";
+
+/// Prints the notes above that apply, on both of rollback's paths.
 fn note_switcher_rollback() {
-    if let Some(text) = switcher_rollback_note() {
+    for text in rollback_notes() {
         note(&format!("\n{text}"));
     }
 }
 
-fn switcher_rollback_note() -> Option<&'static str> {
-    let home = std::env::var_os("HOME")?;
-    let text = std::fs::read_to_string(Path::new(&home).join(".config/niri/local.kdl")).ok()?;
-    has_switcher_blocks(&text).then_some(SWITCHER_ROLLBACK_NOTE)
+fn rollback_notes() -> Vec<&'static str> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let path = Path::new(&home).join(".config/niri/local.kdl");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    if has_switcher_blocks(&text) {
+        notes.push(SWITCHER_ROLLBACK_NOTE);
+    }
+    if has_workspace_blocks(&text) {
+        notes.push(WORKSPACE_ROLLBACK_NOTE);
+    }
+    notes
+}
+
+/// Whether a local.kdl carries the `workspace` blocks kuma-shell writes
+/// from kumaUI 0.19.0 on, one per workspace named from the bar.
+fn has_workspace_blocks(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("workspace \""))
 }
 
 /// Whether a local.kdl carries the switcher blocks kuma-shell writes
@@ -7517,6 +7542,17 @@ mod tests {
                    window-rule {\n    match app-id=\"^kuma-term$\"\n    draw-border-with-background false\n}\n";
         assert!(!has_switcher_blocks(old));
         assert!(!has_switcher_blocks(""));
+    }
+
+    #[test]
+    fn the_workspace_blocks_are_found() {
+        // kumaUI 0.19.0's store, as its own test writes it
+        let named = "output \"eDP-1\" {\n    scale 1\n}\n\
+                     workspace \"Inbox\" {\n    open-on-output \"eDP-1\"\n}\n";
+        assert!(has_workspace_blocks(named));
+        assert!(!has_workspace_blocks("output \"eDP-1\" {\n    scale 1\n}\n"));
+        // A bind or a rule that only mentions a workspace isn't one.
+        assert!(!has_workspace_blocks("binds {\n    Mod+1 { focus-workspace \"Inbox\"; }\n}\n"));
     }
 
     #[test]
