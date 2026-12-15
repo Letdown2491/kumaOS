@@ -4066,11 +4066,10 @@ fn build_disk(tag: &str, output: &Path) -> Result<PathBuf> {
     }
     // Sparse, so the host pays nothing up front — the same deal the bib
     // qcow2 had. Scratch until the install is done, so half a disk is
-    // never booted. 20 GiB is the headroom bib's [customizations.filesystem]
-    // named: image updates transiently need a few GB in the guest, and
-    // the root takes what the disk has left over.
+    // never booted. The size is VM_DISK_BYTES, and the root takes what the
+    // disk has left over.
     let raw = output.join("disk.raw");
-    let raw_bytes = 20 * 1024 * 1024 * 1024;
+    let raw_bytes = VM_DISK_BYTES;
     let layout = partition::plan(raw_bytes, false, &partition::Sizes::DEFAULT)?;
     std::fs::File::create(&raw)
         .with_context(|| format!("cannot create {}", raw.display()))?
@@ -6053,6 +6052,14 @@ const VM_SSH_OPTS: &[&str] = &[
     "LogLevel=ERROR",
 ];
 
+/// How big `kuma vm` makes its disk. It is sparse, so the host only pays
+/// for what the guest writes. `kuma vm --apply` needs room for about two
+/// copies of the image at once, because `podman load` keeps a temporary
+/// copy in /var/tmp while it writes the layers: the 20 GiB disks made
+/// before 45.16.0 had 6.6 GB free and could not take a 4.5 GB image
+/// (#178).
+const VM_DISK_BYTES: u64 = 40 * 1024 * 1024 * 1024;
+
 /// The script that loads the streamed image into the VM's root podman.
 /// It holds no single quote, so it can travel inside one.
 const VM_REMOTE_LOAD: &str = r##"f=$(mktemp); printf "#!/bin/sh\necho kuma\n" > "$f"; chmod 700 "$f"; SUDO_ASKPASS="$f" sudo -A podman load; rc=$?; rm -f "$f"; exit $rc"##;
@@ -6091,7 +6098,11 @@ fn vm_apply(tag: &str) -> Result<()> {
     // The password must arrive out-of-band (askpass): `echo kuma | sudo -S`
     // would make the password pipe podman's stdin and starve it of the
     // image stream coming over ssh.
-    run_host(&["sh", "-c", &vm_load_command(tag, &ssh_opts)])?;
+    run_host(&["sh", "-c", &vm_load_command(tag, &ssh_opts)]).context(
+        "can't copy the system into the virtual machine. If it ran out of space, \
+         its disk may be one of the 20 GB disks kuma made before 45.16.0: \
+         `kuma vm --rebuild` makes a 40 GB one, and replaces everything on it",
+    )?;
 
     println!("Setting the virtual machine to start the new system...");
     let mut switch = vec!["ssh", "-p", "2222"];

@@ -147,7 +147,7 @@ This keeps its files and apps. To start with a new disk instead, close
 the virtual machine and run `kuma vm --rebuild`. **That erases everything
 in it.**
 
-The disk is in `vm/raw/disk.raw`. It can hold 20 GB but only takes up
+The disk is in `vm/raw/disk.raw`. It can hold 40 GB but only takes up
 what it uses. If you copy it, use `cp --sparse=always` so the copy stays
 small.
 

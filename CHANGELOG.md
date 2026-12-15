@@ -24,6 +24,11 @@ The installer asks for your web browser, language and typing languages, you can 
 - **Flatpak apps can come from other stores too.** Name a store and its address in the new `[packages.flatpak_remotes]`, an OCI registry or a signed `.flatpakrepo` file, and list its apps in `flatpak` as `name:app.id`. Stores are built into the system like Flathub, so a new one arrives with the next update, which asks for your password, and its apps install after that. The build stops unless Flatpak reads a `.flatpakrepo` file as signed and served over HTTPS, and apps from an OCI registry take their runtimes from Flathub. `kuma edit flatpak add` checks names against each store's list, and `kuma doctor` checks that every store is set up ([#115](https://github.com/Letdown2491/kumaOS/issues/115)).
 - **`kuma doctor` and `kuma update --check` say when an update is waiting** to build in a setting from your `kuma.toml`, such as a language, input methods or a Flatpak store, and `kuma update --check --json` lists them in `waiting`.
 
+### Fixed
+
+- **`kuma vm --apply` works on images whose account uses fish,** such as the published example. It failed before copying anything, because fish couldn't run its copy script.
+- **`kuma vm` makes a 40 GB disk, so `kuma vm --apply` has room to copy a new system into it.** The 20 GB disk had too little free space for a current image. The disk only takes up what it uses, and a disk made by an older kuma needs `kuma vm --rebuild` to grow ([#178](https://github.com/Letdown2491/kumaOS/issues/178)).
+
 ## v45.15.0 (2026-12-14)
 
 kumaUI 0.18.0 keeps your desktop's settings safe when you update or go back. kuma's entries in the app menu get plain names, and the guides say where your settings live.
