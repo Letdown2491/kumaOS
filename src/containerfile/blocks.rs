@@ -5605,18 +5605,96 @@ pub(super) fn hostname(e: &mut Emitter<'_>) {
     e.copy(&file, "/etc/hostname");
 }
 
-fn locale(e: &mut Emitter<'_>) {
-    let config = e.config;
-    let Some(locale) = &config.system.locale else {
+/// The language a declaration gets: its own `locale`, or US English on
+/// a desktop, whose packages carry English's locale data. Without a
+/// desktop there is none, and C.UTF-8 stands.
+pub(crate) fn effective_locale(config: &Config) -> Option<String> {
+    config
+        .system
+        .locale
+        .clone()
+        .or_else(|| (config.system.desktop == Desktop::Niri).then(|| DEFAULT_LOCALE.to_string()))
+}
+
+pub(crate) const DEFAULT_LOCALE: &str = "en_US.UTF-8";
+
+/// The image's language, kept where [`LOCALE_SCRIPT`] reads it.
+pub(crate) const LOCALE_WANTED: &str = "/usr/share/kuma/locale.conf";
+pub(crate) const LOCALE_SCRIPT_PATH: &str = "/usr/libexec/kuma-locale";
+pub(crate) const LOCALE_UNIT: &str = "kuma-locale.service";
+
+/// Gives the computer the image's language while /etc/locale.conf is
+/// one nobody chose. An update can't do it alone: an image without a
+/// language ships no /etc/locale.conf, so systemd copies its fallback
+/// in at the first boot, and an update keeps a file the computer added
+/// over the one a newer image brings. Without this, a language picked
+/// in the installer was built in by its update and never used.
+///
+/// A file is nobody's choice when it's missing, still systemd's
+/// fallback, or the one this wrote last time. One set with `localectl`
+/// or by hand is none of those, so it stays.
+pub(crate) const LOCALE_SCRIPT: &str = r#"#!/usr/bin/bash
+set -euo pipefail
+want=${KUMA_LOCALE_WANTED:-/usr/share/kuma/locale.conf}
+conf=${KUMA_LOCALE_CONF:-/etc/locale.conf}
+fallback=${KUMA_LOCALE_FALLBACK:-/usr/share/factory/etc/locale.conf}
+record=${KUMA_LOCALE_RECORD:-/var/lib/kuma/locale.conf}
+[ -f "$want" ] || exit 0
+if [ -e "$conf" ] && ! cmp -s "$conf" "$fallback" && ! cmp -s "$conf" "$record"; then
+    exit 0
+fi
+if ! cmp -s "$conf" "$want"; then
+    if [ -e "$conf" ]; then
+        # In place, so the file keeps its SELinux label.
+        cat "$want" > "$conf"
+    else
+        install -m 644 "$want" "$conf"
+        restorecon "$conf" 2>/dev/null || true
+    fi
+fi
+mkdir -p "$(dirname "$record")"
+cp "$want" "$record"
+"#;
+
+pub(crate) const LOCALE_SERVICE: &str = r#"[Unit]
+Description=Use the language the image declares
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=systemd-user-sessions.service greetd.service sysinit.target
+ConditionPathExists=/usr/share/kuma/locale.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kuma-locale
+
+[Install]
+WantedBy=sysinit.target
+"#;
+
+pub(crate) fn locale(e: &mut Emitter<'_>) {
+    let Some(locale) = effective_locale(e.config) else {
         return;
     };
+    let wanted = e.stage("locale.conf", format!("LANG={locale}\n"));
+    let script = e.stage("kuma-locale", LOCALE_SCRIPT);
+    let unit = e.stage(LOCALE_UNIT, LOCALE_SERVICE);
     // The langpack makes the locale actually exist; without it glibc
     // silently falls back and every app renders C.UTF-8.
-    if let Some(lang) = langpack(locale) {
+    if let Some(lang) = langpack(&locale) {
         e.raw("\n");
         e.raw(&dnf_install(&format!("glibc-langpack-{lang}")));
     }
-    e.raw(&format!("RUN echo 'LANG={locale}' > /etc/locale.conf\n"));
+    // A declared language is the image's own /etc/locale.conf, which
+    // doctor watches. The default isn't: the boot step writes it, so a
+    // language set later with localectl stays the person's and isn't
+    // drift. Either way the wanted copy is there for the boot step.
+    if e.config.system.locale.is_some() {
+        e.raw(&format!("RUN echo 'LANG={locale}' > /etc/locale.conf\n"));
+    }
+    e.copy(&wanted, LOCALE_WANTED);
+    e.copy_exec(&script, LOCALE_SCRIPT_PATH);
+    e.copy(&unit, &format!("/usr/lib/systemd/system/{LOCALE_UNIT}"));
+    e.enable(&[LOCALE_UNIT]);
 }
 
 /// Fcitx 5, started with the desktop. Fedora's fcitx5 ships no
@@ -6575,7 +6653,14 @@ pub(super) static BLOCKS: &[Block] = &[
     },
     Block { name: "system-shell", emit: system_shell, units: &[] },
     Block { name: "hostname", emit: hostname, units: &[] },
-    Block { name: "locale", emit: locale, units: &[] },
+    Block {
+        name: "locale",
+        emit: locale,
+        units: &[(
+            "kuma-locale.service",
+            Live::Runs("the media's /etc/locale.conf comes from the image, so it finds nothing to change"),
+        )],
+    },
     Block {
         name: "input-methods",
         emit: input_methods,

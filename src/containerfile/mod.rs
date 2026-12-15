@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 // the second is read only by this file's own tests.
 pub(crate) use blocks::regenerate_initramfs_run;
 pub(crate) use blocks::remote_file;
+pub(crate) use blocks::{effective_locale, DEFAULT_LOCALE};
 #[cfg(test)]
 pub(crate) use blocks::{
     registries_d, signature_policy, COSIGN_PUB, KUMA_LAUNCH, NETWORK_CONNECTIONS, USER_SYNC_SCRIPT,
@@ -4830,6 +4831,85 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         let out = generate(&config("schema_version = 1\n[system]\nlocale = \"C.UTF-8\"\n"));
         assert!(!out.contains("glibc-langpack"));
         assert!(out.contains("LANG=C.UTF-8"));
+    }
+
+    /// A desktop speaks US English unless kuma.toml names a language,
+    /// and the default is the boot step's to write, not the image's
+    /// /etc/locale.conf. Without a desktop there's no English locale
+    /// data, so C.UTF-8 stands and nothing is added.
+    #[test]
+    fn a_desktop_speaks_us_english_by_default() {
+        let bare = "schema_version = 1\n[system]\ndesktop = \"niri\"\n";
+        let out = generate(&config(bare));
+        assert!(out.contains("COPY locale.conf /usr/share/kuma/locale.conf"), "{out}");
+        assert!(out.contains("kuma-locale.service"));
+        assert!(!out.contains("> /etc/locale.conf"));
+        let dir = tempfile::tempdir().unwrap();
+        context(bare, dir.path());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("locale.conf")).unwrap(),
+            "LANG=en_US.UTF-8\n"
+        );
+        // The installer's first language is this default, so pressing
+        // Enter on the published image writes nothing.
+        assert_eq!(crate::install::LANGUAGES[0].0, DEFAULT_LOCALE);
+        let headless = generate(&config("schema_version = 1\n"));
+        assert!(!headless.contains("kuma-locale") && !headless.contains("locale.conf"));
+        // A declared language is the image's own file as well.
+        let german = generate(&config(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\nlocale = \"de_DE.UTF-8\"\n",
+        ));
+        assert!(german.contains("RUN echo 'LANG=de_DE.UTF-8' > /etc/locale.conf"));
+        assert!(german.contains("COPY locale.conf /usr/share/kuma/locale.conf"));
+    }
+
+    /// The boot step, run for real: it writes the image's language over a
+    /// file nobody chose (missing, systemd's fallback, or its own last
+    /// copy) and leaves one somebody set alone. This is how a language
+    /// picked in the installer reaches a computer whose first image had
+    /// none, since an update keeps the fallback file the computer added.
+    #[test]
+    fn the_language_reaches_a_computer_that_never_chose_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("script"), blocks::LOCALE_SCRIPT).unwrap();
+        std::fs::write(at("fallback"), "# This is the fallback locale configuration provided by systemd.\n\nLANG=\"C.UTF-8\"\n").unwrap();
+        let run = |want: &str| {
+            std::fs::write(at("want"), want).unwrap();
+            let ran = std::process::Command::new("bash")
+                .arg(at("script"))
+                .env("KUMA_LOCALE_WANTED", at("want"))
+                .env("KUMA_LOCALE_CONF", at("conf"))
+                .env("KUMA_LOCALE_FALLBACK", at("fallback"))
+                .env("KUMA_LOCALE_RECORD", at("state/locale.conf"))
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+            std::fs::read_to_string(at("conf")).unwrap_or_default()
+        };
+        // Missing: written.
+        assert_eq!(run("LANG=en_US.UTF-8\n"), "LANG=en_US.UTF-8\n");
+        // Its own copy, and the image now asks for German: written.
+        assert_eq!(run("LANG=de_DE.UTF-8\n"), "LANG=de_DE.UTF-8\n");
+        // systemd's fallback, left by the first boot: written.
+        std::fs::copy(at("fallback"), at("conf")).unwrap();
+        assert_eq!(run("LANG=de_DE.UTF-8\n"), "LANG=de_DE.UTF-8\n");
+        // Somebody set French with localectl: it stays.
+        std::fs::write(at("conf"), "LANG=fr_FR.UTF-8\n").unwrap();
+        assert_eq!(run("LANG=de_DE.UTF-8\n"), "LANG=fr_FR.UTF-8\n");
+        // No language in the image: nothing to do.
+        std::fs::remove_file(at("want")).unwrap();
+        let ran = std::process::Command::new("bash")
+            .arg(at("script"))
+            .env("KUMA_LOCALE_WANTED", at("want"))
+            .env("KUMA_LOCALE_CONF", at("conf"))
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        // The unit only runs where the image has a language, before
+        // anyone can sign in.
+        assert!(blocks::LOCALE_SERVICE.contains("ConditionPathExists=/usr/share/kuma/locale.conf\n"));
+        assert!(blocks::LOCALE_SERVICE.contains("Before=systemd-user-sessions.service greetd.service"));
     }
 
     #[test]

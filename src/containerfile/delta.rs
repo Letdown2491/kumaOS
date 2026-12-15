@@ -135,7 +135,11 @@ impl Baked {
             desktop: system.desktop,
             firmware: system.firmware.clone(),
             shell: system.shell.clone(),
-            locale: system.locale.clone(),
+            // What the release really carries: from 45.16.0 a desktop
+            // release without a `locale` has the default one built in.
+            locale: system.locale.clone().or_else(|| {
+                (system.desktop == Desktop::Niri).then(|| blocks::DEFAULT_LOCALE.to_string())
+            }),
             timezone: system.timezone.clone(),
             hostname: system.hostname.clone(),
             ca_certificates: system.ca_certificates.clone(),
@@ -459,18 +463,21 @@ pub(crate) fn compile(
             e.raw(&format!("RUN test -x /usr/bin/{shell}\n"));
         }
     }
-    if declared.system.locale != baked.locale {
-        match &declared.system.locale {
-            Some(locale) => {
-                if let Some(lang) = super::langpack(locale) {
-                    e.raw(&dnf_install(&format!("glibc-langpack-{lang}")));
-                }
-                e.raw(&format!("RUN echo 'LANG={locale}' > /etc/locale.conf\n"));
+    // Compared as the language each one gets, so leaving `locale` out
+    // and naming the desktop's default build the same thing.
+    let declared_locale = blocks::effective_locale(declared);
+    if declared_locale != baked.locale {
+        match &declared_locale {
+            Some(_) => {
+                enter(&mut e, "locale");
+                blocks::locale(&mut e);
             }
-            // The release's example pinned a locale and the declaration
-            // does not: take the file back and the base default
-            // (C.UTF-8) stands again.
-            None => e.raw("RUN rm -f /etc/locale.conf\n"),
+            // The release has a language and the declaration none (no
+            // desktop): take the files back and C.UTF-8 stands again.
+            None => e.raw(&format!(
+                "RUN rm -f /etc/locale.conf {}\n",
+                blocks::LOCALE_WANTED
+            )),
         }
     }
 
@@ -959,6 +966,21 @@ mod tests {
 
     fn compile_ok(declared_toml: &str, base: &str) -> emit::Plan {
         compile(declared_toml, base, &release(), units()).unwrap()
+    }
+
+    /// The release already speaks the desktop's default, so leaving
+    /// `locale` out, or naming US English, builds nothing, and another
+    /// language brings its file and the wanted copy the boot step reads.
+    #[test]
+    fn a_language_comes_with_the_upgrade() {
+        let plan = compile_ok(BASE, BASE);
+        assert!(!plan.text.contains("locale.conf"), "{}", plan.text);
+        let named = BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"en_US.UTF-8\"\n");
+        assert!(!compile_ok(&named, BASE).text.contains("locale.conf"));
+        let german = BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"de_DE.UTF-8\"\n");
+        let plan = compile_ok(&german, BASE);
+        assert!(plan.text.contains("RUN echo 'LANG=de_DE.UTF-8' > /etc/locale.conf"));
+        assert!(plan.text.contains("COPY locale.conf /usr/share/kuma/locale.conf"));
     }
 
     #[test]

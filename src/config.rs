@@ -441,9 +441,10 @@ pub struct System {
     /// /etc/hostname "kuma" as the merge default when unset.
     #[serde(default)]
     pub hostname: Option<String>,
-    /// System locale, e.g. "en_US.UTF-8". Installs the matching glibc
-    /// langpack and sets /etc/locale.conf. Unset keeps the base default
-    /// (C.UTF-8).
+    /// System locale, e.g. "de_DE.UTF-8". Installs the matching glibc
+    /// langpack and sets /etc/locale.conf. Unset, a desktop gets
+    /// en_US.UTF-8 from a boot step (see `blocks::LOCALE_SCRIPT`) and
+    /// an image without one keeps the base default, C.UTF-8.
     #[serde(default)]
     pub locale: Option<String>,
     /// The keyboard layout, e.g. "de", "us", "de-latin1" — one value for

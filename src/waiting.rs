@@ -35,8 +35,11 @@ pub struct Waiting {
 /// The settings `declared` asks for that `built` doesn't have.
 pub fn waiting(declared: &Config, built: &Config) -> Vec<Waiting> {
     let mut out = Vec::new();
-    if declared.system.locale != built.system.locale {
-        let words = match &declared.system.locale {
+    // As the language each gets, so leaving `locale` out on a desktop
+    // and naming US English ask for the same thing.
+    let declared_locale = crate::containerfile::effective_locale(declared);
+    if declared_locale != crate::containerfile::effective_locale(built) {
+        let words = match &declared_locale {
             Some(locale) => format!("the language {locale}"),
             None => "the default language".to_string(),
         };
@@ -133,6 +136,19 @@ mod tests {
         assert_eq!(list[0].wants, "de_DE.UTF-8");
         assert_eq!(words(&list), "the language de_DE.UTF-8");
         assert_eq!(to_json(&list)[0]["wants"], "de_DE.UTF-8");
+    }
+
+    /// A desktop speaks US English when kuma.toml leaves `locale` out, so
+    /// naming it, or leaving it out on a file copied from an older image,
+    /// waits for nothing.
+    #[test]
+    fn the_default_language_waits_for_nothing() {
+        let bare = config("schema_version = 1\n[system]\ndesktop = \"niri\"\n");
+        let named = config(
+            "schema_version = 1\n[system]\ndesktop = \"niri\"\nlocale = \"en_US.UTF-8\"\n",
+        );
+        assert!(waiting(&bare, &named).is_empty());
+        assert!(waiting(&named, &bare).is_empty());
     }
 
     #[test]

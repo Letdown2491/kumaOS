@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **The desktop uses US English formats unless your `kuma.toml` names a language.** It used `C.UTF-8` before, so dates and numbers change to US formats, such as 12/15/2026, after this update and a restart. To keep the old formats, run `sudo localectl set-locale LANG=C.UTF-8`, or set `locale = "C.UTF-8"` in `[system]`. A language you set with `localectl` stays as it is.
 - **kumaUI is now 0.19.0.** Kuma Updates lists settings that only an update can add, such as the language you chose when installing, with an Update button. You can type Chinese, Japanese and Korean in kumaUI's apps through Fcitx 5. Koguma formats USB drives and memory cards. On niri, you can name workspaces and give them icons from the bar, and choose the workspace an app opens on. The Nostr Signer panel is redesigned. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v0.19.0
 - **`kuma rollback` says what going back past named workspaces needs.** kumaUI 0.19.0 keeps the workspace names you give from the bar in `~/.config/niri/local.kdl`, and the desktop in kumaOS 45.15.0 or older can't read them. When that file has any, rollback explains how to remove them before restarting.
 - **The image names the tools Koguma formats drives with,** so a change in Fedora's packages can't take one away ([#174](https://github.com/Letdown2491/kumaOS/issues/174)).
