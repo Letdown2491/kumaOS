@@ -276,6 +276,13 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.16.0: December 15, 2026
+
+- Dates and numbers now use US English formats unless you chose a language. To keep the old ones, run `sudo localectl set-locale LANG=C.UTF-8` and restart.
+- The installer asks for your web browser, your language and whether you type Chinese, Japanese or Korean. Your answers go into your own `kuma.toml`, and one update adds the language and typing support. See [Install kumaOS](install.md).
+- Orchard is built in beside Flathub, so its apps show in app stores and you can list them in your file as `orchard-rocks:app.id`.
+- kumaUI is now version 0.19.0. Name workspaces and give them icons from the bar, choose the workspace an app opens on, format USB drives in Koguma, and type through Fcitx 5 in kumaUI's apps. Kuma Updates shows settings waiting for an update.
+
 ## 45.15.0: December 14, 2026
 
 - kuma's entries in the app menu have plain names, such as Kuma Setup and Kuma Health. Type `kuma` in the app menu to find them. Show Drift and Check for Updates are gone, so unpin them if they're on your dock.

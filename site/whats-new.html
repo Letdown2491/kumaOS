@@ -50,6 +50,7 @@
 <div class="wrap">
 <div class="side">
 <nav aria-label="On this page"><strong>On this page</strong>
+<a href="#45160-december-15-2026">45.16.0: December 15, 2026</a>
 <a href="#45150-december-14-2026">45.15.0: December 14, 2026</a>
 <a href="#45140-december-13-2026">45.14.0: December 13, 2026</a>
 <a href="#45130-december-10-2026">45.13.0: December 10, 2026</a>
@@ -65,6 +66,13 @@
 
 </div>
 <div class="text">
+<h2 id="45160-december-15-2026">45.16.0: December 15, 2026</h2>
+<ul>
+<li>Dates and numbers now use US English formats unless you chose a language. To keep the old ones, run <code>sudo localectl set-locale LANG=C.UTF-8</code> and restart.</li>
+<li>The installer asks for your web browser, your language and whether you type Chinese, Japanese or Korean. Your answers go into your own <code>kuma.toml</code>, and one update adds the language and typing support. See <a href="install.html">Install kumaOS</a>.</li>
+<li>Orchard is built in beside Flathub, so its apps show in app stores and you can list them in your file as <code>orchard-rocks:app.id</code>.</li>
+<li>kumaUI is now version 0.19.0. Name workspaces and give them icons from the bar, choose the workspace an app opens on, format USB drives in Koguma, and type through Fcitx 5 in kumaUI’s apps. Kuma Updates shows settings waiting for an update.</li>
+</ul>
 <h2 id="45150-december-14-2026">45.15.0: December 14, 2026</h2>
 <ul>
 <li>kuma’s entries in the app menu have plain names, such as Kuma Setup and Kuma Health. Type <code>kuma</code> in the app menu to find them. Show Drift and Check for Updates are gone, so unpin them if they’re on your dock.</li>
