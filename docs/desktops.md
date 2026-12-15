@@ -57,7 +57,7 @@ There are also separate apps for:
 - **Sound for each app:** Volume Control (`pavucontrol`)
 - **Printers:** Print Settings (`system-config-printer`)
 
-Your desktop settings are in `~/.config/kuma-shell/config.toml`, and kumaUI's apps keep theirs nearby. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) lists them all. Changes you make to your displays are in `~/.config/niri/local.kdl`, along with the app switcher's keys. The desktop rewrites that file, so don't edit it. Put your own niri settings, such as keyboard shortcuts, in `~/.config/niri/user.kdl` instead. niri reads it last, so your settings win over the system's and the desktop's. System updates don't change any of these files.
+Your desktop settings are in `~/.config/kuma-shell/config.toml`, and kumaUI's apps keep theirs nearby. kumaUI's guide to [its settings files](https://github.com/Letdown2491/kumaUI/blob/v0.18.0/docs/file-formats.md) lists them all. Changes you make to your displays are in `~/.config/niri/local.kdl`, along with the app switcher's keys and the names you give workspaces from the bar. The desktop rewrites that file, so don't edit it. Put your own niri settings, such as keyboard shortcuts, in `~/.config/niri/user.kdl` instead. niri reads it last, so your settings win over the system's and the desktop's. System updates don't change any of these files.
 
 If you change a display's mode, scale or rotation, or turn a display off, and can't see the screen anymore, wait 15 seconds. The change is undone unless you keep it.
 
