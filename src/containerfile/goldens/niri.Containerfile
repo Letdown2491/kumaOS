@@ -257,6 +257,10 @@ RUN systemctl enable kuma-user-sync.service
 COPY kuma-sshd-keys.conf /etc/ssh/sshd_config.d/40-kuma-keys.conf
 
 COPY hostname /etc/hostname
+COPY locale.conf /usr/share/kuma/locale.conf
+COPY --chmod=755 kuma-locale /usr/libexec/kuma-locale
+COPY kuma-locale.service /usr/lib/systemd/system/kuma-locale.service
+RUN systemctl enable kuma-locale.service
 
 RUN . /usr/lib/os-release \
     && case "${VERSION_ID}" in \

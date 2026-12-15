@@ -4908,8 +4908,12 @@ for a in \"$@\"; do printf '%s\\n' \"$a\"; done
         assert!(ran.success());
         // The unit only runs where the image has a language, before
         // anyone can sign in.
-        assert!(blocks::LOCALE_SERVICE.contains("ConditionPathExists=/usr/share/kuma/locale.conf\n"));
-        assert!(blocks::LOCALE_SERVICE.contains("Before=systemd-user-sessions.service greetd.service"));
+        assert!(
+            blocks::LOCALE_SERVICE.contains("ConditionPathExists=/usr/share/kuma/locale.conf\n")
+        );
+        assert!(
+            blocks::LOCALE_SERVICE.contains("Before=systemd-user-sessions.service greetd.service")
+        );
     }
 
     #[test]

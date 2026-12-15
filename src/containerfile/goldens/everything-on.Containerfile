@@ -296,6 +296,10 @@ COPY kuma-user-keys.partner /etc/kuma/keys/partner
 COPY kuma-sshd-keys.conf /etc/ssh/sshd_config.d/40-kuma-keys.conf
 
 COPY hostname /etc/hostname
+COPY locale.conf /usr/share/kuma/locale.conf
+COPY --chmod=755 kuma-locale /usr/libexec/kuma-locale
+COPY kuma-locale.service /usr/lib/systemd/system/kuma-locale.service
+RUN systemctl enable kuma-locale.service
 
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 --setopt=install_weak_deps=False fcitx5 fcitx5-gtk fcitx5-mozc

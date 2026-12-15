@@ -5679,8 +5679,9 @@ pub(crate) fn locale(e: &mut Emitter<'_>) {
     let script = e.stage("kuma-locale", LOCALE_SCRIPT);
     let unit = e.stage(LOCALE_UNIT, LOCALE_SERVICE);
     // The langpack makes the locale actually exist; without it glibc
-    // silently falls back and every app renders C.UTF-8.
-    if let Some(lang) = langpack(&locale) {
+    // silently falls back and every app renders C.UTF-8. The default's
+    // comes with the desktop's packages.
+    if let Some(lang) = langpack(&locale).filter(|_| e.config.system.locale.is_some()) {
         e.raw("\n");
         e.raw(&dnf_install(&format!("glibc-langpack-{lang}")));
     }

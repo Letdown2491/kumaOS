@@ -144,9 +144,8 @@ mod tests {
     #[test]
     fn the_default_language_waits_for_nothing() {
         let bare = config("schema_version = 1\n[system]\ndesktop = \"niri\"\n");
-        let named = config(
-            "schema_version = 1\n[system]\ndesktop = \"niri\"\nlocale = \"en_US.UTF-8\"\n",
-        );
+        let named =
+            config("schema_version = 1\n[system]\ndesktop = \"niri\"\nlocale = \"en_US.UTF-8\"\n");
         assert!(waiting(&bare, &named).is_empty());
         assert!(waiting(&named, &bare).is_empty());
     }

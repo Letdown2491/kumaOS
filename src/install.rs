@@ -321,8 +321,9 @@ pub fn image_defaults(baked: Option<&str>) -> ImageDefaults {
         // A desktop image speaks US English unless it says otherwise, and
         // one without a desktop C.UTF-8.
         locale: match config {
-            Some(c) => crate::containerfile::effective_locale(c)
-                .unwrap_or_else(|| "C.UTF-8".to_string()),
+            Some(c) => {
+                crate::containerfile::effective_locale(c).unwrap_or_else(|| "C.UTF-8".to_string())
+            }
             None => crate::containerfile::DEFAULT_LOCALE.to_string(),
         },
         input_methods: config.map(|c| c.system.input_methods.clone()).unwrap_or_default(),

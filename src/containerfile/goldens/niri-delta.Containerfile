@@ -18,9 +18,14 @@ RUN --mount=type=cache,target=/var/cache/libdnf5 \
     && rpm -q bootc
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 fish htop
+
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 glibc-langpack-de
 RUN echo 'LANG=de_DE.UTF-8' > /etc/locale.conf
+COPY locale.conf /usr/share/kuma/locale.conf
+COPY --chmod=755 kuma-locale /usr/libexec/kuma-locale
+COPY kuma-locale.service /usr/lib/systemd/system/kuma-locale.service
+RUN systemctl enable kuma-locale.service
 
 COPY --chmod=600 kuma-user.deltauser /usr/lib/kuma/users.d/deltauser
 RUN test -x /usr/bin/fish

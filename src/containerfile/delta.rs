@@ -465,7 +465,7 @@ pub(crate) fn compile(
     }
     // Compared as the language each one gets, so leaving `locale` out
     // and naming the desktop's default build the same thing.
-    let declared_locale = blocks::effective_locale(declared);
+    let declared_locale = blocks::effective_locale(&declared);
     if declared_locale != baked.locale {
         match &declared_locale {
             Some(_) => {
@@ -474,10 +474,7 @@ pub(crate) fn compile(
             }
             // The release has a language and the declaration none (no
             // desktop): take the files back and C.UTF-8 stands again.
-            None => e.raw(&format!(
-                "RUN rm -f /etc/locale.conf {}\n",
-                blocks::LOCALE_WANTED
-            )),
+            None => e.raw(&format!("RUN rm -f /etc/locale.conf {}\n", blocks::LOCALE_WANTED)),
         }
     }
 
@@ -975,9 +972,11 @@ mod tests {
     fn a_language_comes_with_the_upgrade() {
         let plan = compile_ok(BASE, BASE);
         assert!(!plan.text.contains("locale.conf"), "{}", plan.text);
-        let named = BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"en_US.UTF-8\"\n");
+        let named =
+            BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"en_US.UTF-8\"\n");
         assert!(!compile_ok(&named, BASE).text.contains("locale.conf"));
-        let german = BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"de_DE.UTF-8\"\n");
+        let german =
+            BASE.replace("shell = \"fish\"\n", "shell = \"fish\"\nlocale = \"de_DE.UTF-8\"\n");
         let plan = compile_ok(&german, BASE);
         assert!(plan.text.contains("RUN echo 'LANG=de_DE.UTF-8' > /etc/locale.conf"));
         assert!(plan.text.contains("COPY locale.conf /usr/share/kuma/locale.conf"));
