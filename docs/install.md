@@ -97,7 +97,7 @@ The installer asks you for:
    later with `kuma hibernate`.
 5. **Your username and password,** and a name for the computer.
 6. **Your city or country,** to set the clock.
-7. **Your language.** It also decides how dates and numbers look. English (US) is the suggested answer. For any other, the new computer starts in English, and `kuma doctor` says an update is waiting to add your language. Run `kuma update --yes`, which needs the internet and a few minutes, then restart. kumaOS uses your language from then on.
+7. **Your language.** It also decides how dates and numbers look. English (US) is the suggested answer. For any other, the new computer starts in English, and Kuma Updates on the bar says an update is waiting to add your language. Click its Update button, or run `kuma update --yes`. It needs the internet and a few minutes. Then restart. kumaOS uses your language from then on.
 8. **Whether you type Chinese, Japanese or Korean.** None is the suggested answer. If you pick any, they're added in the same update as your language. See [Typing other languages](desktops.md#typing-other-languages).
 9. **Your web browser:** Zen, Firefox or Chromium. Zen is the suggested answer. You can add others later.
 10. **Your Wi-Fi,** if you're using it. If you keep the connection, the new system can use it on the first start. Its password is saved on the new disk, where only an administrator can read it.

@@ -87,7 +87,7 @@ There are three kinds of packages:
 
 | List | What it's for | When changes take effect |
 |---|---|---|
-| `flatpak` | desktop apps, from Flathub | right away, after `kuma sync` |
+| `flatpak` | desktop apps, from Flathub or another store | right away, after `kuma sync` |
 | `brew` | command line tools, from Homebrew | right away, after `kuma sync` |
 | `rpm` | parts of the system, from Fedora | after you build and restart |
 
@@ -207,7 +207,7 @@ depends on where your current system came from:
 `kuma update --yes` always builds a system on your computer, so it takes
 longer. It uses your `kuma.toml` if you have one.
 
-You can also click **Kuma Updates** on the bar. It shows both kinds of update, with a button for each, and asks for your password before it installs. The rest of this section uses the terminal.
+You can also click **Kuma Updates** on the bar. It shows both kinds of update, with a button for each, and asks for your password before it installs. It also lists settings in your `kuma.toml` that only an update can add, such as the language you chose when installing. The rest of this section uses the terminal.
 
 To see if there's a new version of kumaOS:
 
@@ -279,7 +279,7 @@ $ kuma rollback --yes
 This changes the system, not your personal files. Run the same command
 again to switch back to the newer system.
 
-Your desktop's settings stay too. Going back to 45.12.0 or later keeps settings the older desktop doesn't know, so they're still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has, and going back to 45.11.0 or older also drops the settings it doesn't know. If you change a list in the older version, such as the widgets on one side of the bar, anything in it that version didn't know is lost.
+Your desktop's settings stay too. Going back to 45.12.0 or later keeps settings the older desktop doesn't know, so they're still there when you go forward again. Going back to 45.14.0 or older removes any bar widget only the newer version has, and going back to 45.11.0 or older also drops the settings it doesn't know. Going back to 45.15.0 or older means removing the names you gave workspaces from the bar first, and `kuma rollback` says how. If you change a list in the older version, such as the widgets on one side of the bar, anything in it that version didn't know is lost.
 
 Don't use this just to cancel an update that's waiting for a restart. It
 cancels the update, but your next restart also starts the previous

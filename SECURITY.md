@@ -125,7 +125,7 @@ software. Some of it is always included. The rest depends on your
   release process builds it from source. If you build an image, kuma
   checks that your kumaUI programs say they're the right version. **That
   doesn't prove who made them.**
-- **Orchard**'s Flatpak store is set up beside Flathub, so any app store on the desktop lists its apps too. Nothing comes from it unless you install one of them. It has no signing key, so its apps are only as safe as its server and HTTPS.
+- **Orchard**'s Flatpak store is set up beside Flathub, so any app store on the desktop lists its apps too. Nothing comes from it unless you install one of them. It has no signing key, so its apps are only as safe as its server and HTTPS. Apps from it take their runtimes from Flathub, never from Orchard.
 - **Zen Browser** is on live installers that have a desktop. It comes
   from its GitHub releases, with a set version and checksum. If Zen is in
   your installed system, it comes from Flathub instead.
@@ -141,7 +141,7 @@ anything in this list.
 |---|---|
 | `packages.rpm` | Fedora, or the package sources in your own `base` |
 | `packages.flatpak` | Flathub, and whoever makes each app. An app listed as `orchard-rocks:app.id` comes from Orchard, which has no signing key: you trust its server over HTTPS. |
-| `packages.flatpak_remotes` | whoever runs each store, and whoever makes each app in it. A `.flatpakrepo` store must have a signing key, and Flatpak checks every app against it. An OCI store has none, so you trust its server over HTTPS. A store is built into the system, so it only arrives with an update, which asks for a password, never from the account's own `kuma.toml` on its own. |
+| `packages.flatpak_remotes` | whoever runs each store, and whoever makes each app in it. A `.flatpakrepo` store must have a signing key, and Flatpak checks every app against it. The build has Flatpak itself read the file and stops unless the store checks signatures over HTTPS. An OCI store has none, so you trust its server over HTTPS, and its apps take their runtimes from Flathub. A store is built into the system, so it only arrives with an update, which asks for a password, never from the account's own `kuma.toml` on its own. |
 | `packages.brew` | Homebrew, and whoever makes each tool. Homebrew is downloaded over HTTPS when the computer first starts, without checking a signature. The first account (user ID 1000) owns Homebrew's files and can change its tools, so anyone else who uses them is trusting that account. Terminals run Homebrew when they open, except as root. |
 | `system.base` | whoever publishes that image. Its signature isn't checked unless you've set that up. `kuma.lock` makes later builds use the same image. |
 | `system.ca_certificates` | whoever runs that certificate authority. They could make your computer trust fake versions of secure websites. |

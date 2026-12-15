@@ -107,14 +107,12 @@ phrase.</p>
 <h2 id="pair-an-app">Pair an app</h2>
 <p>Pairing lets an app ask your signer to sign things. You can start from
 either one.</p>
-<p><strong>To start from your computer,</strong> open the signer’s Pair tab, or run:</p>
+<p><strong>To start from your computer,</strong> open the signer’s Apps tab and choose <strong>Copy pairing link</strong> (<strong>Pair another app</strong> first, if you already have apps), or run:</p>
 <pre tabindex="0">kuma-nostr bunker --qr</pre>
 <p>Scan the QR code with the app, or copy the link that starts with
 <code>bunker://</code> into it. Each link works for one app, once. Make a new one
 for each app.</p>
-<p><strong>To start from the app,</strong> copy its link that starts with
-<code>nostrconnect://</code>. Paste it into the Pair tab, or run this. Keep the
-quotes around the link:</p>
+<p><strong>To start from the app,</strong> copy its link that starts with <code>nostrconnect://</code>, then open the signer’s Apps tab, which offers to pair the link you copied. Or run this, keeping the quotes around the link:</p>
 <pre tabindex="0">kuma-nostr connect '&lt;uri&gt;'</pre>
 <p><strong>Treat these links like passwords.</strong> Only paste in a link from an app
 you trust. Pasting it approves the pairing.</p>
@@ -173,8 +171,7 @@ the current key.</p>
 <tr><td>let a blocked app pair again, with a new link</td><td><code>kuma-nostr unrevoke &lt;app&gt;</code></td></tr>
 <tr><td>forget an app, so it can pair again with a new link</td><td><code>kuma-nostr delete &lt;app&gt;</code></td></tr>
 </tbody></table></div>
-<p><strong>If you don’t trust an app anymore, use <code>revoke</code>.</strong> Use its public key
-from <code>kuma-nostr apps</code> in place of <code>&lt;app&gt;</code>.</p>
+<p><strong>If you don’t trust an app anymore, use <code>revoke</code>.</strong> Use its public key from <code>kuma-nostr apps</code> in place of <code>&lt;app&gt;</code>. In the signer’s Apps tab, an app’s Block and Forget buttons do the same as <code>revoke</code> and <code>delete</code>, and Cancel unused links does the same as <code>rotate</code>.</p>
 <p>If someone else might have seen a pairing link you haven’t used, this
 cancels all unused links and makes a new one:</p>
 <pre tabindex="0">kuma-nostr rotate</pre>
@@ -183,7 +180,7 @@ cancels all unused links and makes a new one:</p>
 <pre tabindex="0">kuma-nostr lock</pre>
 <p>To unlock it again:</p>
 <pre tabindex="0">kuma-nostr unlock</pre>
-<p>You can also make it <a href="settings.html#nostr">lock itself after a set time</a>.
+<p>The button at the top of the signer locks and unlocks it too. You can also make it <a href="settings.html#nostr">lock itself after a set time</a>.
 Locking doesn’t delete your key or paired apps.</p>
 <h2 id="delete-your-key">Delete your key</h2>
 <p><strong>This deletes the key from this computer and unpairs every app.</strong>

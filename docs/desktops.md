@@ -5,10 +5,7 @@ arrange your windows. [kumaUI](https://github.com/Letdown2491/kumaUI)
 adds the top bar, app menu, notifications, settings, login screen and
 lock screen.
 
-In niri, your windows are in a row that can be wider than your screen.
-When you open a window, the others don't shrink. You scroll along the row
-to get to them. You can also have several rows, called workspaces, one
-above the other.
+In niri, your windows are in a row that can be wider than your screen. When you open a window, the others don't shrink. You scroll along the row to get to them. You can also have several rows, called workspaces, one above the other. Right-click a workspace on the bar to name it and give it an icon, and right-click an app in the dock or the app menu to choose the workspace it opens on.
 
 ## Keyboard shortcuts
 
@@ -101,13 +98,7 @@ including many from Flathub, use their own.
 | Bluetooth | Blueman |
 | Phones, USB drives and shared folders | GVfs and udiskie |
 
-It also has support for sound, graphics, printers, fingerprint readers
-and fonts for many languages. Zen Browser and the Celluloid video player
-come from Flathub, and they're in our niri example. You can remove them
-from your `kuma.toml`. After your next build or upgrade, kuma stops
-using them as default apps. Your desktop then uses another installed app
-that can open the file, if there is one. You can also choose one
-yourself.
+It also has support for sound, graphics, printers, fingerprint readers and fonts for many languages. Zen Browser and the Celluloid video player come from Flathub, and they're in our niri example. The installer lets you pick Firefox or Chromium instead of Zen. You can remove them from your `kuma.toml`. After your next build or upgrade, kuma stops using them as default apps. Your desktop then uses another installed app that can open the file, if there is one. You can also choose one yourself.
 
 To see every package in your system, look for the `dnf install` lines in:
 
@@ -126,7 +117,7 @@ input_methods = ["japanese"]
 
 You can also pick them in the installer. kumaOS adds Fcitx 5, starts it with the desktop, and sets it up with your keyboard layout first and each language after it. Press Ctrl+Space to switch between them. Fcitx keeps your own settings in `~/.config/fcitx5`, and they stay after updates. For an app to change them, add `fcitx5-configtool` to `rpm` in the `[packages]` part of your `kuma.toml`.
 
-Most apps work with it straight away, including Firefox and apps built with GTK. Chromium, Chrome and apps built with Electron need to be started with `--enable-wayland-ime`. `kuma doctor` tells you if Fcitx isn't running.
+Most apps work with it straight away, including Firefox, apps built with GTK, and kumaUI's own apps. Password fields leave it off. Chromium, Chrome and apps built with Electron need to be started with `--enable-wayland-ime`. `kuma doctor` tells you if Fcitx isn't running.
 
 ## What it can't do yet
 
@@ -171,6 +162,7 @@ It isn't obvious why the desktop needs some of these packages:
 - **`upower`** reports battery levels.
 - **`libnotify`** lets scripts show notifications.
 - **`poppler-utils`** lets Koguma show PDFs.
+- **`udisks2`, `exfatprogs`, `dosfstools`, `ntfsprogs`, `e2fsprogs` and `cryptsetup`** let Koguma format USB drives and memory cards as exFAT, FAT32, NTFS or ext4, with a password if you like.
 - **`spice-vdagent`** lets some virtual machines share the clipboard with
   the computer they run on.
 - **`libatomic`** is a library that some programs need to start.

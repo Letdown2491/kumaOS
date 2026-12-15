@@ -56,7 +56,7 @@ phrase.
 Pairing lets an app ask your signer to sign things. You can start from
 either one.
 
-**To start from your computer,** open the signer's Pair tab, or run:
+**To start from your computer,** open the signer's Apps tab and choose **Copy pairing link** (**Pair another app** first, if you already have apps), or run:
 
 ```console
 $ kuma-nostr bunker --qr
@@ -66,9 +66,7 @@ Scan the QR code with the app, or copy the link that starts with
 `bunker://` into it. Each link works for one app, once. Make a new one
 for each app.
 
-**To start from the app,** copy its link that starts with
-`nostrconnect://`. Paste it into the Pair tab, or run this. Keep the
-quotes around the link:
+**To start from the app,** copy its link that starts with `nostrconnect://`, then open the signer's Apps tab, which offers to pair the link you copied. Or run this, keeping the quotes around the link:
 
 ```console
 $ kuma-nostr connect '<uri>'
@@ -168,8 +166,7 @@ the current key.
 | let a blocked app pair again, with a new link | `kuma-nostr unrevoke <app>` |
 | forget an app, so it can pair again with a new link | `kuma-nostr delete <app>` |
 
-**If you don't trust an app anymore, use `revoke`.** Use its public key
-from `kuma-nostr apps` in place of `<app>`.
+**If you don't trust an app anymore, use `revoke`.** Use its public key from `kuma-nostr apps` in place of `<app>`. In the signer's Apps tab, an app's Block and Forget buttons do the same as `revoke` and `delete`, and Cancel unused links does the same as `rotate`.
 
 If someone else might have seen a pairing link you haven't used, this
 cancels all unused links and makes a new one:
@@ -192,7 +189,7 @@ To unlock it again:
 $ kuma-nostr unlock
 ```
 
-You can also make it [lock itself after a set time](configuration.md#nostr).
+The button at the top of the signer locks and unlocks it too. You can also make it [lock itself after a set time](configuration.md#nostr).
 Locking doesn't delete your key or paired apps.
 
 ## Delete your key
