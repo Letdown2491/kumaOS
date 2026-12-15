@@ -32,8 +32,9 @@ shell = "fish"
 # timezone = "America/Denver"
 # hostname = "kuma-laptop"
 
-# The language, and the formats for things like dates and numbers.
-# locale = "en_US.UTF-8"
+# The language, and the formats for things like dates and numbers. A
+# desktop uses US English unless you choose another here.
+# locale = "de_DE.UTF-8"
 
 # The keyboard layout for the desktop, login screen, text consoles and
 # disk passphrase. To change it without a rebuild, run
