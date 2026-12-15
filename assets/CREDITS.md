@@ -44,17 +44,12 @@ Google's **Noto Color Emoji** face, the CBDT/CBLC bitmap build from the
 
 ## ngit/ (nostr git transport)
 
-**ngit** and **git-remote-nostr**, Dan Conway's NIP-34/GRASP git-over-nostr
+**ngit**, **git-remote-nostr** and **git-remote-grasp**, Dan Conway's NIP-34/GRASP git-over-nostr
 tooling, from the [ngit-cli](https://github.com/DanConwayDev/ngit-cli)
 repository.
 
-- Source: <https://github.com/DanConwayDev/ngit-cli/tree/v3.2.0>
-- Vendored at upstream tag `v3.2.0` (2026-11-19) as the verbatim release
-  archive `ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz`, sha256
-  `20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332` — the
-  digest upstream's release page publishes. Unmodified; the archive is the
-  vendored unit because its two binaries install together
-  (`git-remote-nostr` is a launcher that re-executes `ngit` beside it).
+- Source: <https://github.com/DanConwayDev/ngit-cli/tree/v3.3.0>
+- Vendored at upstream tag `v3.3.0` (2026-12-05) as the verbatim release archive `ngit-v3.3.0-x86_64-unknown-linux-musl.tar.gz`, sha256 `9d55e462ba757667dc8390cc1d3e26842be0a05a2235b964100c0a3b75667fd5`, the digest upstream's release page publishes. Unmodified; the archive is the vendored unit because its three binaries install together (`git-remote-nostr` and `git-remote-grasp` are launchers that re-execute `ngit` beside them).
 - License: [MIT](https://opensource.org/license/mit), whose full text ships
   beside the archive (`ngit/LICENSE.md`). The binaries are data copied into
   images kuma builds, which keeps the licenses side by side rather than
@@ -64,12 +59,7 @@ repository.
   carries no Rust toolchain — binaries arrive complete, so the pinned
   upstream archive is the road that keeps provenance exact. Inert by
   default: nothing runs until git meets a `nostr://` URL.
-- Checked for v3.2.0: the archive was downloaded from GitHub and from
-  relay.ngit.dev, where ngit.dev's installer gets it, and the two are
-  identical. That installer has the same sha256. The tag is not signed,
-  so there was no signature to verify, and both downloads used the same
-  network. The archive holds only the two binaries, and neither was run
-  for these checks.
+- Checked for v3.3.0: the archive was downloaded from GitHub and from relay.ngit.dev, where ngit.dev's installer gets it, and the two are identical. That installer has the same sha256. The tag is annotated but not signed, so there was no signature to verify, and both downloads used the same network. The archive holds only the three binaries, and none was run for these checks. The license at the tag is unchanged.
 - Before moving the pin again: it shows that the archive has not changed,
   not who built it. Verify the tag if it is signed (`git verify-tag
   v<version>` in a clone of ngit-cli). If it is not, download the archive

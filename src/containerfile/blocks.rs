@@ -3796,17 +3796,18 @@ pub(crate) const NOTO_COLOR_EMOJI: &[u8] =
 
 /// The nostr git transport, vendored the same way the emoji face is:
 /// no Fedora package ships it, and the layer's whole point is that
-/// plain git speaks the protocol kuma's daemon already serves. Two
+/// plain git speaks the protocol kuma's daemon already serves. Three
 /// statically-linked musl binaries ride in one upstream release
-/// archive — `ngit`, the NIP-34/GRASP CLI, and `git-remote-nostr`, the
-/// launcher git discovers by filename whenever it meets a `nostr://`
-/// URL (the launcher contains almost nothing; it re-executes `ngit`
-/// beside it on a hidden internal command, which is why both names
+/// archive — `ngit`, the NIP-34/GRASP CLI, and the launchers git
+/// discovers by filename: `git-remote-nostr` for a `nostr://` URL and,
+/// from 3.3.0, `git-remote-grasp` for the experimental `grasp://` one
+/// (each launcher contains almost nothing; it re-executes `ngit`
+/// beside it on a hidden internal command, which is why the names
 /// must install together, and why the archive is the vendored unit).
 ///
-/// Upstream v3.2.0, released 2026-11-19, release archive
-/// `ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz`, sha256
-/// `20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332`
+/// Upstream v3.3.0, released 2026-12-05, release archive
+/// `ngit-v3.3.0-x86_64-unknown-linux-musl.tar.gz`, sha256
+/// `9d55e462ba757667dc8390cc1d3e26842be0a05a2235b964100c0a3b75667fd5`
 /// (the digest upstream's release page publishes itself). The archive
 /// is vendored VERBATIM — never re-tarred — so the pin and upstream's
 /// digest are one number; the build extracts it and the doctor reads
@@ -3821,16 +3822,16 @@ pub(crate) const NOTO_COLOR_EMOJI: &[u8] =
 /// build loudly there — the same cost-at-build shape the nostrd
 /// version guard carries — rather than baking binaries that cannot run.
 pub(crate) const NGIT_RELEASE_TARBALL: &[u8] =
-    include_bytes!("../../assets/ngit/ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz");
+    include_bytes!("../../assets/ngit/ngit-v3.3.0-x86_64-unknown-linux-musl.tar.gz");
 
 /// The vendored archive's upstream version, and the sha256 the build
 /// verifies it against before extraction. One const pair so the pin
 /// test, the Containerfile's extraction RUN, and the doctor's identity
 /// check all read the same two numbers — a re-vendor moves them in one
 /// commit or the tree refuses to agree with itself.
-pub(crate) const NGIT_PIN_VERSION: &str = "3.2.0";
+pub(crate) const NGIT_PIN_VERSION: &str = "3.3.0";
 pub(crate) const NGIT_TARBALL_SHA256: &str =
-    "20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332";
+    "9d55e462ba757667dc8390cc1d3e26842be0a05a2235b964100c0a3b75667fd5";
 
 /// The second git transport: `git-remote-htree`, which git runs for an
 /// `htree://` URL, and `htree`, the hashtree CLI. The helper does not
@@ -6271,6 +6272,7 @@ fn nostr(e: &mut Emitter<'_>) {
         \\\n    && mkdir /tmp/ngit-home \
         \\\n    && HOME=/tmp/ngit-home /usr/bin/ngit --version \
         \\\n    && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
+        \\\n    && HOME=/tmp/ngit-home /usr/bin/git-remote-grasp --version \
         \\\n    && rm -r /tmp/ngit-home\n"
     ));
 

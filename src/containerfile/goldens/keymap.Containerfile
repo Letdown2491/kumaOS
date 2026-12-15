@@ -225,12 +225,13 @@ RUN systemctl enable kuma-nostr-preset.service
 RUN /usr/bin/kuma-nostrd --version
 RUN --mount=type=cache,target=/var/cache/libdnf5 \
     dnf -y install --setopt=keepcache=1 curl tar
-RUN --mount=type=bind,source=ngit-v3.2.0-x86_64-unknown-linux-musl.tar.gz,target=/tmp/ngit.tar.gz,relabel=shared \
-    echo "20955b31e01612bae5bbfc68ec9a95fc4d7138228564179cf328783ae409b332  /tmp/ngit.tar.gz" | sha256sum -c - \
+RUN --mount=type=bind,source=ngit-v3.3.0-x86_64-unknown-linux-musl.tar.gz,target=/tmp/ngit.tar.gz,relabel=shared \
+    echo "9d55e462ba757667dc8390cc1d3e26842be0a05a2235b964100c0a3b75667fd5  /tmp/ngit.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/ngit.tar.gz -C /usr/bin \
     && mkdir /tmp/ngit-home \
     && HOME=/tmp/ngit-home /usr/bin/ngit --version \
     && HOME=/tmp/ngit-home /usr/bin/git-remote-nostr --version \
+    && HOME=/tmp/ngit-home /usr/bin/git-remote-grasp --version \
     && rm -r /tmp/ngit-home
 RUN --mount=type=cache,target=/var/cache/kuma-htree,sharing=locked \
     f=/var/cache/kuma-htree/hashtree-v0.5.28-x86_64-unknown-linux-musl.tar.gz \
