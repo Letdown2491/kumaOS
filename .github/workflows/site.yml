@@ -16,6 +16,8 @@ on:
       - main
     paths:
       - "site/**"
+      - "docs/**"
+      - "scripts/build-site.py"
       - "scripts/check-site.py"
       - "scripts/site-ready.sh"
       - ".github/workflows/site.yml"
@@ -23,6 +25,8 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "docs/**"
+      - "scripts/build-site.py"
       - "scripts/check-site.py"
       - "scripts/site-ready.sh"
       - ".github/workflows/site.yml"
@@ -48,6 +52,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 50
       - run: python3 -I scripts/check-site.py site
+      # The guide pages under site/ are built from docs/. A guide
+      # changed without regenerating them leaves the website saying
+      # something the docs no longer do, so build and compare. 45.16.0's
+      # building.html said the vm disk was 20 GB after the guide said 40.
+      - name: site/ is what docs/ builds
+        run: |
+          set -euo pipefail
+          python3 -I scripts/build-site.py
+          if ! git diff --quiet -- site; then
+            echo "::error::site/ is out of date with docs/. Run scripts/build-site.py and commit the pages it changes."
+            git diff --stat -- site
+            exit 1
+          fi
       # ci.yml does not run when only site/ changed, so this has to.
       - uses: ./.github/actions/no-identity
         with:

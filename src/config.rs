@@ -2033,6 +2033,7 @@ pub(crate) mod tests {
 
         let text = workflow("workflows/site.yml");
         assert_eq!(text.matches("      - \"site/**\"\n").count(), 2, "push and pull_request");
+        assert_eq!(text.matches("      - \"docs/**\"\n").count(), 2, "push and pull_request");
         let check = workflow_job(&text, "check");
         for (file, job) in [("ci.yml", workflow_job(&ci, "audit")), ("site.yml", check)] {
             assert!(job.contains("fetch-depth: 50\n"), "{file}");
@@ -2040,6 +2041,11 @@ pub(crate) mod tests {
             assert!(job.contains("names: ${{ secrets.IDENTITY_REGEX }}"), "{file}");
         }
         assert!(check.contains("scripts/check-site.py site\n"));
+        // The guide pages under site/ are built from docs/. A guide that
+        // changed without regenerating them has to fail here, or the
+        // website keeps a claim the docs retired.
+        assert!(check.contains("python3 -I scripts/build-site.py\n"), "site/ is built from docs/");
+        assert!(check.contains("git diff --quiet -- site;"), "a stale site/ is not caught");
         assert!(!check.contains("write"), "only publishing can change anything");
         let publish = workflow_job(&text, "publish");
         for needed in [
