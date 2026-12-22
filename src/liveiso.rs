@@ -221,9 +221,9 @@ mount_program = \"/usr/bin/fuse-overlayfs\"
 /// The Zen that live desktops carry. Nothing updates it on the media,
 /// so move both lines before every release that publishes an ISO. Check
 /// the digest against the one GitHub lists for the release asset.
-pub const ZEN_PIN_VERSION: &str = "1.25b";
+pub const ZEN_PIN_VERSION: &str = "1.27.1b";
 pub const ZEN_TARBALL_SHA256: &str =
-    "22190b923a53ef564d2372eb03855f327c73612b827dfa9f0a2f958611efaefd";
+    "5191e6107b8bd476addcc1e0997a35f4eb9092a106761578c32f75b9f58a25a9";
 
 pub const LIVE_ZEN_DESKTOP: &str = "\
 [Desktop Entry]
