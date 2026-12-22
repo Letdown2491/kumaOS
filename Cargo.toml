@@ -1,6 +1,6 @@
 [package]
 name = "kuma"
-version = "45.16.0"
+version = "45.17.0"
 edition = "2021"
 # Set by faster-hex 2, which nostr 0.45.11 takes, the highest floor
 # anything here asks for. Without it, an older toolchain fails somewhere

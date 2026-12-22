@@ -2,12 +2,17 @@
 
 ## Unreleased
 
+## v45.17.0 (2026-12-21)
+
+kumaUI is 1.0.0, with a promise not to break your setup before 2.0, and sleep waits for the lock screen.
+
 ### Changed
 
 - **kumaUI is now 1.0.0.** Its settings, bar widgets, `kuma-shell msg` commands and app names now keep working until 2.0. Joining a password-protected Wi-Fi network from the desktop works again, sleep waits for the lock screen so waking the computer never shows your desktop first, and Koguma and Higuma have many fixes that prevent lost files and unsafe pastes. Its release notes list everything: https://github.com/Letdown2491/kumaUI/releases/tag/v1.0.0
 - **Two `kuma-shell msg` commands work differently.** If you use them in your own shortcuts or scripts, check them: `layout <number>` now counts keyboard layouts from 1 instead of 0, so add 1 to your number, and `notify` takes its whole first argument as the title instead of the first word.
 - **`Super + Ctrl + N` closes the Nostr Signer panel too.** It used to only open it.
 - **`Super + D` runs `kuma-shell msg launcher`,** the command's new name. `launcher-toggle` still works in your own shortcuts until kumaUI 2.0.
+- **The live installer's Zen browser is 1.27.1b,** up from 1.25b.
 
 ## v45.16.0 (2026-12-15)
 
