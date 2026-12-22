@@ -276,6 +276,13 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
+## 45.17.0: December 21, 2026
+
+- kumaUI is now version 1.0.0. Its settings, bar widgets and commands keep working until version 2.0.
+- Joining a password-protected Wi-Fi network from the desktop works again.
+- The computer waits for the lock screen before it sleeps, so waking it never shows your desktop first.
+- If your own shortcuts use `kuma-shell msg layout` with a number, add 1 to it. Keyboard layouts now count from 1.
+
 ## 45.16.0: December 15, 2026
 
 - Dates and numbers now use US English formats unless you chose a language. To keep the old ones, run `sudo localectl set-locale LANG=C.UTF-8` and restart.
