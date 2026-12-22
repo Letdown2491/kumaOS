@@ -3143,9 +3143,10 @@ account    required                   pam_unix.so
 
 /// Do not sleep into an unlocked session.
 ///
-/// The residual case after supervision: the shell is gone at the moment
-/// the lid closes, so its logind sleep inhibitor is gone too and the
-/// machine suspends with the desktop on screen. Supervision makes that
+/// The shell holds a logind delay inhibitor from kumaUI 1.0 on, so sleep
+/// waits for its lock screen. The residual case after supervision: the
+/// shell is gone at the moment the lid closes, so the inhibitor is gone
+/// too and the machine suspends with the desktop on screen. Supervision makes that
 /// rare; this makes it loud instead of silent.
 ///
 /// Terminating the session is the honest move rather than a harsh one:
@@ -3209,10 +3210,11 @@ while read -r id _rest; do
     # lock path is logind's Lock signal, not a dbus contract), so the
     # probe has nothing to ask and the guard keeps only the process
     # half: a shell that hangs now passes this check, and the guard
-    # will not guess. The upside is structural — kuma-shell holds no
-    # logind delay inhibitor either, so a hung shell cannot stall sleep
-    # the way the hung noctalia could; the machine suspends on schedule
-    # with lock-before-suspend best-effort, same as any locker.
+    # will not guess. A hung shell cannot stop sleep either. From
+    # kumaUI 1.0 on, kuma-shell holds a logind delay inhibitor so sleep
+    # waits for the lock screen, and lets go within 3 seconds. If it
+    # hangs, logind stops waiting after InhibitDelayMaxSec, which is 5
+    # seconds unless somebody changed it, and the machine sleeps.
     if ! pgrep -u "$user" -x kuma-shell >/dev/null 2>&1; then
         logger -t kuma-sleep-guard         "the desktop shell is not running in session $id; ending it rather than suspending an unlocked session"
         loginctl terminate-session "$id" || true
@@ -3550,7 +3552,7 @@ pub(crate) fn mimeapps(flatpaks: &[String], nostr: bool) -> String {
 /// Substituted into the stock config rather than added beside it: niri
 /// takes the last bind for a key, so a second `Mod+D` would leave the
 /// original in the file, working or not depending on merge order.
-pub(crate) const NIRI_MENU_BIND: &str = r#"Mod+D hotkey-overlay-title="Toggle Applications menu" { spawn "kuma-shell" "msg" "launcher-toggle"; }"#;
+pub(crate) const NIRI_MENU_BIND: &str = r#"Mod+D hotkey-overlay-title="Toggle Applications menu" { spawn "kuma-shell" "msg" "launcher"; }"#;
 
 /// The stock line it replaces. Grepped for before the rewrite, so a niri
 /// release that renames it fails the build instead of shipping media

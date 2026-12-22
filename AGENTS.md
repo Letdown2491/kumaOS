@@ -225,9 +225,9 @@ offer beyond the confirmation line itself.
   deadline. kumaui's idle-without-windows fix (Oct 2026, e90884c)
   keeps the shell alive holding its DBus names through output loss,
   and the notification probe is armed again. The sleep-inhibitor
-  check stayed retired: kuma-shell holds no logind delay inhibitor
-  by design (a hung shell cannot stall sleep), so that probe
-  asserted noctalia's contract, not this desktop's. Two lessons: a
+  check came back in 45.17.0: kuma-shell holds a logind delay
+  inhibitor from kumaUI 1.0 on, for at most 3 seconds, and logind's
+  own limit covers a hung shell. Two lessons: a
   probe that needs a live process asks the runner's timing unless
   the process is guaranteed alive; and a fix's report that claims
   more than its diff gets caught by the gate that runs the diff.

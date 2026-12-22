@@ -1882,7 +1882,10 @@ smoke_published() {
             # probe reads the bind's own tokens; the rename (dd38c18)
             # changed the bind and left this regex behind, and no run
             # reached the difference until one survived the gates ahead.
-            guest 'grep -qE "Mod\\+D.*kuma-shell.*launcher-toggle" /etc/niri/config.kdl' \
+            # The command is `launcher` from 45.17.0 on and was
+            # `launcher-toggle` before, and a lap can start from an older
+            # release, so this accepts both.
+            guest 'grep -qE "Mod\\+D.*kuma-shell.*\"launcher(-toggle)?\"" /etc/niri/config.kdl' \
                 || bad "Mod+D does not open the shell's launcher in the baked config"
             guest_has 'grep -q fuzzel /etc/niri/config.kdl' \
                 && bad "the baked niri config still names fuzzel, which is not in the image"
@@ -2225,14 +2228,30 @@ EOF
             guest_has 'pgrep -x kuma-files' \
                 && bad "kuma-files survived its own unit being stopped"
 
-            # Lock before suspend: kuma-shell deliberately holds no logind
-            # delay inhibitor — the shipped sleep guard's own prose says
-            # so, so a hung shell cannot stall sleep the way the hung
-            # noctalia could — and lock-before-suspend is niri's
-            # `lock_before_suspend`, best-effort, same as any locker.
-            # A probe here asserts noctalia's contract, not this
-            # desktop's. The guard below is the property's readback: a
-            # session with no shell ends instead of suspending unlocked.
+            # Lock before suspend: from kumaUI 1.0 on, the shell holds a
+            # logind delay inhibitor, so sleep waits for the lock screen.
+            # Without it the machine still sleeps, and can show the open
+            # desktop for a moment on wake, which nothing else here would
+            # notice. A lap can start from an older release, whose shell
+            # holds none.
+            local inhibit_version
+            inhibit_version=$(guest_retry kuma --version | awk '{print $2}') \
+                || bad "cannot read the machine's kuma version"
+            if [ "$(printf '%s\n%s\n' "$inhibit_version" 45.17.0 | sort -V | head -1)" != 45.17.0 ]; then
+                echo "   ok   kuma $inhibit_version predates the shell's sleep inhibitor, so it is not asked for"
+            else
+                local inhibit_call='busctl call org.freedesktop.login1'
+                inhibit_call="$inhibit_call /org/freedesktop/login1 org.freedesktop.login1.Manager"
+                inhibit_call="$inhibit_call ListInhibitors"
+                local inhibit_deadline=$((SECONDS + 60))
+                until guest "$inhibit_call" \
+                    | grep -E '"sleep" "kuma-shell" "[^"]*" "delay"' >/dev/null; do
+                    [ $SECONDS -lt $inhibit_deadline ] \
+                        || bad "the shell holds no sleep inhibitor, so sleep would not wait for the lock screen"
+                    sleep 5
+                done
+                ok "the shell makes sleep wait for the lock screen"
+            fi
 
             # And the guard for when the shell is not there at all.
             #
