@@ -276,7 +276,7 @@ NEWS = f'''# What's new
 
 These are the main changes in our latest releases. To update, see [Keep it up to date](using.md#keep-it-up-to-date).
 
-## 45.17.0: December 21, 2026
+## 45.17.0: December 22, 2026
 
 - kumaUI is now version 1.0.0. Its settings, bar widgets and commands keep working until version 2.0.
 - Joining a password-protected Wi-Fi network from the desktop works again.

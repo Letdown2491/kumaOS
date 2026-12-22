@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v45.17.0 (2026-12-21)
+## v45.17.0 (2026-12-22)
 
 kumaUI is 1.0.0, with a promise not to break your setup before 2.0, and sleep waits for the lock screen.
 
